@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MPL-2.0
+# CI: engine tests + golden renders, the WASM build, native/WASM parity, the browser smoke test (Chromium, desktop
+# and touch), fm1-base's host simulator with the whole app. The device package needs the JieLi toolchain and the
+# AC79 SDK (docs/build.md) and is built locally, not here.
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Engine tests and golden renders
+        run: make test
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 6.0.13
+      - name: Web build and native/WASM parity
+        run: make parity
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Browser smoke test
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          make browser
+      - name: Host simulator (fm1-base)
+        run: |
+          sudo apt-get install -y libfribidi0 libraqm0
+          pip install Pillow==11.3.0 fonttools==4.59.0
+          make host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: technobox-ci
+          path: |
+            build/web-dist
+            build/renders/*.wav
+            build/host-out
+            test-results

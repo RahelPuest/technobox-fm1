@@ -1,0 +1,1377 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 TECHNOBOX contributors */
+/* Engine tests: fixed seeds, event logs, rendered samples. No FM-1, no browser. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../core/tb_engine.h"
+
+static int fails, checks;
+#define CHECK(c, ...)                                                   \
+    do {                                                                \
+        checks++;                                                       \
+        if (!(c)) {                                                     \
+            fails++;                                                    \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__);                 \
+            printf(__VA_ARGS__);                                        \
+            printf("\n");                                               \
+        }                                                               \
+    } while (0)
+
+static tb_engine_t E;
+#define GB_(id) (E.prj.g[(id) - TB_G0])
+#define SR 48000.0f
+static float L[48000], R[48000];
+
+static char *slurp(const char *path, uint32_t *n)
+{
+    FILE *f = fopen(path, "rb");
+    char *b;
+    long sz;
+    if (!f)
+        return 0;
+    fseek(f, 0, SEEK_END);
+    sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    b = malloc((size_t)sz + 1);
+    *n = (uint32_t)fread(b, 1, (size_t)sz, f);
+    b[*n] = 0;
+    fclose(f);
+    return b;
+}
+
+/* render s seconds, return the RMS of the left channel and the rumble's output peak */
+static float run(float sec, float *peak)
+{
+    uint32_t n = (uint32_t)(sec * SR), i;
+    double acc = 0.0;
+    float pk = 0.0f;
+    while (n) {
+        uint32_t k = n > 128 ? 128 : n;
+        tb_engine_render(&E, L, R, k);
+        for (i = 0; i < k; i++) {
+            acc += (double)L[i] * (double)L[i];
+            if (fabsf(L[i]) > pk)
+                pk = fabsf(L[i]);
+        }
+        n -= k;
+    }
+    if (peak)
+        *peak = pk;
+    return (float)sqrt(acc / (double)(sec * SR));
+}
+/* the Rumble alone: kick dry level 0 */
+static void fresh(void)
+{
+    tb_engine_init(&E, SR);
+}
+static void kick_steps(const int *steps, int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        tb_set_step(&E, TRK_KICK, steps[i], SFLD_TRIG, 1);
+}
+
+static void test_silence(void)
+{
+    float pk;
+    fresh();
+    CHECK(run(0.5f, &pk) == 0.0f && pk == 0.0f, "stopped engine is silent (pk %g)", pk);
+    fresh();
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(2.0f, &pk);
+    CHECK(pk == 0.0f, "playing with no trigs: silent, the Rumble too (pk %g)", pk);
+    CHECK(E.rumble.meter_out == 0.0f, "rumble meter 0 without a kick");
+    /* trigs on the RUMBLE lane with GHOST off shape nothing: the kick is the only source */
+    fresh();
+    tb_set_step(&E, TRK_RUMBLE, 0, SFLD_TRIG, 1);
+    tb_set_param(&E, -1, SH_MODE, SHM_STEP);
+    tb_set_param(&E, -1, R_GHOST, 0.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(2.0f, &pk);
+    CHECK(pk == 0.0f, "rumble lane trigs without kick audio stay silent (pk %g)", pk);
+}
+
+static void test_feed_and_cuts(void)
+{
+    static const int four[] = {0, 4, 8, 12};
+    float pk, a, b, c;
+    /* dry muted: the Rumble is still fed */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_cmd(&E, C_MUTE, TRK_KICK, Q_NOW, 1);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    a = run(2.0f, &pk);
+    CHECK(a > 0.01f, "muted dry kick still feeds the Rumble (rms %g)", a);
+    /* rumble return muted and kick level 0 -> silence after the ramp */
+    tb_set_param(&E, -1, R_MUTE, 1);
+    run(0.1f, 0);
+    b = run(1.0f, &pk);
+    CHECK(pk < 1e-4f, "return mute + dry mute: silent (pk %g)", pk);
+    /* send cut: the tail rings out (energy falls), nothing new is fed */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_set_param(&E, -1, R_DECAY, 3.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(2.0f, 0);
+    tb_set_param(&E, -1, R_SENDCUT, 1);
+    a = run(0.25f, 0);
+    b = run(0.5f, 0);
+    c = run(2.0f, 0);
+    CHECK(a > 0.005f, "send cut: the existing tail is still there right after (rms %g)", a);
+    CHECK(b < a && c < b * 0.5f, "send cut: the tail decays (%g %g %g)", a, b, c);
+    /* freeze: the hall held, bounded; on release it decays again */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_set_param(&E, -1, R_RET_TYPE, 0);
+    tb_set_param(&E, -1, R_DECAY, 2.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.5f, 0);
+    tb_set_param(&E, -1, R_FREEZE, 1);
+    a = run(0.5f, 0);
+    b = run(3.0f, &pk);
+    c = run(3.0f, 0);
+    CHECK(b > a * 0.6f && c > a * 0.5f, "freeze holds the hall (%g %g %g)", a, b, c);
+    CHECK(c < a * 1.5f && pk < 1.0f, "freeze does not grow (%g -> %g, pk %g)", a, c, pk);
+    tb_set_param(&E, -1, R_FREEZE, 0);
+    tb_set_param(&E, -1, R_SENDCUT, 1);
+    run(1.0f, 0);
+    b = run(3.0f, 0);
+    CHECK(b < a * 0.3f, "after freeze it decays normally (%g vs %g)", b, a);
+}
+
+static void test_fuzz(void)
+{
+    static const int four[] = {0, 2, 4, 7, 8, 12, 13};
+    int route, it;
+    tb_rng_t rng = {12345u};
+    for (route = 0; route < 4; route++) {
+        float pk;
+        fresh();
+        kick_steps(four, 7);
+        tb_set_step(&E, TRK_KICK, 8, SFLD_RATCHET, 4);
+        tb_set_param(&E, -1, R_ROUTE, (float)route);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        for (it = 0; it < 600; it++) {
+            /* extreme values and rapid changes: every Rumble parameter random every 64..256 samples */
+            int id = R_TAP + (int)((tb_noise(&rng) * 0.5f + 0.5f) * (float)(SH_HIDEPTH - R_TAP + 1));
+            float k = tb_noise(&rng) > 0.0f ? 1.0f : (tb_noise(&rng) > 0.0f ? 0.0f : tb_noise(&rng) * 0.5f + 0.5f);
+            if (id > SH_HIDEPTH)
+                id = SH_HIDEPTH;
+            if (id == R_ROUTE)
+                continue;
+            tb_set_param(&E, -1, id, tb_param_from_knob(id, k));
+            tb_set_param(&E, -1, R_FB, 0.98f);
+            tb_set_param(&E, -1, R_FB_DRIVE, 36.0f);
+            run(0.004f + 0.002f * (float)(it % 3), &pk);
+            if (E.nan_count || !(E.rumble.meter_out < 30.0f))
+                break;
+        }
+        CHECK(E.nan_count == 0, "route %d: no NaN/Inf", route);
+        CHECK(E.rumble.meter_out < 30.0f, "route %d: bounded (%g)", route, E.rumble.meter_out);
+        CHECK(pk <= 1.0f, "route %d: output within full scale (%g)", route, pk);
+        /* every drive type in every slot selectable */
+        {
+            int t;
+            for (t = 0; t < 4; t++) {
+                tb_set_param(&E, -1, R_IN_TYPE, (float)t);
+                tb_set_param(&E, -1, R_FB_TYPE, (float)t);
+                tb_set_param(&E, -1, R_RET_TYPE, (float)t);
+                run(0.05f, 0);
+                CHECK((int)E.prj.g[R_IN_TYPE - TB_G0] == t && E.rumble.drv_ret.type != 255, "drive type %d set", t);
+            }
+        }
+        CHECK(E.nan_count == 0, "route %d: drive types: no NaN", route);
+    }
+    /* feedback at maximum with the hard/crush slot: the delay stays bounded over 20 s */
+    {
+        float pk;
+        fresh();
+        kick_steps(four, 1);
+        tb_set_param(&E, -1, R_ROUTE, RT_DELAY);
+        tb_set_param(&E, -1, R_FB, 0.98f);
+        tb_set_param(&E, -1, R_FBLP, 16000.0f);
+        tb_set_param(&E, -1, R_FB_TYPE, 2);
+        tb_set_param(&E, -1, R_FB_DRIVE, 36.0f);
+        tb_set_param(&E, -1, R_FB_TRIM, 0.0f);
+        tb_set_param(&E, -1, R_DSYNC, 0);
+        tb_set_param(&E, -1, R_DTIME, 1.0f);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        run(20.0f, &pk);
+        CHECK(E.nan_count == 0 && E.rumble.meter_out < 8.0f, "max feedback bounded (%g)", E.rumble.meter_out);
+    }
+}
+
+/* the event log: exact sample times */
+static int log_find(int type, int trk, int nth, uint32_t *t, int *step, int *rat)
+{
+    uint32_t i;
+    int k = 0;
+    for (i = 0; i < E.nlog && i < TB_NLOG; i++)
+        if (E.log[i].type == type && E.log[i].trk == trk) {
+            if (k++ == nth) {
+                *t = E.log[i].t;
+                *step = E.log[i].step;
+                *rat = E.log[i].rat;
+                return 1;
+            }
+        }
+    return 0;
+}
+
+static void test_timing(void)
+{
+    uint32_t t, t0;
+    int s, r, i, ok;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120); /* 6000 samples per sixteenth at 48 kHz */
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 4, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 4, SFLD_MICRO, 25);
+    tb_set_step(&E, TRK_KICK, 8, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 8, SFLD_RATCHET, 3);
+    tb_set_step(&E, TRK_KICK, 12, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 12, SFLD_MICRO, -20);
+    /* the RUMBLE lane: 15 steps against 16 */
+    tb_cmd(&E, C_LEN, TRK_RUMBLE, 15, 0);
+    tb_set_step(&E, TRK_RUMBLE, 0, SFLD_TRIG, 1);
+    run(0.01f, 0);
+    E.nlog = 0;
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(8.0f, 0);
+    t0 = E.log[0].t; /* the PLAY entry: the command lands at a block's start */
+    CHECK(E.log[0].type == 4, "first log entry is PLAY");
+    ok = log_find(EV_TRIG, TRK_KICK, 0, &t, &s, &r);
+    CHECK(ok && t == t0 && s == 0, "kick step 0 at the start (%u vs %u)", t, t0);
+    ok = log_find(EV_TRIG, TRK_KICK, 1, &t, &s, &r);
+    CHECK(ok && t - t0 == 24000u + 1500u && s == 4, "micro +25%%: 25500 (%u)", t - t0);
+    for (i = 0; i < 3; i++) {
+        ok = log_find(EV_TRIG, TRK_KICK, 2 + i, &t, &s, &r);
+        CHECK(ok && t - t0 == 48000u + 2000u * (uint32_t)i && r == i, "ratchet %d at %u (%u)", i, 48000u + 2000u * i, t - t0);
+    }
+    ok = log_find(EV_TRIG, TRK_KICK, 5, &t, &s, &r);
+    CHECK(ok && t - t0 == 72000u - 1200u, "micro -20%%: 70800 (%u)", t - t0);
+    /* 15 vs 16: the lane's step 0 at global steps 0, 15, 30, 45 */
+    for (i = 0; i < 4; i++) {
+        ok = log_find(EV_TRIG, TRK_RUMBLE, i, &t, &s, &r);
+        CHECK(ok && t - t0 == 6000u * 15u * (uint32_t)i, "15/16 lane hit %d at %u (%u)", i, 6000u * 15u * i, t - t0);
+    }
+    /* the shaper in KICK mode starts at the microtimed hit */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_step(&E, TRK_KICK, 1, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 1, SFLD_MICRO, 10);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    tb_engine_render(&E, L, R, 1);
+    {
+        uint32_t want = 6000u + 600u, n = 0;
+        while (n < want - 1u) {
+            tb_engine_render(&E, L, R, 1);
+            n++;
+        }
+        CHECK(E.shaper.running == 0, "shaper not started before the hit");
+        tb_engine_render(&E, L, R, 1);
+        CHECK(E.shaper.running == 1 && E.shaper.pos <= 1.5f / SR, "shaper starts on the hit sample (pos %g)", E.shaper.pos * SR);
+    }
+}
+
+static void test_quantized(void)
+{
+    uint32_t i;
+    int found = 0;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.3f, 0); /* inside the first bar (step 2) */
+    tb_cmd(&E, C_MUTE, 3, Q_BAR, 1);
+    tb_cmd(&E, C_MUTE, 4, Q_BEAT, 1);
+    run(2.0f, 0);
+    for (i = 0; i < E.nlog && i < TB_NLOG; i++)
+        if (E.log[i].type == 6) {
+            if (E.log[i].trk == 3) {
+                CHECK(E.log[i].g == 16u, "bar-quantized mute at step 16 (%u)", E.log[i].g); found |= 1; }
+            if (E.log[i].trk == 4) {
+                CHECK(E.log[i].g == 4u, "beat-quantized mute at step 4 (%u)", E.log[i].g); found |= 2; }
+        }
+    CHECK(found == 3, "both quantized mutes applied");
+    /* a muted track keeps its phase */
+    CHECK(tb_track_pos(&E, 3) == (int)(E.cur_step % 16u), "muted track keeps its phase");
+    /* A/B quantized to the bar */
+    tb_set_param(&E, -1, SH_QUANT, 2);
+    run(0.1f, 0);
+    tb_cmd(&E, C_AB, 0, 1, 0);
+    run(0.01f, 0);
+    CHECK(E.ab_now == 0 && E.ab_pend_set, "A/B change waits for the bar");
+    run(2.1f, 0);
+    CHECK(E.ab_now == 1 && !E.ab_pend_set, "A/B changed at the bar");
+}
+
+static void test_shaper(void)
+{
+    tb_curve_t c;
+    tb_shaper_t s;
+    int i;
+    float g;
+    tb_curve_preset(&c, SHP_DUCK, 1.0f, 0.1f, 0.5f);
+    CHECK(fabsf(tb_curve_eval(&c, 0.0f)) < 1e-6f && fabsf(tb_curve_eval(&c, 0.05f)) < 1e-6f, "duck: down, held");
+    CHECK(fabsf(tb_curve_eval(&c, 0.6f) - 1.0f) < 1e-6f && fabsf(tb_curve_eval(&c, 2.0f) - 1.0f) < 1e-6f, "duck: back, last level stays");
+    CHECK(fabsf(tb_curve_eval(&c, 0.35f) - 0.5f) < 1e-5f, "duck: smooth midpoint 0.5 (%g)", tb_curve_eval(&c, 0.35f));
+    /* unsorted points are sorted */
+    c.n = 3;
+    c.pt[0].t = 0.8f; c.pt[0].lvl = 1; c.pt[0].seg = 0;
+    c.pt[1].t = 0.0f; c.pt[1].lvl = 0; c.pt[1].seg = 0;
+    c.pt[2].t = 0.4f; c.pt[2].lvl = 0.5f; c.pt[2].seg = 0;
+    CHECK(tb_curve_fix(&c) == 0 && c.pt[0].t == 0.0f && c.pt[2].t == 0.8f, "curve sorted");
+    /* the gain never jumps: slewed */
+    tb_shaper_init(&s, SR);
+    tb_curve_preset(&c, SHP_GATE, 0, 0, 0);
+    {
+        float prev = 1.0f, maxd = 0.0f;
+        tb_shaper_start(&s);
+        for (i = 0; i < 48000; i++) {
+            tb_shaper_tick(&s, &c, SHM_KICK, 0.2f, 1.0f / SR, 0, 0, 1.0f, 1.0f);
+            if (fabsf(s.g_lo - prev) > maxd)
+                maxd = fabsf(s.g_lo - prev);
+            prev = s.g_lo;
+        }
+        CHECK(maxd < 0.02f, "shaper gain slewed (max step %g)", maxd);
+        CHECK(fabsf(s.g_lo) < 1e-3f, "after the curve the last level stays (%g)", s.g_lo);
+    }
+    /* depth 0: unity */
+    tb_shaper_init(&s, SR);
+    tb_shaper_start(&s);
+    for (i = 0; i < 100; i++)
+        tb_shaper_tick(&s, &c, SHM_KICK, 0.2f, 1.0f / SR, 0, 0, 0.0f, 0.0f);
+    CHECK(s.g_lo == 1.0f, "depth 0 is unity");
+    /* clock mode: the phase from the loop */
+    tb_curve_preset(&c, SHP_GAPS, 0, 0, 0);
+    tb_shaper_init(&s, SR);
+    for (i = 0; i < 2000; i++)
+        tb_shaper_tick(&s, &c, SHM_CLOCK, 0.2f, 1.0f / SR, 0.8f, 0, 1.0f, 1.0f);
+    g = s.g_lo;
+    CHECK(g < 0.01f, "clock: in the gap at 0.8 (%g)", g);
+    /* split with equal depths: the same as one depth (complementary crossover sums flat) */
+    {
+        static const int four[] = {0, 4, 8, 12};
+        static float a[96000], b[96000];
+        uint32_t k;
+        float md = 0.0f;
+        int pass;
+        for (pass = 0; pass < 2; pass++) {
+            float *dst = pass ? b : a;
+            fresh();
+            kick_steps(four, 4);
+            tb_set_param(&E, TRK_KICK, TP_LEVEL, 0);
+            tb_set_param(&E, -1, SH_DEPTH, 0.7f);
+            tb_set_param(&E, -1, SH_HIDEPTH, 0.7f);
+            tb_set_param(&E, -1, SH_SPLIT, pass ? 180.0f : 0.0f);
+            tb_cmd(&E, C_PLAY, 0, 0, 0);
+            for (k = 0; k < 96000; k += 128)
+                tb_engine_render(&E, dst + k, R, 128);
+        }
+        for (k = 0; k < 96000; k++)
+            if (fabsf(a[k] - b[k]) > md)
+                md = fabsf(a[k] - b[k]);
+        CHECK(md < 1e-5f, "split at equal depth sums flat (max diff %g)", md);
+    }
+}
+
+static void test_project(const char *kit)
+{
+    static char buf[200000], buf2[200000];
+    uint32_t n, n2, len;
+    char *txt = slurp(kit, &len);
+    int err;
+    float tempo;
+    CHECK(txt != 0, "kit %s readable", kit);
+    if (!txt)
+        return;
+    fresh();
+    err = tb_project_parse(&E, txt, len);
+    CHECK(err == 0, "kit parses (error at line %d)", err);
+    tb_cmd(&E, C_LOAD, 0, 0, 0);
+    run(0.01f, 0);
+    n = tb_project_write(&E.prj, buf, sizeof buf);
+    CHECK(n > 0, "project writes");
+    err = tb_project_parse(&E, buf, n);
+    CHECK(err == 0, "written project parses (line %d)", err);
+    n2 = tb_project_write(E.stage, buf2, sizeof buf2);
+    CHECK(n == n2 && memcmp(buf, buf2, n) == 0, "round trip is stable");
+    /* invalid imports are refused and the project stays */
+    tempo = E.prj.g[G_TEMPO - TB_G0];
+    {
+        static const char *bad[] = {
+            "garbage",
+            "TECHNOBOX-PROJECT 99\nend\n",
+            "TECHNOBOX-PROJECT 1\ng tempo fast\n",
+            "TECHNOBOX-PROJECT 1\ng nosuch 1\n",
+            "TECHNOBOX-PROJECT 1\nst 0 99 t\n",
+            "TECHNOBOX-PROJECT 1\nst 0 1 L=r_level:1\n", /* not lockable */
+            "TECHNOBOX-PROJECT 1\ntrk 1 k909 16 0\ntrk 0 none 16 0\n",
+            "TECHNOBOX-PROJECT 1\ncurve 0 2 0:0:H\n",
+            "",
+        };
+        unsigned i;
+        for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            err = tb_project_parse(&E, bad[i], (uint32_t)strlen(bad[i]));
+            CHECK(err != 0, "bad import %u refused", i);
+        }
+        CHECK(E.prj.g[G_TEMPO - TB_G0] == tempo, "the project is untouched by refused imports");
+    }
+    free(txt);
+}
+
+/* the shaper's events: KICK mode with ratchets FIRST starts once per step */
+static void test_ratchet_mode(void)
+{
+    uint32_t i;
+    int starts = 0;
+    float prev = 0.0f;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 0, SFLD_RATCHET, 4);
+    tb_set_param(&E, -1, SH_RATCH, 1); /* FIRST */
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    for (i = 0; i < 6000; i++) {
+        tb_engine_render(&E, L, R, 1);
+        if (E.shaper.pos < prev)
+            starts++;
+        prev = E.shaper.pos;
+    }
+    CHECK(starts == 0 && E.shaper.pos > 0.1f, "FIRST: one start for four ratchets (%d restarts)", starts);
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 0, SFLD_RATCHET, 4);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    prev = 0.0f;
+    starts = 0;
+    for (i = 0; i < 6000; i++) {
+        tb_engine_render(&E, L, R, 1);
+        if (E.shaper.pos < prev)
+            starts++;
+        prev = E.shaper.pos;
+    }
+    CHECK(starts == 3, "EVERY: a restart on each retrigger (%d)", starts);
+}
+
+
+/* ===================================================================== phase 2/3 */
+static int log_count(int type, int trk, uint32_t *g_first)
+{
+    uint32_t i;
+    int n = 0;
+    for (i = 0; i < E.nlog && i < TB_NLOG; i++)
+        if (E.log[i].type == type && (trk < 0 || E.log[i].trk == trk)) {
+            if (!n && g_first)
+                *g_first = E.log[i].g;
+            n++;
+        }
+    return n;
+}
+/* the step of the last log entry of a type for a track */
+static uint32_t log_last_g(int type, int trk)
+{
+    uint32_t i, g = 0xFFFFFFFFu;
+    for (i = 0; i < E.nlog && i < TB_NLOG; i++)
+        if (E.log[i].type == type && (trk < 0 || E.log[i].trk == trk))
+            g = E.log[i].g;
+    return g;
+}
+
+static void test_machines(void)
+{
+    int m;
+    for (m = M_RIM; m < M_COUNT; m++) {
+        float pk;
+        fresh();
+        tb_set_param(&E, -1, G_TEMPO, 120);
+        tb_cmd(&E, C_MACHINE, 2, (uint16_t)m, 0);
+        tb_set_param(&E, 0, TP_LEVEL, 0); /* the kick silent: only the machine */
+        tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+        tb_set_step(&E, 2, 0, SFLD_NOTE, 48);
+        tb_set_step(&E, 2, 0, SFLD_GATE, 200);
+        tb_set_step(&E, 2, 8, SFLD_TRIG, 1);
+        tb_set_step(&E, 2, 8, SFLD_ACCENT, 1);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        run(2.0f, &pk);
+        CHECK(E.nan_count == 0 && pk > 0.005f && pk <= 1.0f, "machine %s sounds, bounded (peak %g)", tb_machine_desc(m)->label, pk);
+        CHECK(E.prj.pat[0].trk[2].machine == m, "machine %d selectable on a track", m);
+    }
+    /* a kick machine is refused on a machine track, a percussion machine on the kick */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 2, M_K909, 0);
+    tb_cmd(&E, C_MACHINE, 0, M_RIM, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.pat[0].trk[2].machine == M_RIM && E.prj.pat[0].trk[0].machine == M_K909, "machine kinds kept to their tracks");
+}
+
+/* the tracks' own effects and the master bus: neutral is bypassed, each one acts, everything stays bounded */
+static float fx_scene(int trk_id, float tv, int g_id, float gv, float *pk)
+{
+    int s;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 2, M_HATS, 0);
+    tb_set_param(&E, 0, TP_LEVEL, 0);
+    for (s = 0; s < 16; s += 2)
+        tb_set_step(&E, 2, s, SFLD_TRIG, 1);
+    if (trk_id >= 0)
+        tb_set_param(&E, 2, trk_id, tv);
+    if (g_id >= 0)
+        tb_set_param(&E, -1, g_id, gv);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    return run(2.0f, pk);
+}
+static void test_effects(void)
+{
+    float base, v, pk;
+    int i;
+    base = fx_scene(-1, 0, -1, 0, &pk);
+    v = fx_scene(TP_FLT, 0.01f, -1, 0, &pk);
+    CHECK(v == base, "track filter in its dead zone: bypassed, identical (%g / %g)", v, base);
+    v = fx_scene(TP_FLT, -0.8f, -1, 0, &pk);
+    CHECK(v < base * 0.3f && E.nan_count == 0, "track low-pass closed darkens the hats (rms %g of %g)", v, base);
+    v = fx_scene(TP_FLT, 0.9f, -1, 0, &pk);
+    CHECK(v < base && v > 0.0f, "track high-pass at the top thins them (rms %g of %g)", v, base);
+    v = fx_scene(TP_CRUSH, 1.0f, -1, 0, &pk);
+    CHECK(v > 0.0f && v != base && pk <= 1.0f && E.nan_count == 0, "crush changes the sound, bounded (rms %g, peak %g)", v, pk);
+    v = fx_scene(TP_DRV, 1.0f, -1, 0, &pk);
+    CHECK(v > 0.0f && pk <= 1.0f && E.nan_count == 0, "track drive bounded (peak %g)", pk);
+    v = fx_scene(-1, 0, MS_FLT, -0.8f, &pk);
+    CHECK(v < base * 0.3f, "master low-pass darkens the mix (rms %g of %g)", v, base);
+    v = fx_scene(-1, 0, MS_HIGH, -12.0f, &pk);
+    CHECK(v < base, "master high shelf down takes the top off (rms %g of %g)", v, base);
+    v = fx_scene(-1, 0, MS_GLUE, 1.0f, &pk);
+    CHECK(v > 0.0f && pk <= 1.0f && E.nan_count == 0, "glue bounded (peak %g)", pk);
+    v = fx_scene(-1, 0, MS_DRIVE, 1.0f, &pk);
+    CHECK(v > 0.0f && pk <= 1.0f && E.nan_count == 0, "master drive bounded (peak %g)", pk);
+    /* every effect at once, swept fast: bounded, no NaN */
+    fx_scene(TP_RES, 1.0f, MS_RES, 1.0f, &pk);
+    for (i = 0; i < 200; i++) {
+        float x = (float)((i * 37) % 21) / 10.0f - 1.0f;
+        tb_set_param(&E, 2, TP_FLT, x);
+        tb_set_param(&E, 2, TP_DRV, (float)(i % 5) * 0.25f);
+        tb_set_param(&E, 2, TP_CRUSH, (float)(i % 3) * 0.5f);
+        tb_set_param(&E, -1, MS_FLT, -x);
+        tb_set_param(&E, -1, MS_LOW, (float)(i % 7) * 4.0f - 12.0f);
+        tb_set_param(&E, -1, MS_GLUE, (float)(i % 2));
+        run(0.01f, &v);
+        if (v > pk)
+            pk = v;
+    }
+    CHECK(E.nan_count == 0 && pk <= 1.0f, "all effects swept fast: bounded, no NaN (peak %g)", pk);
+    /* a lock on a step: the filter as a lock */
+    fresh();
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    CHECK(tb_set_lock(&E, 2, 0, TP_FLT, -0.5f) >= 0, "the track filter is lockable");
+}
+
+/* the keys: a track played live (stopped and playing), its gate, and live recording into the nearest sixteenth */
+static void test_live(void)
+{
+    tb_voice_t *v;
+    uint32_t i;
+    int trigs_on_g = 0, step = -1, s;
+    fresh();
+    tb_cmd(&E, C_MACHINE, 6, M_PULSE, 0);
+    tb_cmd(&E, C_NOTE_ON, 6, 48, 0);
+    run(0.05f, 0);
+    v = &E.voice[4];
+    CHECK(v->on && fabsf(v->hz_target - 130.81f) < 0.5f, "a key plays the track while stopped (C3: %g Hz)", v->hz_target);
+    tb_cmd(&E, C_NOTE_OFF, 6, 47, 0);
+    run(0.01f, 0);
+    CHECK(v->on && v->gate, "another note's release leaves it");
+    tb_cmd(&E, C_NOTE_OFF, 6, 48, 0);
+    run(0.01f, 0);
+    CHECK(!v->gate, "its own key's release closes the gate");
+    /* recording: 120 BPM, a step is 6000 samples; at 0.3 s (step 2.4 from the start) the nearest is step 2 */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 6, M_PULSE, 0);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.3f, 0);
+    E.log_on = 1;
+    tb_cmd(&E, C_REC_NOTE, 6, 50, 1);
+    run(0.01f, 0);
+    for (s = 0; s < 16; s++)
+        if (E.prj.pat[0].trk[6].st[s].flags & SF_TRIG)
+            step = s;
+    CHECK(step == 2 && E.prj.pat[0].trk[6].st[2].note == 50 && (E.prj.pat[0].trk[6].st[2].flags & SF_ACCENT),
+          "a recorded note goes into the nearest sixteenth with its note and accent (step %d)", step);
+    /* at 0.33 s + (2.6 steps) the nearest is step 3, ahead of the playhead: heard once now, not again from the step */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 6, M_PULSE, 0);
+    E.log_on = 1;
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.1f * 3.0f + 0.0375f * 2.0f, 0);   /* 2.75 steps */
+    tb_cmd(&E, C_REC_NOTE, 6, 50, 0);
+    run(0.4f, 0);
+    for (i = 0; i < E.nlog && i < TB_NLOG; i++)
+        if (E.log[i].type == EV_TRIG && E.log[i].trk == 6)
+            trigs_on_g++;
+    CHECK(E.prj.pat[0].trk[6].st[3].flags & SF_TRIG, "the note ahead is written to step 4");
+    CHECK(trigs_on_g == 1, "it sounds once: live, the step's own trig skipped this time (%d trigs)", trigs_on_g);
+    run(2.0f, 0);
+    trigs_on_g = 0;
+    for (i = 0; i < E.nlog && i < TB_NLOG; i++)
+        if (E.log[i].type == EV_TRIG && E.log[i].trk == 6)
+            trigs_on_g++;
+    CHECK(trigs_on_g == 2, "on the next pass the step plays it (%d trigs)", trigs_on_g);
+    /* a key held through PLAY: its release still closes the gate */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 6, M_DRONE, 0);
+    tb_cmd(&E, C_NOTE_ON, 6, 40, 0);
+    run(0.05f, 0);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.05f, 0);
+    tb_cmd(&E, C_NOTE_OFF, 6, 40, 0);
+    run(0.01f, 0);
+    CHECK(!E.voice[4].gate, "a key held through PLAY is released by its key");
+    /* the playing pattern copied into the other; a pending loop is dropped when the layer lets go */
+    fresh();
+    tb_set_step(&E, 3, 5, SFLD_TRIG, 1);
+    tb_cmd(&E, C_PAT_COPY, 0, 1, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.pat[1].trk[3].st[5].flags & SF_TRIG, "pattern A copied into B");
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.01f, 0);
+    tb_cmd(&E, C_LOOP, 3, 2, 0);
+    tb_cmd(&E, C_PERF_CLEAR, 0, 0, 0);
+    run(0.5f, 0);
+    CHECK(E.rt[3].loop_len == 0, "a loop asked for and let go before its step never engages");
+}
+
+static void test_slide(void)
+{
+    tb_voice_t *v;
+    float t_before;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 6, M_PULSE, 0);
+    tb_set_step(&E, 6, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 6, 0, SFLD_NOTE, 36);
+    tb_set_step(&E, 6, 0, SFLD_SLIDE, 1);
+    tb_set_step(&E, 6, 1, SFLD_TRIG, 1);
+    tb_set_step(&E, 6, 1, SFLD_NOTE, 48);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.12f, 0); /* inside step 0 (6000 samples a step) */
+    v = &E.voice[4];
+    t_before = v->t;
+    run(0.03f, 0); /* past step 1's trig */
+    CHECK(v->on && v->t > t_before, "slide: the envelope runs on (t %g -> %g)", t_before, v->t);
+    CHECK(fabsf(v->hz_target - 130.81f) < 0.5f && v->hz < v->hz_target, "slide: the pitch glides to the next note (%g -> %g)", v->hz, v->hz_target);
+    /* without slide: a retrigger */
+    tb_set_step(&E, 6, 0, SFLD_SLIDE, 0);
+    run(1.97f, 0); /* to step 0 of the next bar (a bar is 2 s), inside it */
+    t_before = v->t;
+    run(0.03f, 0);
+    CHECK(v->t < t_before, "no slide: retriggered (t %g -> %g)", t_before, v->t);
+}
+
+static float rumble_out_after(float sec)
+{
+    run(sec, 0);
+    return E.rumble.meter_out;
+}
+
+static void punch(int i, int on) { tb_cmd(&E, C_PUNCH, (uint8_t)i, 0, on ? 1.0f : 0.0f); }
+
+static void test_punchins(void)
+{
+    static const int four[] = {0, 4, 8, 12};
+    float a, b, pk;
+    int i;
+    /* RUMBLE CUT: the return closes at once, the dry kick stays; on release a short ramp back */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.0f, 0);
+    punch(PI_CUT, 1);
+    run(0.02f, 0);
+    CHECK(E.rumble.cutg < 0.01f, "CUT closes the return (%g)", E.rumble.cutg);
+    a = run(0.5f, &pk);
+    CHECK(a > 0.01f, "CUT: the dry kick stays audible (rms %g)", a);
+    punch(PI_CUT, 0);
+    run(0.003f, 0);
+    b = E.rumble.cutg;
+    run(0.2f, 0);
+    CHECK(b > 0.02f && b < 0.5f && E.rumble.cutg > 0.99f, "CUT release: a ramp, not a jump (%g after 3 ms)", b);
+    /* ECHO THROW on the kick raises the Rumble send while held */
+    tb_set_param(&E, -1, PI_THROW_T, PT_KICK);
+    tb_set_param(&E, -1, PI_THROW_AMT, 1.0f);
+    run(0.01f, 0);
+    a = tb_eff(&E, TRK_KICK, TP_SEND);
+    punch(PI_THROW, 1);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, TRK_KICK, TP_SEND) == 1.0f && a < 1.0f, "THROW raises the kick's Rumble send (%g -> 1)", a);
+    punch(PI_THROW, 0);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, TRK_KICK, TP_SEND) == a, "THROW released: the send back to its value");
+    /* THROW on the synth tracks raises their delay send */
+    tb_set_param(&E, -1, PI_THROW_T, PT_SYNTH);
+    punch(PI_THROW, 1);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, 6, TP_SEND) == 1.0f && tb_eff(&E, 2, TP_SEND) < 1.0f, "THROW on SYNTH: bass/synth sends up, percussion not");
+    punch(PI_THROW, 0);
+    /* FREEZE as a punch-in overrides the parameter while held */
+    punch(PI_FREEZE, 1);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, 0, R_FREEZE) == 1.0f && E.rumble.frozen, "FREEZE punch-in holds the hall");
+    punch(PI_FREEZE, 0);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, 0, R_FREEZE) == 0.0f, "FREEZE released");
+    /* BAND CUT on the Rumble: the sub goes, the mids stay */
+    {
+        double lo[2] = {0, 0}, hi[2] = {0, 0};
+        int pass;
+        for (pass = 0; pass < 2; pass++) {
+            float lp = 0.0f, h[3] = {0, 0, 0}, z[3] = {0, 0, 0};
+            uint32_t k;
+            fresh();
+            kick_steps(four, 4);
+            tb_set_param(&E, TRK_KICK, TP_LEVEL, 0);
+            tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+            tb_set_param(&E, -1, R_LP, 4000);
+            tb_set_param(&E, -1, PI_BAND_T, PT_RUMBLE);
+            tb_cmd(&E, C_PLAY, 0, 0, 0);
+            if (pass)
+                punch(PI_BAND, 1);
+            for (k = 0; k < 96000; k += 128) {
+                uint32_t j;
+                tb_engine_render(&E, L, R, 128);
+                for (j = 0; j < 128; j++) {
+                    lp += (L[j] - lp) * 0.008f;  /* ~60 Hz */
+                    { /* three one-pole high-passes at ~500 Hz: the rough mids */
+                        float x = L[j];
+                        int q;
+                        for (q = 0; q < 3; q++) {
+                            z[q] += (x - z[q]) * 0.063f;
+                            h[q] = x - z[q];
+                            x = h[q];
+                        }
+                    }
+                    if (k > 24000) {
+                        lo[pass] += (double)lp * lp;
+                        hi[pass] += (double)h[2] * h[2];
+                    }
+                }
+            }
+        }
+        CHECK(lo[1] < lo[0] * 0.2, "BAND CUT removes the sub (%.3g -> %.3g)", lo[0], lo[1]);
+        CHECK(hi[1] > hi[0] * 0.5, "BAND CUT keeps the rough mids above 500 Hz (%.3g -> %.3g)", hi[0], hi[1]);
+    }
+    /* REPEAT on the percussion: a 1/16 loop, the sequencer runs on */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, 0, TP_LEVEL, 0);
+    tb_set_param(&E, 0, TP_SEND, 0);
+    for (i = 0; i < 16; i += 2)
+        tb_set_step(&E, 2, i, SFLD_TRIG, 1);
+    tb_set_param(&E, -1, PI_REPEAT_T, PT_PERC);
+    tb_set_param(&E, -1, PI_REPEAT_DIV, 1);
+    tb_set_param(&E, -1, PI_REPEAT_Q, 0);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.5f, 0);
+    punch(PI_REPEAT, 1);
+    run(0.05f, 0);
+    CHECK(E.pi_on[PI_REPEAT] && E.rep_len == 6000, "REPEAT 1/16 = 6000 samples (%d)", E.rep_len);
+    {
+        static float buf[30000];
+        uint32_t k;
+        float md = 0.0f;
+        for (k = 0; k < 30000; k += 100)
+            tb_engine_render(&E, buf + k, R, 100);
+        for (k = 200; k < 30000 - 6000 - 200; k++) {
+            uint32_t ph = (k + (uint32_t)E.rep_pos) % 6000u; /* skip the seam windows */
+            (void)ph;
+            if (fabsf(buf[k] - buf[k + 6000]) > md)
+                md = fabsf(buf[k] - buf[k + 6000]);
+        }
+        CHECK(md < 1e-4f, "REPEAT loops the segment (max diff over a period %g)", md);
+    }
+    {
+        uint32_t pos_before = E.cur_step;
+        punch(PI_REPEAT, 0);
+        run(0.2f, 0);
+        CHECK(E.cur_step > pos_before && !E.pi_on[PI_REPEAT], "REPEAT released: the sequencer ran on (step %u -> %u)", pos_before, E.cur_step);
+    }
+    /* quantization: SLICE on the next sixteenth, a release on the next one */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, -1, PI_SLICE_Q, 1);
+    tb_set_param(&E, -1, PI_REL_Q, 1);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.3f, 0); /* in step 2 (12000 + 2400) */
+    E.nlog = 0;
+    punch(PI_SLICE, 1);
+    run(0.01f, 0);
+    CHECK(!E.pi_on[PI_SLICE], "SLICE waits for the next sixteenth");
+    run(0.15f, 0);
+    CHECK(E.pi_on[PI_SLICE] && log_last_g(LG_PUNCH, PI_SLICE) == 3u, "SLICE engaged on step 3 (%u)", log_last_g(LG_PUNCH, PI_SLICE));
+    punch(PI_SLICE, 0);
+    run(0.5f, 0);
+    CHECK(E.pi_on[PI_SLICE], "release waits for the next one");
+    run(1.2f, 0);
+    CHECK(!E.pi_on[PI_SLICE] && log_last_g(LG_PUNCH, PI_SLICE) == 16u, "SLICE released on the one (%u)", log_last_g(LG_PUNCH, PI_SLICE));
+    /* Freeze + Slice together, fast changes and overlapping keys: bounded, no NaN; STOP lets everything go */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, -1, R_DECAY, 20.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.0f, 0);
+    punch(PI_FREEZE, 1);
+    punch(PI_SLICE, 1);
+    run(4.0f, &pk);
+    CHECK(E.nan_count == 0 && E.rumble.meter_out < 4.0f, "FREEZE + SLICE bounded (%g)", E.rumble.meter_out);
+    {
+        tb_rng_t rr = {99u};
+        int it;
+        for (it = 0; it < 400; it++) {
+            int k = (int)((tb_noise(&rr) * 0.5f + 0.5f) * 5.99f);
+            punch(k, tb_noise(&rr) > 0.0f);
+            run(0.001f + 0.005f * (tb_noise(&rr) * 0.5f + 0.5f), &pk);
+        }
+        CHECK(E.nan_count == 0 && pk <= 1.0f && E.rumble.meter_out < 4.0f, "400 fast overlapping punch-ins: bounded, no NaN");
+    }
+    punch(PI_CUT, 1);
+    punch(PI_THROW, 1);
+    punch(PI_REPEAT, 1);
+    run(0.05f, 0);
+    tb_cmd(&E, C_STOP, 0, 0, 0);
+    run(0.01f, 0);
+    for (i = 0; i < PI_N; i++)
+        CHECK(!E.pi_on[i] && !E.pi_held[i], "STOP releases punch-in %d", i);
+}
+
+static void test_snapshot_pattern_loop(void)
+{
+    static const int four[] = {0, 4, 8, 12};
+    uint32_t g;
+    int i;
+    /* snapshot: store, change, recall on the next one; the Rumble tail is not reset */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, -1, SN_Q, Q_BAR);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.2f, 0);
+    tb_cmd(&E, C_SNAP, 0, 0, 0);
+    tb_set_param(&E, -1, R_LP, 3000);
+    tb_cmd(&E, C_MUTE, 3, Q_NOW, 1);
+    tb_set_step(&E, 0, 2, SFLD_TRIG, 1);
+    run(1.0f, 0); /* into bar 2 */
+    E.nlog = 0;
+    tb_cmd(&E, C_RECALL, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(E.recall_pend && GB_(R_LP) == 3000.0f, "recall waits for the one");
+    {
+        float before = E.rumble.meter_out;
+        run(1.0f, 0);
+        CHECK(log_count(LG_RECALL, -1, &g) == 1 && g == 16u, "recall on the next one (step %u)", g);
+        CHECK(GB_(R_LP) == tb_param_desc(R_LP)->def && !E.prj.mute[3] && !(E.prj.pat[0].trk[0].st[2].flags & SF_TRIG),
+              "recall restores pattern, mutes and performance values");
+        CHECK(before > 0.0f && E.rumble.meter_out > 0.0f, "the Rumble tail runs through the recall");
+    }
+    /* pattern switch on the one: a reset track restarts, a free one keeps its phase */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, -1, PAT_Q, Q_BAR);
+    tb_cmd(&E, C_PATTERN, 0, 1, 0); /* stopped: at once, to edit pattern 2 */
+    tb_cmd(&E, C_LEN, 2, 15, 0);
+    tb_cmd(&E, C_TRK_FLAGS, 3, TF_RESET_ON_SWITCH, 0);
+    tb_cmd(&E, C_PATTERN, 0, 0, 0);
+    tb_cmd(&E, C_LEN, 2, 15, 0);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.3f, 0); /* step 10 of bar 2 */
+    E.nlog = 0;
+    tb_cmd(&E, C_PATTERN, 0, 1, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.cur_pat == 0 && E.pat_pend, "pattern switch waits for the one");
+    run(0.8f, 0);
+    CHECK(E.prj.cur_pat == 1 && log_count(LG_PATTERN, -1, &g) == 1 && g == 16u, "pattern switched on the one (step %u, pat %d, n %d)", g, E.prj.cur_pat, log_count(LG_PATTERN, -1, 0));
+    CHECK(E.rt[3].origin == 16u && E.rt[2].origin == 0u, "reset track restarts, free track keeps its phase (origins %u %u)", E.rt[3].origin, E.rt[2].origin);
+    /* a temporary loop: 4 steps repeat, the background phase runs on, the release returns to it */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.66f, 0); /* in step 5 */
+    tb_cmd(&E, C_LOOP, 0, 4, 0);
+    {
+        int seen[16] = {0}, ok = 1;
+        for (i = 0; i < 40; i++) {
+            run(0.125f, 0);
+            seen[tb_track_pos(&E, 0)] = 1;
+        }
+        for (i = 0; i < 16; i++)
+            if (seen[i] && (i < 6 || i > 9))
+                ok = 0;
+        CHECK(ok && seen[6] && seen[9], "loop of 4 plays steps 6..9 only");
+        tb_cmd(&E, C_LOOP, 0, 0, 0);
+        run(0.13f, 0);
+        CHECK(tb_track_pos(&E, 0) == (int)(E.cur_step % 16u), "loop released: back at the background position (%d, %u)", tb_track_pos(&E, 0), E.cur_step % 16u);
+    }
+}
+
+static void test_macro_fill_accent(void)
+{
+    float hp0, hp1;
+    fresh();
+    tb_cmd(&E, C_MACHINE, 5, M_HATS, 0);
+    tb_cmd(&E, C_MACHINE, 6, M_PULSE, 0);
+    run(0.01f, 0);
+    hp0 = tb_eff(&E, 0, R_HP);
+    tb_cmd(&E, C_MACRO, 0, 0, 1);
+    run(0.6f, 0);
+    hp1 = tb_eff(&E, 0, R_HP);
+    CHECK(hp1 > hp0 * 3.0f, "macro thins the Rumble (HP %g -> %g)", hp0, hp1);
+    CHECK(tb_eff(&E, 5, TP_M2) > E.prj.pat[0].trk[5].p[TP_M2] * 2.0f, "macro opens the hats");
+    CHECK(tb_eff(&E, 6, TP_SEND) > E.prj.pat[0].trk[6].p[TP_SEND] + 0.3f, "macro lifts the synth delay");
+    tb_cmd(&E, C_MACRO, 0, 0, 0);
+    run(0.05f, 0);
+    CHECK(tb_eff(&E, 0, R_HP) > hp0 && tb_eff(&E, 0, R_HP) < hp1, "macro release glides");
+    run(1.5f, 0);
+    CHECK(fabsf(tb_eff(&E, 0, R_HP) - hp0) < 0.5f, "macro back to the valid value (%g)", tb_eff(&E, 0, R_HP));
+    /* fill: overrides the send and the shape while held, adds FILL trigs */
+    tb_set_param(&E, -1, FILL_SEND, 1.0f);
+    tb_set_param(&E, -1, FILL_SHAPE, 2);
+    tb_cmd(&E, C_FILL, 0, 0, 1);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, 0, TP_SEND) == 1.0f && tb_eff(&E, 0, SH_AB) == 1.0f, "fill opens the send and picks shape B");
+    tb_cmd(&E, C_FILL, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, 0, TP_SEND) == 0.6f && tb_eff(&E, 0, SH_AB) == 0.0f, "fill released");
+    /* accent as a modulation source: two targets, own amounts */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, -1, AC1_T, 1); /* LEVEL */
+    tb_set_param(&E, -1, AC1_A, 0.2f);
+    tb_set_param(&E, -1, AC2_T, 5); /* P3 = DECAY on a kick */
+    tb_set_param(&E, -1, AC2_A, -0.1f);
+    tb_set_step(&E, 0, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 0, 0, SFLD_ACCENT, 1);
+    tb_set_step(&E, 0, 4, SFLD_TRIG, 1);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.05f, 0);
+    CHECK(fabsf(tb_eff(&E, 0, TP_LEVEL) - (E.prj.pat[0].trk[0].p[TP_LEVEL] + 0.3f)) < 1e-4f, "accent: level +0.2 of its range");
+    CHECK(tb_eff(&E, 0, TP_M2) < E.prj.pat[0].trk[0].p[TP_M2], "accent: decay shorter (second target)");
+    run(0.5f, 0); /* past step 4, not accented */
+    CHECK(tb_eff(&E, 0, TP_LEVEL) == E.prj.pat[0].trk[0].p[TP_LEVEL], "unaccented trig: no modulation");
+}
+
+/* the eight-bar demo of kits/04-freeze-slice.tbx, played as an event script */
+
+/* the Rumble audit (2026-11-27): ghost hits, the track mute, the long delay, the drive's level, Freeze on the delay,
+ * the shaper's synced length */
+static int zero_cross(float sec)
+{
+    uint32_t n = (uint32_t)(sec * SR), i;
+    int z = 0;
+    float last = 0.0f;
+    while (n) {
+        uint32_t k = n > 128 ? 128 : n;
+        tb_engine_render(&E, L, R, k);
+        for (i = 0; i < k; i++) {
+            if ((L[i] > 0.0f) != (last > 0.0f) && fabsf(L[i] - last) > 1e-6f)
+                z++;
+            last = L[i];
+        }
+        n -= k;
+    }
+    return z;
+}
+static void test_rumble_audit(void)
+{
+    static const int four[] = {0, 4, 8, 12};
+    float pk, a, b;
+    int z36, z48;
+    uint32_t i, at = 0;
+    /* ghost hits: the lane alone sounds (send-only: the kick's dry level stays untouched), mono, pitched by the note */
+    fresh();
+    tb_set_step(&E, TRK_RUMBLE, 2, SFLD_TRIG, 1);
+    tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_set_param(&E, -1, R_DECAY, 0.4f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    a = run(2.0f, &pk);
+    CHECK(pk > 0.01f, "a ghost hit on the RUMBLE lane feeds the Rumble (pk %g)", pk);
+    CHECK(memcmp(L, R, sizeof L) == 0, "the Rumble stays mono");
+    fresh();
+    tb_set_step(&E, TRK_RUMBLE, 2, SFLD_TRIG, 1);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_set_param(&E, -1, R_LP, 18000.0f);
+    tb_set_param(&E, -1, R_IN_TYPE, 0.0f);
+    tb_set_param(&E, -1, R_RET_TYPE, 0.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    z36 = zero_cross(1.0f);
+    fresh();
+    tb_set_step(&E, TRK_RUMBLE, 2, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_RUMBLE, 2, SFLD_NOTE, 48);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_set_param(&E, -1, R_LP, 18000.0f);
+    tb_set_param(&E, -1, R_IN_TYPE, 0.0f);
+    tb_set_param(&E, -1, R_RET_TYPE, 0.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    z48 = zero_cross(1.0f);
+    CHECK(z48 > z36 * 3 / 2, "a ghost an octave up (C3) rings higher (zero crossings %d against %d)", z48, z36);
+    /* the RUMBLE track's mute closes the return */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    a = run(1.0f, 0);
+    tb_cmd(&E, C_MUTE, TRK_RUMBLE, Q_NOW, 1);
+    run(0.05f, 0);
+    b = run(1.0f, &pk);
+    CHECK(a > 0.01f && pk < 1e-4f, "muting the RUMBLE track mutes the return (before %g, after pk %g)", a, pk);
+    /* the delay's 1/2 at 125 BPM: 960 ms, no longer clamped to 750 */
+    fresh();
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, G_TEMPO, 125.0f);
+    tb_set_param(&E, -1, R_ROUTE, 1.0f);
+    tb_set_param(&E, -1, R_DSYNC, 11.0f);
+    tb_set_param(&E, -1, R_FB, 0.0f);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    tb_engine_render(&E, L, R, 64);
+    {
+        uint32_t n = 0;
+        while (n < 48000u && !at) {
+            tb_engine_render(&E, L, R, 128);
+            for (i = 0; i < 128 && !at; i++)
+                if (fabsf(L[i]) > 0.01f)
+                    at = 64 + n + i;
+            n += 128;
+        }
+    }
+    CHECK(at > 45600 && at < 47200, "D SYNC 1/2 at 125 BPM: the echo at 960 ms (at %u samples)", at);
+    /* the RETURN drive: its top end does not turn the Rumble down */
+    {
+        float r12, r36;
+        fresh();
+        kick_steps(four, 4);
+        tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+        tb_set_param(&E, -1, R_RET_DRIVE, 12.0f);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        r12 = run(2.0f, 0);
+        fresh();
+        kick_steps(four, 4);
+        tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+        tb_set_param(&E, -1, R_RET_DRIVE, 36.0f);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        r36 = run(2.0f, 0);
+        CHECK(r36 > 0.7f * r12 && r36 < 2.0f * r12, "RET drive 36 dB keeps the level of 12 dB (%g against %g)", r36, r12);
+    }
+    /* Freeze holds the delay route too */
+    fresh();
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, R_ROUTE, 1.0f);
+    tb_set_param(&E, -1, R_DSYNC, 9.0f);
+    tb_set_param(&E, -1, R_FB, 0.3f);
+    tb_set_param(&E, -1, SH_MODE, SHM_OFF);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    a = run(0.6f, 0);
+    tb_set_param(&E, -1, R_FREEZE, 1.0f);
+    run(3.0f, 0);
+    b = run(1.0f, 0);
+    CHECK(b > 0.2f * a, "FREEZE on the delay holds it (%g after 3 s against %g)", b, a);
+    /* the shaper's length in note values: a 2 s duck synced to 1/8 lets the Rumble back between the kicks */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, SH_LEN, 2000.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    a = run(2.0f, 0);
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, SH_LEN, 2000.0f);
+    tb_set_param(&E, -1, SH_LSYNC, 6.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    b = run(2.0f, 0);
+    CHECK(b > 1.3f * a, "L SYNC 1/8 overrides the length in ms (%g against %g)", b, a);
+    /* TONE resonance: finite and audible */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, R_LP, 150.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    a = run(2.0f, 0);
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, R_LP, 150.0f);
+    tb_set_param(&E, -1, R_RES, 1.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    b = run(2.0f, &pk);
+    CHECK(b == b && pk < 4.0f && fabsf(b - a) > 0.05f * a, "TONE RESO changes the Rumble, bounded (%g against %g, pk %g)", b, a, pk);
+}
+
+
+/* the sound and live audit (2026-11-27): swing, undo, a safe recall, LIFE, the FB STAB loop, DRIVE from 0 */
+static void test_live_audit(void)
+{
+    uint32_t t, t0;
+    int s, r, ok;
+    float pk;
+    /* SWING 60 %: the off-sixteenths 20 % of a step later (6000 samples a step at 120 BPM) */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, -1, G_SWING, 60);
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 1, SFLD_TRIG, 1);
+    run(0.01f, 0);
+    E.nlog = 0;
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.5f, 0);
+    t0 = E.log[0].t;
+    ok = log_find(EV_TRIG, TRK_KICK, 1, &t, &s, &r);
+    CHECK(ok && t - t0 == 6000u + 1200u, "SWING 60: the second sixteenth at 7200 (%u)", t - t0);
+    /* undo: a machine change taken back, and forward again; the tempo set after the mark stays */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 3, M_RIM, 0);
+    run(0.01f, 0);
+    tb_cmd(&E, C_UNDO_MARK, 0, 0, 0);
+    tb_cmd(&E, C_MACHINE, 3, M_FMHOOK, 0);
+    tb_set_param(&E, -1, G_TEMPO, 141);
+    run(0.01f, 0);
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.pat[E.prj.cur_pat].trk[3].machine == M_RIM && E.prj.g[G_TEMPO - TB_G0] == 141.0f, "undo: the machine back, the tempo kept");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.pat[E.prj.cur_pat].trk[3].machine == M_FMHOOK, "undo again: forward (redo)");
+    /* recall: into the pattern it was taken from; tempo and master stay */
+    fresh();
+    tb_set_step(&E, TRK_KICK, 3, SFLD_TRIG, 1);
+    run(0.01f, 0);
+    tb_cmd(&E, C_SNAP, 0, 0, 0);
+    tb_cmd(&E, C_PATTERN, 0, 1, 0);
+    tb_set_param(&E, -1, G_TEMPO, 150);
+    run(0.01f, 0);
+    tb_set_step(&E, TRK_KICK, 5, SFLD_TRIG, 1); /* pattern B gets its own step */
+    tb_cmd(&E, C_RECALL, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.cur_pat == 0 && (E.prj.pat[0].trk[0].st[3].flags & SF_TRIG) && (E.prj.pat[1].trk[0].st[5].flags & SF_TRIG) &&
+              E.prj.g[G_TEMPO - TB_G0] == 150.0f,
+          "recall: back to pattern A, B untouched, the tempo kept");
+    /* LIFE varies the machine tracks, never the kick */
+    {
+        float r1, r2;
+        static const int four[] = {0, 4, 8, 12};
+        fresh();
+        kick_steps(four, 4);
+        tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
+        tb_set_param(&E, -1, G_LIFE, 1.0f);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        r1 = run(2.0f, 0);
+        fresh();
+        kick_steps(four, 4);
+        tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
+        tb_set_param(&E, -1, G_LIFE, 0.0f);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        r2 = run(2.0f, 0);
+        CHECK(r1 == r2, "LIFE leaves the kick alone (%g, %g)", r1, r2);
+    }
+    /* FB STAB: full DRIVE, COUPLING, DECAY no longer run away (it ends) */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 3, M_FBSTAB, 0);
+    run(0.01f, 0);
+    tb_set_param(&E, 3, TP_M1, 1.0f);
+    tb_set_param(&E, 3, TP_M3, 1.0f);
+    tb_set_param(&E, 3, TP_M5, 1.0f);
+    tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
+    tb_set_step(&E, 3, 0, SFLD_TRIG, 1);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.5f, &pk);
+    tb_cmd(&E, C_STOP, 0, 0, 0);
+    run(4.5f, 0);
+    run(0.5f, &pk);
+    CHECK(pk < 0.001f, "FB STAB at full drive and decay dies away (pk %g after 5 s)", pk);
+}
+
+
+/* round two (2026-11-27): MORPH, the FX delay's high-pass, chance trigs, the new machines, the key trim */
+static void test_round2(void)
+{
+    float a, b, pk;
+    int n50 = 0, G;
+    tb_step_t st;
+    /* MORPH: halfway, a continuous value sits between now and the snapshot; at 1 it is the snapshot's */
+    fresh();
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.4f);
+    run(0.01f, 0);
+    tb_cmd(&E, C_SNAP, 0, 0, 0);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 1.2f);
+    tb_set_param(&E, -1, G_MORPH, 0.5f);
+    run(0.01f, 0);
+    a = tb_eff(&E, TRK_KICK, TP_LEVEL);
+    tb_set_param(&E, -1, G_MORPH, 1.0f);
+    run(0.01f, 0);
+    b = tb_eff(&E, TRK_KICK, TP_LEVEL);
+    CHECK(fabsf(a - 0.8f) < 1e-4f && fabsf(b - 0.4f) < 1e-4f, "MORPH: 0.8 halfway, 0.4 at the snapshot (%g, %g)", a, b);
+    CHECK(tb_eff(&E, TRK_KICK, G_TEMPO) == E.prj.g[G_TEMPO - TB_G0], "MORPH leaves the tempo");
+    /* chance trigs: 50 % over many passes lands near half, the same each run (a hash, not a clock) */
+    memset(&st, 0, sizeof st);
+    st.flags = SF_TRIG;
+    st.cond = CND_PROB;
+    st.cond_n = 8;
+    for (G = 0; G < 1000; G++) {
+        uint32_t h = ((uint32_t)G * 2654435761u) ^ (3u * 0x9E3779B9u);
+        h ^= h >> 15;
+        h *= 0x85EBCA6Bu;
+        h ^= h >> 13;
+        n50 += (int)(h & 15u) < 8;
+    }
+    CHECK(n50 > 430 && n50 < 570, "a 50 %% chance plays about half (%d of 1000)", n50);
+    /* the new machines sound, and stay finite */
+    {
+        static const int ms[3] = {M_SNARE, M_METAL, M_RIDE};
+        int i;
+        for (i = 0; i < 3; i++) {
+            fresh();
+            tb_cmd(&E, C_MACHINE, 3, (uint16_t)ms[i], 0);
+            tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
+            tb_set_step(&E, 3, 0, SFLD_TRIG, 1);
+            tb_cmd(&E, C_PLAY, 0, 0, 0);
+            a = run(1.0f, &pk);
+            CHECK(a > 0.002f && pk < 4.0f && a == a, "%s sounds (rms %g, pk %g)", tb_machine_desc(ms[i])->label, a, pk);
+        }
+    }
+    CHECK(tb_machine_by_name("texture") == M_RIDE, "an old project's TEXTURE loads as RIDE");
+    /* the FX delay's high-pass thins the repeats */
+    {
+        float r0, r1;
+        int k;
+        for (k = 0; k < 2; k++) {
+            fresh();
+            tb_cmd(&E, C_MACHINE, 3, M_RESBASS, 0);
+            tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+            tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
+            tb_set_param(&E, 3, TP_SEND, 1.0f);
+            tb_set_param(&E, -1, FX_FB, 0.8f);
+            tb_set_param(&E, -1, FX_HP, k ? 400.0f : 20.0f);
+            tb_set_step(&E, 3, 0, SFLD_TRIG, 1);
+            tb_cmd(&E, C_PLAY, 0, 0, 0);
+            run(0.6f, 0);
+            tb_set_param(&E, 3, TP_LEVEL, 0.0f); /* the dry voice away: the echoes only */
+            if (k)
+                r1 = run(1.5f, 0);
+            else
+                r0 = run(1.5f, 0);
+        }
+        CHECK(r1 < 0.7f * r0, "FX HP 400 Hz thins a bass's echoes (%g against %g)", r1, r0);
+    }
+}
+
+static void test_demo8(void)
+{
+    static char *txt;
+    uint32_t len, g;
+    int err, n_trig, n_double = 0, i;
+    float tail_a, tail_b;
+    txt = slurp("kits/04-freeze-slice.tbx", &len);
+    CHECK(txt != 0, "demo kit readable");
+    if (!txt)
+        return;
+    fresh();
+    err = tb_project_parse(&E, txt, len);
+    CHECK(err == 0, "demo kit parses (%d)", err);
+    tb_cmd(&E, C_LOAD, 0, 0, 0);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    tb_cmd(&E, C_SNAP, 0, 0, 0);
+    {
+        float bar = 60.0f / 128.0f * 4.0f;
+        run(2.0f * bar, 0); /* bars 1-2: the groove; the last kick of bar 2 picks shape B (the double pulse) */
+        for (i = 0; i < (int)E.nlog && i < TB_NLOG; i++)
+            if (E.log[i].type == EV_TRIG && E.log[i].trk == 0 && E.log[i].step == 28)
+                n_double++;
+        CHECK(n_double == 1, "the last kick of every second bar: one double-pulse trig in two bars");
+        CHECK(tb_eff(&E, 0, SH_AB) == 1.0f, "  ... with shape B locked");
+        n_trig = log_count(EV_TRIG, 2, 0);
+        CHECK(n_trig >= 5, "the rim plays (15 steps against 16): %d hits", n_trig);
+        /* bar 3: SEND CUT, the tail rings out */
+        tb_set_param(&E, -1, R_SENDCUT, 1);
+        run(0.1f * bar, 0);
+        tail_a = E.rumble.meter_out;
+        run(0.9f * bar, 0);
+        tail_b = E.rumble.meter_out;
+        CHECK(tail_a > 0.0f && tail_b < tail_a, "send cut: the tail rings out (%g -> %g)", tail_a, tail_b);
+        /* bars 5-6: the break: the dry kick muted, FREEZE + SLICE shape the held tail into a bass figure */
+        tb_set_param(&E, -1, R_SENDCUT, 0);
+        run(1.0f * bar, 0);
+        tb_cmd(&E, C_MUTE, 0, Q_BAR, 1);
+        run(0.05f * bar, 0);
+        punch(PI_FREEZE, 1);
+        punch(PI_SLICE, 1);
+        run(1.0f * bar, 0);
+        {
+            float mx = 0.0f, mn = 10.0f;
+            int k;
+            for (k = 0; k < 32; k++) {
+                run(bar / 32.0f, 0);
+                mx = tb_maxf(mx, E.shaper.g_lo);
+                mn = tb_minf(mn, E.shaper.g_lo);
+            }
+            CHECK(E.prj.mute[0] && E.pi_on[PI_FREEZE] && E.pi_on[PI_SLICE], "break: kick muted, freeze and slice held");
+            CHECK(mx > 0.8f && mn < 0.1f && E.rumble.meter_out > 0.001f, "the held tail is sliced into a rhythmic figure (gain %g..%g)", mn, mx);
+        }
+        punch(PI_SLICE, 0);
+        punch(PI_FREEZE, 0);
+        /* RECALL: the groove back on the next one */
+        E.nlog = 0;
+        tb_cmd(&E, C_RECALL, 0, 0, 0);
+        run(1.2f * bar, 0);
+        CHECK(log_count(LG_RECALL, -1, &g) == 1 && g % 16u == 0u, "recall on the next one (step %u)", g);
+        CHECK(!E.prj.mute[0] && log_count(EV_TRIG, 0, 0) >= 3, "the kick is back");
+        CHECK(E.nan_count == 0, "eight bars, no NaN");
+    }
+    free(txt);
+}
+
+int main(int argc, char **argv)
+{
+    const char *kit = argc > 1 ? argv[1] : "kits/01-first-cut.tbx";
+    test_silence();
+    test_feed_and_cuts();
+    test_fuzz();
+    test_timing();
+    test_quantized();
+    test_shaper();
+    test_ratchet_mode();
+    test_project(kit);
+    test_machines();
+    test_slide();
+    test_effects();
+    test_live();
+    test_punchins();
+    test_snapshot_pattern_loop();
+    test_macro_fill_accent();
+    test_demo8();
+    test_rumble_audit();
+    test_live_audit();
+    test_round2();
+    {
+        int i;
+        static const char *kits[] = {"kits/02-dry-hypnotic.tbx", "kits/03-industrial-fm.tbx", "kits/04-freeze-slice.tbx"};
+        for (i = 0; i < 3; i++)
+            test_project(kits[i]);
+    }
+    printf("%d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

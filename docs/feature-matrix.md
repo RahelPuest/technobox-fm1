@@ -1,0 +1,116 @@
+# Feature-Matrix
+
+Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
+**HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.2.0, 2026-11-26.
+
+Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
+(tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
+
+## Phase 1 – vertikaler Schnitt (abgeschlossen)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Parametermodell mit stabilen IDs, Bereichen, Texten | gebaut, auto | core/tb_params.{h,c}, web/src/constants.js (generiert) | T, B |
+| 909 PUNCH (Sinus-Body, Pitch-Sweep, separater Click) | gebaut, auto | core/tb_kick.c | T, G, H |
+| Kick-Send → Eingangsdrive → Hall → HP/LP → Return-Drive → Volume Shaper → Return | gebaut, auto | core/tb_rumble.c, tb_shaper.c | T, G |
+| Rumble ohne Kick stumm (Rumble-Spur-Trigs nur mit GHOST 0) | auto | – | T `test_silence` |
+| Ghost-Hits: Rumble-Spur-Trigs und Tasten auf RUMBLE schlagen die Kick nur in den Rumble an, nach Note gestimmt, GHOST lockbar | gebaut, auto | tb_kick.c, tb_engine.c | T `test_rumble_audit`, H, P (fx-parity) |
+| Rumble-Spur stumm = Return stumm (mit MUTE Q) | gebaut, auto | tb_engine.c | T |
+| Rumble-Delay 1 s (D TIME ganz, 1/2 ab 120 BPM, darunter halbiert); Freeze hält auch das Delay | gebaut, auto | tb_rumble.c | T |
+| TONE-Resonanz (RESO), Shaper-Länge in Notenwerten (L SYNC), Drive ohne Pegelverlust über 18 dB | gebaut, auto | tb_rumble.c, tb_dsp.h, tb_engine.c | T, P |
+| FM-1: RUMBLE-Seite als Live-Seite (R SND, DECAY, TONE, LEVEL …), HOME auf RUMBLE mit R SND/LEVEL/TONE | gebaut, auto | app.c | H |
+| Rumble: Stereobreite oberhalb des Subs, Hall-Charakter (Raum/Platte), Pre-Delay in Notenwerten | offen (Vorschlag aus dem Audit) | – | – |
+| Lautheit pro Machine eingemessen; Accent +2,5 dB auf allen Machines; DRIVE stetig ab 0; Filter/Q mit Pegelausgleich | gebaut, auto | tb_voice.c | Sweep-Messung, T, P |
+| 808-Hats (6 Oszillatoren, BP 3,44/7,1 kHz, zwei Bänder), 909-Clap-Werte für BURST, 303-Art bei PULSE BASS (24 dB, Accent-Sweep) | gebaut, auto | tb_voice.c, tb_params.c | P, Golden |
+| FB STAB ohne Aufschaukeln; tote Regelbereiche korrigiert (HARD TAIL TONE, IMPULSE/RES PAIR FILTER, FM FEEDBK) | gebaut, auto | tb_voice.c, tb_kick.c, tb_params.c | T `test_live_audit` |
+| SWING (war definiert, aber ohne Wirkung), LIFE (Variation pro Anschlag, nicht die Kick) | gebaut, auto | tb_engine.c | T |
+| Undo/Redo (SEL + HOME) über den Staging-Puffer; Recall ins Herkunfts-Pattern, Tempo/Master bleiben; Auto-Snapshot beim Laden; Snapshot nur mit SEL | gebaut, auto | tb_engine.c, app.c | T, H |
+| PRESET wählt nur aus, OCT+ lädt (Machine, Kurven-Preset); PERFORM-Knöpfe = Master-Filter, R SND, TONE, THROW; HOME K4 = FLTR, SEQ K4 = SWING | gebaut, auto | app.c | H |
+| Knopf-Beschleunigung, quadratische Pegel-Kurven, TUNE in Halbtönen, Bass/Synth-SOUND-Reihen nach Klang geordnet; Kopfzeile FRZ/CUT/RM/Q; SAVE blinkt bei Änderungen; Kit-Wechsel im Browser fragt beim Spielen | gebaut | app.c, tb_params.c, app.js | H, B |
+| Runde 2: MORPH zum Snapshot (ARP + K1), Solo (ARP + SEL + Taste), Zufall im Sweetspot (SEL + REC), Autosave, Zufalls-Trigs 25/50/75 %, FX HP, SNARE und METAL, Pegel unabhängig von der Tonhöhe, Browser-MIDI wie FM-1 | gebaut, auto | tb_engine.c, tb_voice.c, tb_project.c, app.c, app.js | T `test_round2`, H, P |
+| RIDE statt TEXTURE (808-Cymbal-Bänder, Glocke, Stock, 909-LO-FI); EDIT halten = Machine-Auswahl auf den Tasten | gebaut, auto | tb_voice.c, tb_params.c, app.c | T, H, P |
+| Retrig pro Spur, Tap-Tempo/Nudge, Modal-Resonator, Cowbell, mehrere Szenen-Speicher, ein Fill „nächster Takt“ | offen | – | – |
+| Dry-Mute speist Rumble weiter; Send Cut lässt ausklingen; Return Mute; Freeze hält/klingt danach ab | auto | – | T `test_feed_and_cuts` |
+| 16 Steps, Transport, Tempo | gebaut, auto | core/tb_engine.c | T, B, H |
+| Demo-Pattern „First Cut“ | gebaut, auto | kits/01-first-cut.tbx (eingebaut in app.c ist Dry Hypnotic) | G, P, B, H |
+| Produzierbarer Web-Build (WASM im AudioWorklet, statisch, Unterpfad-fähig) | gebaut, auto | tools/build_web.sh, web/ | B (unter `/technobox/`) |
+| FM-1-Firmware (Host-Simulator + `.fwsc`) | gebaut, auto | firmware/technobox/ | H; Device-Build-Checks |
+| Laufen auf dem FM-1, CPU-Last, Audio-Aussetzer | **HW-offen** | – | – |
+
+## Über Phase 1 hinaus bereits gebaut
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Kicks WAREHOUSE, INDUSTRIAL HAMMER, HARD TAIL (gemeinsame Pitch/Punch/Decay/Drive) | gebaut | core/tb_kick.c | B (Wechsel), H (Wechsel); **Klang nicht abgehört-zertifiziert** |
+| Vier Routings (Reverb, Delay, D>R, R>D), wet-only | gebaut, auto | tb_rumble.c | T `test_fuzz` (alle 4) |
+| Drei Drive-Slots (IN: Soft/Asym/Fold; FB: Soft/Hard/Crush; RET: Soft/Asym/Hard), Trim, DC-Blocker | gebaut, auto | tb_dsp.h, tb_rumble.c | T (Extremwerte, schnelle Wechsel, keine NaN, begrenzt) |
+| Delay in ms oder Clock-Teilung, Feedback ≤ 0,98, Feedback-LP, Zeit-Glide | gebaut, auto | tb_rumble.c | T (max. Feedback 20 s begrenzt) |
+| Tap FULL/BODY/TAIL, PRE/POST Kick-Drive | gebaut | tb_rumble.c `tb_rumble_tap` | B (wählbar); Klang nicht separat geprüft |
+| Optionaler Post-LP hinter Return-Drive | gebaut | tb_rumble.c | – |
+| Volume Shaper: A/B, ≤ 8 Punkte, Linear/Smooth/Hold, Presets DUCK/SWELL/DOUBLE/GATE/GAPS/SLICE | gebaut, auto | tb_shaper.c | T `test_shaper`, B (Editor) |
+| Shaper-Modi KICK (inkl. Microtiming), CLOCK (Beat/Takt/2 Takte), STEP (Rumble-Spur) | gebaut, auto | tb_engine.c | T (Start exakt auf dem Hit-Sample) |
+| Ratchet-Modus EVERY/FIRST | auto | – | T `test_ratchet_mode` |
+| Depth, Shift, Shape A/B pro Step lockbar; A/B-Wechsel quantisiert (Beat/Takt) | gebaut, auto | tb_engine.c | T `test_quantized` |
+| Gesplittete Depth (Tiefen/Höhen), komplementärer Split | gebaut, auto | tb_rumble.c | T: gleiche Depth = identische Summe (max. Abw. < 1e-5) |
+| Step: Trig, Accent, Microtiming ±50 %, Ratchets 1–8, Bedingungen (FILL, nicht FILL, k-ter von n) | gebaut, auto | tb_engine.c | T (Zeitpunkte sample-genau) |
+| Parameter-Locks (4 pro Step) inkl. Rumble-Parameter auf Kick- und Rumble-Spur | gebaut, auto | tb_engine.c | T, B, H |
+| Eigene Spurlängen, 15 gegen 16, Reset nach N Takten | gebaut, auto | tb_engine.c | T (15/16-Zeitpunkte) |
+| Quantisierte Mutes (sofort/Beat/Eins), Phase bleibt | gebaut, auto | tb_engine.c | T |
+| Momentanes Fill | gebaut | tb_engine.c (C_FILL) | B (Taste), – (keine Fill-Assertion) |
+| Projektformat (Text, versioniert), Import/Export, ungültige Importe ohne Datenverlust | gebaut, auto | core/tb_project.c | T (Roundtrip, 9 Fehlerfälle), B |
+| Projekt-Wechsel quantisiert auf die nächste Eins, Fahnen laufen weiter | gebaut | tb_engine.c `load_pending` | – (keine eigene Assertion) |
+| Speichern im FM-1-Flash (4 Store-Objekte) | gebaut, auto | firmware/technobox/app.c | H (`store_writes`) |
+| Web: Offline-WAV-Export Takt a–b (gleiche Engine) | gebaut | web/src/app.js `renderWav` | – (manuell) |
+| Web MIDI (optional, Feature Detection): Noten 36/37, Start/Stop | gebaut | web/src/app.js | – (kein MIDI im CI) |
+| Lokales Speichern (localStorage) | gebaut | web/src/app.js | – |
+| Event-Log (Engine) und Anzeige | gebaut, auto | tb_engine.c `log` | T |
+
+## Phase 2/3 (0.2.0)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Percussion: RIM, SCRAPE, SKIN, WIRE, BURST, NOISE HATS (Closed/Open per Note 46, Choke), RIDE, SNARE, METAL | gebaut, auto | core/tb_voice.c, tb_params.c | T `test_machines` (jede klingt, begrenzt, keine NaN), G (Kits 02–04) |
+| Bass/Synth: IMPULSE, RES PAIR, FILT VOICE, FB STAB, PULSE, FM BASS, RES BASS, CHORD STAB, FM HOOK, SYNC LEAD, RES DRONE | gebaut, auto | core/tb_voice.c | T `test_machines`; **Klang nicht abgehört-zertifiziert** |
+| Machine-Wahl über das Machine-Menü (Spuren 3–8 jede, Kick nur Kicks) | gebaut, auto | tb_engine.c C_MACHINE, app.c PRESET, web Machine-Menü | T, B, H |
+| Accent-Verhalten je Machine | gebaut | tb_voice.c | Pegelmessung je Machine (Entwicklung), keine Assertion je Machine |
+| Slide (Glide bei weiterlaufender Hüllkurve), Gate-Länge | gebaut, auto | tb_engine.c EV_OFF, tb_voice.c | T `test_slide` |
+| FX-Delay (dunkel, begrenzt) für Spuren 3–8 | gebaut | tb_engine.c | G, P |
+| Accent als Modulationsquelle (3 Ziele, eigene Beträge) | gebaut, auto | tb_engine.c `tb_eff` | T |
+| Punch-ins CUT, SLICE, THROW, BAND, REPEAT, FREEZE mit Zielwahl | gebaut, auto | tb_engine.c (`pi_*`) | T `test_punchins`, B (Maus, Taste), H (FM-1-Tasten) |
+| Punch-in-Quantisierung (SLICE/REPEAT 1/16, Release sofort/Eins), Priorität, Overrides | gebaut, auto | tb_engine.c | T (Zeitpunkte im Event-Log) |
+| Freeze + Slice, schnelle Wechsel, überlappende Tasten; Stop/Fokus/Pointer-Cancel räumen auf | auto | – | T (400 Zufallswechsel), B (blur), H (Stop) |
+| Snapshot + quantisierter Recall (Pattern, Locks, Mutes, Performance-Werte), Fahnen laufen durch | gebaut, auto | tb_engine.c C_SNAP/C_RECALL | T, B, H |
+| Pattern A/B quantisiert, Phase erhalten oder Reset pro Spur | gebaut, auto | tb_engine.c C_PATTERN, `TF_RESET_ON_SWITCH` | T |
+| Temporäre Spur-Loops 2/4/8 mit Rückkehr zur Hintergrundposition | gebaut, auto | tb_engine.c C_LOOP | T, H |
+| Fill: Trigs + Overrides (Send, Shape) | gebaut, auto | tb_engine.c | T |
+| Übergangsmakro (Rumble dünner, Hats offen, Synth-Delay), gleitet zurück | gebaut, auto | tb_engine.c | T |
+| Demo-Kits: Dry Hypnotic (Scrape, Rim 15/16, Skin über 4 Takte), Industrial/FM, Freeze + Slice | gebaut, auto | kits/02–04 | G, P, T (Parse) |
+| 8-Takt-Demo (Doppelpuls jeden 2. Takt, Send Cut, Freeze + Slice im Break, Recall auf der Eins) | auto | kits/04, T `test_demo8` | T (Event-Script) |
+| FM-1: 8 Spuren, Noten, Slide, Micro, Bedingungen, 15 Seiten + HOME | gebaut, auto | firmware/technobox/app.c | H (60+ Checks), Device-Build |
+| FM-1-Bedienung nach JUNGLE OS / TONIC: Antippen = Seite, Halten = Ebene (FX: PERFORM, ARP: SONG; REC: GRID, REC+PLAY: LIVE REC), SEL-Kombinationen, Hilfestreifen, K-Felder | gebaut, auto | firmware/technobox/app.c | H (Ebenen, Tap gegen Halten, Loslassen lässt alles los) |
+| Bildschirm im TONIC-Stil (1-Bit-OLED-Bild, TONIC-Fonts, Kopf/Reiter/Meter/Wertkästen/Steps, Knob-Popup, Ebenen-Screens) | gebaut, auto | firmware/technobox/oled.c, app.c `o_*` | H (Screenshots), Device-Build (Pool 298/344 KB) |
+| Spur-Effekte FLTR (DJ LP/HP), RESO, DRIVE, CRUSH auf Kick und Spuren 3–8, lockbar | gebaut, auto | core/tb_engine.c `tfx_*`, TP_FLT..TP_CRUSH | T `test_effects`, P (`tests/fx-parity.tbx`), H; neutral = Bypass (G unverändert) |
+| Master-Bus: DJ-Filter, Resonanz, LOW/HIGH-Shelf, DRIVE, GLUE-Kompressor | gebaut, auto | core/tb_engine.c, MS_* | T, P, H, B (Regler) |
+| Seitenknopf nochmal = nächste Reihe, dann nächste Seite (wie TONIC) | gebaut, auto | app.c `group_tap` | H |
+| Tastatur KEYS (chromatisch, Oktave, Gate), GRID (REC), LIVE REC (REC + PLAY) in den nächsten Sechzehntel ohne Doppel-Trig | gebaut, auto | tb_engine.c C_NOTE_ON/OFF, C_REC_NOTE; app.c `key_play` | T `test_live`, H |
+| FX/ARP: Antippen = Seite, Ebene erst nach 0,3 s Halten oder mit einer Taste | gebaut, auto | app.c `lay_pend` | H |
+| Audit 2026-11-26 (Bedienung): Locks nur wo sie wirken, LOCKS FULL, Step löschen (Step + REC), Pattern kopieren (ARP + SEL + 11/12), MUTE Q, Tempo in ganzen BPM, SAVE nur gestoppt, MIDI-Note-Off und MIDI im Hauptloop, Panik über die Queue, monophone Tastatur mit Rückkehr zur gehaltenen Taste | gebaut, auto | app.c, tb_engine.c C_PANIC/C_PAT_COPY | T, H |
+| HOME: Spurübersicht (alle 8 Spuren: Art, Machine, Pegel, Steps, Playhead, Länge, Loop, Mute) | gebaut, auto | app.c `o_home` | H (Screenshot `home.png`/`playing.png`) |
+| SEQ-Seite: Spurlänge, Reset, Pattern-Wechselverhalten; Step-Werte inkl. Gate und Trig-Bedingung am Gerät | gebaut, auto | app.c `q_turn` | H |
+| FM-1-Emulator mit echtem Panel (fm1-base) | gebaut | `make serve-emu` | Playwright-Screenshot (manuell) |
+
+## Offen
+
+| Feature | Hinweis |
+|---|---|
+| Swing | Parameter existiert, Engine ignoriert ihn; keine FM-1-Seite |
+| Shaper-Kurvenpunkte am FM-1 editieren | nur Presets (PRESET auf SHAPER, wirkt auf die laufende Form A/B); Punkte im Browser |
+| Undo, Projekt laden/zurücksetzen am FM-1, Spur löschen | offen (Step löschen geht: Step + REC) |
+| Oversampling der Drive-Stufen | derzeit 1×; Post-LP dunkelt ab |
+| REPEAT in Stereo, länger als 250 ms | Pufferbudget des FM-1; 1/8 unter 120 BPM wird halbiert |
+| FX-Delay länger als 400 ms | dto.; längere synchrone Zeiten werden halbiert |
+| Pattern-/Recall-Wechsel: Trigs mit negativem Microtiming des ersten Steps kommen noch aus dem alten Pattern | dokumentierte Kante (Scheduling ½ Step voraus) |
+| Hörprüfung und Feintuning aller Machines und Effekte | braucht Ohren, nicht Tests; CPU-Last der Effekte auf dem Gerät ungemessen |
+| Release-Artefakte mit Prüfsummen, Update/Rollback am Gerät verifiziert | **HW-offen** |
+| CPU-/RAM-Messung am Gerät, Polyphonie-/Effektbudgets | **HW-offen** (8 Stimmen + Hall + 2 Delays ungemessen) |

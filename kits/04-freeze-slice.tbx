@@ -1,0 +1,53 @@
+TECHNOBOX-PROJECT 1
+# FREEZE + SLICE - die Acht-Takt-Demo: Die Kick laeuft durch, Rim wandert (15 Steps), die letzte Kick jedes
+# zweiten Takts loest ueber Shape B einen Rumble-Doppelpuls aus. Live: SNAP am Anfang, Send Cut laesst die Fahne
+# ausklingen, im Break (Kick stumm) formen FREEZE + SLICE eine Bassfigur aus der Fahne, RECALL bringt den Groove auf
+# der naechsten Eins zurueck.
+g tempo 128
+g master 0.75
+g r_route REVERB
+g r_decay 6
+g r_size 0.9
+g r_lp 500
+g r_hp 32
+g r_in_type SOFT
+g r_in_drive 12
+g r_ret_type ASYM
+g r_ret_drive 14
+g r_level 1
+g sh_mode KICK
+g sh_len 460
+g sh_depth 0.95
+g pi_slice_q 1/16
+g pi_rel_q NOW
+g sn_q BAR
+curve 0 3 0:0:H 0.05:0:H 0.6:1:S
+curve 1 8 0:0:H 0.1:0:H 0.13:1:L 0.35:0:S 0.55:0:H 0.58:1:L 0.85:0:S 1:0:H
+pat 0
+trk 0 k909 32 0
+tp 0 level 0.85
+tp 0 send 0.75
+st 0 0 t a
+st 0 4 t
+st 0 8 t
+st 0 12 t
+st 0 16 t
+st 0 20 t
+st 0 24 t
+st 0 28 t L=sh_ab:B L=send:0.9
+trk 2 rim 15 0
+tp 2 level 0.426
+st 2 3 t
+st 2 6 t a
+st 2 10 t
+trk 5 hats 16 0
+tp 5 level 0.119
+st 5 2 t n=46
+st 5 6 t n=46
+st 5 10 t n=46
+st 5 14 t n=46
+trk 6 resbass 16 0
+tp 6 level 0.483
+st 6 3 t n=36
+st 6 11 t n=38
+end

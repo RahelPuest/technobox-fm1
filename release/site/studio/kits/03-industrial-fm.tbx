@@ -1,0 +1,74 @@
+TECHNOBOX-PROJECT 1
+# INDUSTRIAL FM - Industrial Hammer, Rumble ueber Delay>Reverb mit Bitcrush im Feedback, Burst, Wire, Texture,
+# FM-Bass und ein Metal-FM-Hook.
+g tempo 138
+g master 0.75
+g r_route DLY>REV
+g r_dsync 1/16D
+g r_fb 0.55
+g r_fblp 3000
+g r_fb_type CRUSH
+g r_fb_drive 18
+g r_decay 2.4
+g r_lp 1500
+g r_hp 50
+g r_in_type FOLD
+g r_in_drive 10
+g r_ret_type HARD
+g r_ret_drive 8
+g r_postlp 4000
+g r_level 0.6
+g sh_mode KICK
+g sh_len 300
+g sh_depth 0.85
+g fx_sync 1/16D
+g fx_fb 0.5
+g fx_lp 2600
+pat 0
+trk 0 khammer 16 0
+tp 0 level 0.9
+tp 0 send 0.6
+tp 0 m4 0.7
+st 0 0 t a
+st 0 4 t
+st 0 8 t
+st 0 10 t u=-8 L=m4:1 L=send:0.2
+st 0 12 t
+trk 2 burst 16 0
+tp 2 level 0.363
+st 2 4 t
+st 2 12 t a
+trk 3 wire 16 0
+tp 3 level 0.102
+tp 3 pan 0.4
+st 3 3 t
+st 3 11 t r=2
+trk 4 ride 16 0
+tp 4 level 0.3
+tp 4 pan -0.4
+tp 4 m6 0.45
+st 4 2 t
+st 4 6 t a
+st 4 10 t
+st 4 14 t
+trk 5 hats 16 0
+tp 5 level 0.119
+tp 5 m0 0.8
+st 5 2 t
+st 5 6 t
+st 5 10 t
+st 5 14 t
+trk 6 fmbass 16 0
+tp 6 level 0.573
+tp 6 m2 4
+st 6 2 t n=38
+st 6 6 t n=38 a
+st 6 13 t n=41
+trk 7 fmhook 16 0
+tp 7 level 0.552
+tp 7 send 0.4
+tp 7 m1 3.41
+tp 7 m2 0.02
+st 7 7 t n=60 a
+st 7 15 t n=67
+end

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MPL-2.0
+# TECHNOBOX's words for a screen reader (fm1-reader): the text on the screen <TAB> what to say.
+# url: https://OWNER.github.io/technobox/words/
+TECHNOBOX	techno box
+RUMBLE	rumble
+SEND CUT	send cut
+RET MUTE	return mute
+FREEZE	freeze
+SHAPER	volume shaper

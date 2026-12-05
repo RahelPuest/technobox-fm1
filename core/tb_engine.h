@@ -1,0 +1,228 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Copyright (C) 2026 TECHNOBOX contributors */
+/* The TECHNOBOX engine: project model, sample-accurate step sequencer, the kick, the Rumble, six machine tracks,
+ * the FX delay, the punch-in bank and the mix.
+ * One struct holds the audio state (no allocation): the caller places it (a static on the host and in WASM,
+ * fm1-base's pool on the FM-1). The staging copy for loads and the snapshot are statics of tb_engine.c (on the FM-1
+ * they land in .bss, beside the pool). The UI talks to the audio only through the command queue (tb_cmd), which
+ * the render drains at the start of each block.
+ *
+ * Priority of a parameter's value (tb_eff): punch-in override > fill override > accent modulation > the lock of
+ * the track's last trig > the base value; the transition macro is applied on top. Releasing a punch-in, the fill
+ * or the macro returns to whatever is valid then (the current step's lock, or the base): overrides never write the
+ * project. A recall or a pattern switch changes the base values; running tails are never reset. */
+#pragma once
+#include "tb_kick.h"
+#include "tb_rumble.h"
+#include "tb_shaper.h"
+#include "tb_voice.h"
+
+#define TB_VERSION_STR "0.2.0"
+#define TB_PROJECT_VERSION 1
+#define TB_NTRK 8
+#define TB_NVOICE (TB_NTRK - 2)
+#define TB_NSTEP 64
+#define TB_NLOCK 4
+#ifndef TB_NPAT
+#define TB_NPAT 2 /* the FM-1's RAM: the engine lives in fm1-base's 336 KiB pool */
+#endif
+#define TB_NEVT 192
+#define TB_NCMD 256
+#define TB_NLOG 512
+#define TB_FX_MAX (TB_SR_MAX * 2 / 5 + 64)  /* the FX delay: 400 ms (int16); longer synced times are halved */
+#define TB_REP_MAX (TB_SR_MAX / 4 + 64)     /* REPEAT: 250 ms (int16); a longer division is halved */
+
+/* tracks: 0 the kick, 1 the RUMBLE lane (its trigs drive the shaper's STEP mode, its locks the Rumble), 2..7 the
+ * machine tracks (percussion, bass, synth: any of them on any of these tracks) */
+enum { TRK_KICK = 0, TRK_RUMBLE = 1 };
+
+enum { SF_TRIG = 1, SF_ACCENT = 2, SF_SLIDE = 4 };
+enum { CND_ALWAYS = 0, CND_FILL = 1, CND_NOTFILL = 2, CND_EVERY = 3 /* cond_n, cond_k: the k-th of every n */,
+       CND_PROB = 4 /* cond_n/16: the chance (4 = 25 %, 8 = 50 %, 12 = 75 %), drawn anew each pass */ };
+typedef struct {
+    uint8_t flags, note, gate, ratchet; /* gate: % of a step (1..200); ratchet 1..8 */
+    int8_t micro;                       /* -50..50 % of a step */
+    uint8_t cond, cond_n, cond_k;
+    uint8_t lock_id[TB_NLOCK];          /* 0xFF = none */
+    float lock_v[TB_NLOCK];
+} tb_step_t;
+
+enum { TF_RESET_ON_SWITCH = 1 }; /* tb_track_t.flags: a pattern switch restarts this track (else its phase runs on) */
+typedef struct {
+    uint8_t machine, len, reset_bars, flags;
+    float p[TP_COUNT];
+    tb_step_t st[TB_NSTEP];
+} tb_track_t;
+
+typedef struct { tb_track_t trk[TB_NTRK]; } tb_pattern_t;
+
+typedef struct {
+    uint32_t version;
+    float g[TB_NGLOBAL];
+    tb_curve_t curve[2];
+    tb_pattern_t pat[TB_NPAT];
+    uint8_t cur_pat;
+    uint8_t mute[TB_NTRK];
+} tb_project_t;
+
+/* a snapshot: the playing pattern, the globals (the performance values), the curves and the mutes */
+typedef struct {
+    uint8_t valid, pat_idx;  /* pat_idx: the pattern it was taken from (a recall goes back there) */
+    tb_pattern_t pat;
+    float g[TB_NGLOBAL];
+    tb_curve_t curve[2];
+    uint8_t mute[TB_NTRK];
+} tb_snap_t;
+
+/* quantization of live actions */
+enum { Q_NOW = 0, Q_BEAT = 1, Q_BAR = 2, Q_STEP = 3 };
+
+typedef struct { uint32_t at, g; uint8_t type, trk, step, rat; } tb_evt_t;
+enum { EV_TRIG = 1, EV_BOUNDARY = 2, EV_OFF = 3 };
+
+typedef struct { uint8_t op, a; uint16_t b; float v; } tb_cmd_t;
+enum {
+    C_NONE = 0, C_PARAM,   /* a: track (0xFF global), b: param id, v */
+    C_STEP,                /* a: track, b: step | field << 8, v */
+    C_LOCK,                /* a: track, b: step | id << 6, v (NaN clears) */
+    C_PLAY, C_STOP,
+    C_MUTE,                /* a: track, b: quant, v: 0/1 */
+    C_MACHINE,             /* a: track, b: machine */
+    C_LEN,                 /* a: track, b: length */
+    C_CURVE_PT,            /* a: curve, b: point | field << 8, v */
+    C_CURVE_N,             /* a: curve, b: count */
+    C_CURVE_PRESET,        /* a: curve, b: preset, v: amount (DUCK) */
+    C_AB,                  /* b: 0/1 shape, honours SH_QUANT */
+    C_LOAD,                /* the staged project becomes the project (quantized to the next bar if playing) */
+    C_LOCK_CLEAR,          /* a: track, b: step, v: lock id (-1 all) */
+    C_RESET_BARS,          /* a: track, b: bars */
+    C_TRIG,                /* a: track: a live hit now (MIDI, a pad), without locks; v: accent 0/1 */
+    C_FILL,                /* v: 0/1, momentary fill */
+    C_PUNCH,               /* a: punch-in 0..5 (PI_*), v: 1 pressed / 0 released */
+    C_PERF_CLEAR,          /* every held punch-in, the fill, the macro and the loops let go (stop, focus lost) */
+    C_SNAP,                /* store a snapshot */
+    C_RECALL,              /* recall it, quantized by SN_Q */
+    C_PATTERN,             /* b: pattern, quantized by PAT_Q */
+    C_LOOP,                /* a: track, b: 0 off / 2, 4, 8 steps */
+    C_MACRO,               /* v: 0/1, momentary transition macro */
+    C_TRK_FLAGS,           /* a: track, b: TF_* */
+    C_NOTE_ON,             /* a: track, b: note: played live now (the keys); v: accent 0/1 */
+    C_NOTE_OFF,            /* a: track, b: note: its key let go (closes the gate if it is the track's live note) */
+    C_REC_NOTE,            /* as C_NOTE_ON, and written into the nearest sixteenth of the track while playing */
+    C_PANIC,               /* every voice, the Rumble and the delays silent at once (from the audio thread) */
+    C_PAT_COPY,            /* b: the pattern the playing one is copied into */
+    C_UNDO_MARK,           /* keep the project as it is now (before a destructive edit) */
+    C_UNDO                 /* back to the kept project (again: forward); tempo, master, mutes, the pattern playing stay */
+};
+/* step fields for C_STEP */
+enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR };
+/* the punch-in bank */
+enum { PI_CUT = 0, PI_SLICE, PI_THROW, PI_BAND, PI_REPEAT, PI_FREEZE, PI_N };
+/* log entry types (besides EV_TRIG) */
+enum { LG_LOAD = 3, LG_PLAY, LG_STOP, LG_MUTE, LG_AB, LG_PUNCH, LG_RECALL, LG_PATTERN, LG_SNAP, LG_LOOP, LG_OFF, LG_REC };
+
+typedef struct { uint32_t t, g; uint8_t type, trk, step, rat; } tb_log_t;
+
+typedef struct {
+    uint8_t lk_id[TB_NLOCK]; /* the last trig's locks: they hold until the track's next trig */
+    float lk_v[TB_NLOCK];
+    uint8_t pos;             /* the step it is on */
+    uint8_t pos_ring[4];     /* the positions scheduled for the next boundaries (by global step & 3) */
+    uint32_t origin;         /* the global step its phase counts from */
+    uint8_t pend_mute, pend_q;
+    uint32_t loops;          /* how many times the track has wrapped (for CND_EVERY) */
+    uint8_t acc;             /* the last trig was accented: accent modulation applies */
+    uint8_t slide_prev;      /* the last trig slid: the next one is legato */
+    uint8_t loop_len, loop_start, loop_req; /* a temporary loop (0 none); loop_req: the length asked for, 0xFF none */
+    uint32_t loop_g0;
+    uint8_t live_note;       /* the note the keys play on this track now */
+    uint32_t skip_g;         /* a recorded note's step ahead of the playhead: its trig not again at this G */
+} tb_trkrt_t;
+
+typedef struct {
+    float sr, inv_sr;
+    tb_project_t prj;
+    tb_project_t *stage;     /* tb_project_parse writes here; C_LOAD copies it in */
+    tb_snap_t *snap;
+    uint8_t undo_ok;         /* stage holds an undo state (a parse clears it) */
+    uint32_t hum;            /* LIFE: the random source of the per-hit variation */
+    /* transport */
+    uint8_t playing, fill, load_pending;
+    uint32_t now;            /* samples since init */
+    uint32_t gstep;          /* the next global step to schedule */
+    float until;             /* samples from now to that step's boundary */
+    float step_len;          /* samples per sixteenth */
+    float play_steps;        /* song position in steps (wraps at 512) */
+    uint32_t cur_step;       /* the global step whose boundary passed last */
+    tb_trkrt_t rt[TB_NTRK];
+    /* events, sorted by time */
+    tb_evt_t ev[TB_NEVT];
+    uint32_t nev;
+    /* the command queue (single producer: UI; single consumer: audio) */
+    tb_cmd_t cmd[TB_NCMD];
+    volatile uint32_t cmd_w, cmd_r;
+    /* DSP */
+    tb_kick_t kick;
+    tb_rumble_t rumble;
+    tb_shaper_t shaper;
+    tb_voice_t voice[TB_NVOICE];
+    uint8_t ab_now, ab_pend, ab_pend_set;
+    float send_now, kick_lvl_now, master_now;
+    float lvl_now[TB_NTRK], snd_now[TB_NTRK], band_now[TB_NTRK];
+    tb_svf_t band_f[TB_NTRK];
+    tb_svf_coef_t band_c;
+    /* the tracks' own effects (TP_FLT..TP_CRUSH) and the master bus (MS_*) */
+    tb_svf_t tfx_f[TB_NTRK];
+    tb_svf_coef_t tfx_c[TB_NTRK];
+    float tfx_hold[TB_NTRK], tfx_ph[TB_NTRK];
+    tb_svf_t ms_f[2];
+    tb_svf_coef_t ms_c;
+    float ms_lo[2], ms_hi[2], ms_env;
+    /* the FX delay */
+    int16_t fx[TB_FX_MAX];
+    int32_t fx_w;
+    float fx_t, fx_t_target, fx_lp, fx_lp_c, fx_fb, fx_level, fx_hpz, fx_hp_c;
+    uint8_t fx_hp_on;
+    /* the punch-in bank: held (by the player), active (after quantization), pending on / off */
+    uint8_t pi_held[PI_N], pi_on[PI_N], pi_pend_on[PI_N], pi_pend_off[PI_N];
+    tb_curve_t slice_curve;
+    /* REPEAT: the target's mono mix recorded; while on, a segment of it loops */
+    int16_t rep[TB_REP_MAX];
+    int32_t rep_w, rep_start, rep_len, rep_pos;
+    float rep_mix;
+    uint8_t rep_tgt;
+    /* the transition macro (glides) */
+    float macro, macro_target;
+    /* recall and pattern switch, pending */
+    uint8_t recall_pend, pat_pend, pat_next;
+    /* the event log (tests, the browser's status) */
+    tb_log_t log[TB_NLOG];
+    uint32_t nlog;
+    uint8_t log_on;
+    /* meters */
+    float peak_l, peak_r, trk_meter[TB_NTRK];
+    uint32_t nan_count;
+} tb_engine_t;
+
+void tb_engine_init(tb_engine_t *e, float sr);
+/* the project as the defaults: 909 PUNCH on the kick, the Rumble on, a kit on tracks 2..7 */
+void tb_project_defaults(tb_project_t *p);
+/* render n frames (any n; split internally at events) into float L/R */
+void tb_engine_render(tb_engine_t *e, float *l, float *r, uint32_t n);
+void tb_engine_panic(tb_engine_t *e);
+
+/* the command queue: returns 0 when full */
+int tb_cmd(tb_engine_t *e, uint8_t op, uint8_t a, uint16_t b, float v);
+static inline int tb_set_param(tb_engine_t *e, int trk, int id, float v) { return tb_cmd(e, C_PARAM, (uint8_t)(trk < 0 ? 0xFF : trk), (uint16_t)id, v); }
+static inline int tb_set_step(tb_engine_t *e, int trk, int step, int field, float v) { return tb_cmd(e, C_STEP, (uint8_t)trk, (uint16_t)(step | field << 8), v); }
+int tb_set_lock(tb_engine_t *e, int trk, int step, int id, float v);
+
+/* reads for the UI (racy by design: single 32-bit or float values) */
+float tb_param_get(const tb_engine_t *e, int trk, int id);
+int tb_track_pos(const tb_engine_t *e, int trk);
+float tb_eff(const tb_engine_t *e, int trk, int id);
+/* the machine tracks a punch-in target covers (bit t) */
+uint32_t tb_target_tracks(const tb_engine_t *e, int target);
+
+int tb_project_parse(tb_engine_t *e, const char *text, uint32_t len);
+uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap);

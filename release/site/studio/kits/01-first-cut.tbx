@@ -1,0 +1,32 @@
+TECHNOBOX-PROJECT 1
+# FIRST CUT - the vertical slice: 909 PUNCH -> kick send -> hall -> return shaper (ducking on every kick)
+g tempo 132
+g r_route REVERB
+g r_tap FULL
+g r_decay 4.5
+g r_predelay 18
+g r_size 0.8
+g r_lp 700
+g r_hp 38
+g r_in_type SOFT
+g r_in_drive 9
+g r_ret_type ASYM
+g r_ret_drive 12
+g r_level 0.9
+g sh_mode KICK
+g sh_len 430
+g sh_depth 0.92
+curve 0 3 0:0:H 0.05:0:H 0.62:1:S
+curve 1 8 0:0:H 0.1:0:H 0.13:1:L 0.35:0:S 0.55:0:H 0.58:1:L 0.85:0:S 1:0:H
+pat 0
+trk 0 k909 16 0
+tp 0 level 0.85
+tp 0 send 0.7
+tp 0 m0 47
+tp 0 m2 380
+st 0 0 t a
+st 0 4 t
+st 0 8 t
+st 0 12 t
+st 0 14 t u=10 L=send:0.25 L=m2:140
+end

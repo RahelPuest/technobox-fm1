@@ -1,0 +1,15 @@
+{
+  "name": "technobox",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "type": "module",
+  "scripts": {
+    "build:web": "tools/build_web.sh",
+    "serve": "node tools/serve.mjs build/web-dist 8080",
+    "test:web": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1"
+  }
+}

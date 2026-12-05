@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TECHNOBOX Emulator</title>
+<meta name="description" content="TECHNOBOX: Berlin-Techno-Firmware für den M-VAVE FM-1 als funktionaler Browser-Emulator. Dieselbe C-Engine als WebAssembly im AudioWorklet.">
+<link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>TECHNOBOX</h1>
+    <span class="badge" title="Funktionaler Emulator: dieselbe Engine, dieselben Projekte und Regeln wie die Firmware. Keine CPU-Emulation des FM-1.">Funktionaler Emulator</span>
+    <span class="ver" id="ver"></span>
+  </div>
+  <div class="transport">
+    <button id="audio" class="primary">▶ Audio starten</button>
+    <button id="play" disabled aria-keyshortcuts="Space">Play</button>
+    <label class="tempo">Tempo <input id="tempo" type="number" min="60" max="200" step="0.5" value="132" disabled> BPM</label>
+    <button id="fill" disabled title="Fill (gehalten): Trigs mit Bedingung FILL spielen" aria-keyshortcuts="F">Fill</button>
+    <span class="pos" id="pos" aria-live="off">1.1.1</span>
+  </div>
+  <div class="files">
+    <label>Kit <select id="kit" disabled></select></label>
+    <button id="save" disabled title="Im Browser speichern (lokal)">Speichern</button>
+    <button id="restore" disabled title="Lokal gespeichertes Projekt laden">Laden</button>
+    <button id="export" disabled>Export .tbx</button>
+    <label class="filebtn" id="importlbl">Import<input id="import" type="file" accept=".tbx,text/plain" disabled></label>
+    <span class="wav">WAV Takt <input id="wavFrom" type="number" min="1" max="64" value="1"> bis <input id="wavTo" type="number" min="1" max="64" value="8"> <button id="wav" disabled>Render</button></span>
+    <button id="midi" disabled title="Web MIDI (optional)">MIDI</button>
+  </div>
+</header>
+
+<div id="msg" class="msg" role="status" aria-live="polite">Audio startet erst nach einem Klick auf „Audio starten“ (Browser-Regel).</div>
+
+<main>
+  <section class="tracks" aria-label="Spuren">
+    <h2>Spuren</h2>
+    <div id="tracklist"></div>
+    <div class="mutequant">
+      <label>Mute-Quantisierung <select id="muteq"><option value="0">sofort</option><option value="1">nächster Beat</option><option value="2" selected>nächste Eins</option></select></label>
+    </div>
+    <h3>Spur</h3>
+    <div class="row">
+      <label>Länge <input id="len" type="number" min="1" max="64" value="16"></label>
+      <label>Reset nach <input id="reset" type="number" min="0" max="16" value="0"> Takten</label>
+    </div>
+    <div class="row" id="machineRow"><label>Machine <select id="machine"></select></label></div>
+    <div class="row"><label><input type="checkbox" id="pswitch"> Pattern-Wechsel startet die Spur neu (sonst läuft ihre Phase weiter)</label></div>
+  </section>
+
+  <section class="seq" aria-label="Step-Sequencer">
+    <div class="seqhead">
+      <h2 id="seqTitle">KICK</h2>
+      <div class="pages" id="pages"></div>
+      <label class="selmode"><input type="checkbox" id="selMode"> Steps wählen statt setzen</label>
+    </div>
+    <div id="grid" class="grid" role="grid" aria-label="Steps"></div>
+    <div class="stepedit" id="stepedit" hidden>
+      <div class="row">
+        <strong id="stepTitle">Step 1</strong>
+        <label><input type="checkbox" id="sTrig"> Trig</label>
+        <label><input type="checkbox" id="sAcc"> Accent</label>
+        <label>Micro <input type="range" id="sMicro" min="-50" max="50" step="1"> <output id="sMicroV"></output></label>
+        <label>Ratchet <input type="number" id="sRat" min="1" max="8"></label>
+        <label id="sNoteL">Note <input type="number" id="sNote" min="0" max="127"> <output id="sNoteV"></output></label>
+        <label>Gate <input type="number" id="sGate" min="1" max="200"> %</label>
+        <label><input type="checkbox" id="sSlide"> Slide</label>
+        <label>Bedingung <select id="sCond"><option value="0">immer</option><option value="1">FILL</option><option value="2">nicht FILL</option><option value="3">jeder N-te</option><option value="p12">75 %</option><option value="p8">50 %</option><option value="p4">25 %</option></select></label>
+        <label id="sCondNK" hidden><input type="number" id="sCondK" min="1" max="16" value="1"> von <input type="number" id="sCondN" min="1" max="16" value="2"></label>
+        <button id="sClear">Step leeren</button>
+        <button id="sClose" aria-label="Step-Editor schließen">✕</button>
+      </div>
+      <div class="row locks">
+        <label class="lockmode"><input type="checkbox" id="lockMode"> Lock-Modus: Regler schreiben Locks auf diesen Step</label>
+        <div id="lockList" class="locklist"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="machine" aria-label="Machine-Regler">
+    <h2 id="machTitle">909 PUNCH</h2>
+    <div id="knobs" class="knobs"></div>
+  </section>
+
+  <section class="rumble" aria-label="Rumble Machine">
+    <h2>RUMBLE</h2>
+    <div class="row toggles">
+      <button id="sendcut" class="tog" aria-pressed="false" aria-keyshortcuts="Q">Send Cut</button>
+      <button id="retmute" class="tog" aria-pressed="false" aria-keyshortcuts="W">Return Mute</button>
+      <button id="freeze" class="tog" aria-pressed="false" aria-keyshortcuts="E">Freeze</button>
+      <button id="abBtn" class="tog" aria-pressed="false" aria-keyshortcuts="B">Shape A</button>
+      <span class="meter" title="Rumble-Eingang / -Return"><span>In</span><i id="mIn"></i><span>Out</span><i id="mOut"></i><span>Shaper</span><i id="mSh"></i></span>
+    </div>
+    <div id="rumbleMain" class="knobs"></div>
+    <div class="tabs" role="tablist" id="rtabs"></div>
+    <div id="rumbleDetail" class="knobs detail"></div>
+  </section>
+
+  <section class="shaper" aria-label="Volume Shaper">
+    <h2>VOLUME SHAPER</h2>
+    <div class="row">
+      <span role="radiogroup" aria-label="Kurve bearbeiten">Bearbeiten: <button id="editA" class="tog" aria-pressed="true">A</button><button id="editB" class="tog" aria-pressed="false">B</button></span>
+      <label>Preset <select id="preset"></select></label>
+      <label>Amount <input type="range" id="presetAmt" min="0" max="1" step="0.01" value="1"></label>
+      <button id="presetApply">Anwenden</button>
+    </div>
+    <svg id="curve" viewBox="0 0 400 160" role="img" aria-label="Kurveneditor: Punkte ziehen, auf leere Fläche tippen fügt einen Punkt hinzu"></svg>
+    <div class="row">
+      <span id="ptInfo">Punkt –</span>
+      <label>Segment <select id="ptSeg"><option value="0">Linear</option><option value="1">Smooth</option><option value="2">Hold</option></select></label>
+      <button id="ptDel">Punkt löschen</button>
+      <span class="hint">Tastatur: Punkt anwählen, dann Pfeiltasten. Max. 8 Punkte.</span>
+    </div>
+    <div id="shaperKnobs" class="knobs"></div>
+  </section>
+
+  <section class="perform" aria-label="Performance">
+    <h2>PERFORM</h2>
+    <div class="row punch" id="punches" aria-label="Punch-in-Bank (Tasten 1 bis 6, gehalten)"></div>
+    <div class="row">
+      <button id="macro" class="tog" aria-pressed="false" aria-keyshortcuts="M" title="Übergangsmakro (gehalten): Rumble dünner, Hats offen, Synth-Delay höher">Makro</button>
+      <span>Loop</span><button class="loop tog" data-n="2" aria-pressed="false">2</button><button class="loop tog" data-n="4" aria-pressed="false">4</button><button class="loop tog" data-n="8" aria-pressed="false">8</button>
+      <button id="snap" title="Snapshot speichern">Snapshot</button>
+      <button id="recall" title="Snapshot abrufen (quantisiert)">Recall</button>
+      <span>Pattern</span><button id="patA" class="tog" aria-pressed="true">A</button><button id="patB" class="tog" aria-pressed="false">B</button>
+    </div>
+    <div id="perfKnobs" class="knobs"></div>
+  </section>
+
+  <section class="fxacc" aria-label="FX-Delay und Accent">
+    <h2>FX-DELAY · ACCENT</h2>
+    <div id="fxKnobs" class="knobs"></div>
+  </section>
+
+  <section class="master" aria-label="Master-Effekte">
+    <h2>MASTER</h2>
+    <div id="masterKnobs" class="knobs"></div>
+  </section>
+
+  <section class="status" aria-label="Status">
+    <h2>Status</h2>
+    <div id="pending" class="pending" aria-live="polite">keine wartenden Aktionen</div>
+    <div class="peaks">Peak <i id="pk"></i> <span id="nan"></span></div>
+    <details><summary>Event-Log</summary><pre id="log"></pre></details>
+    <details><summary>Tastatur</summary>
+      <p>Leertaste Play/Stop · 1–6 Punch-ins (halten: Cut, Slice, Throw, Band, Repeat, Freeze) · F Fill · M Makro (halten) · Q Send Cut · W Return Mute · E Freeze · B Shape A/B · [ / ] Spur · ←/→ Step · Enter Trig · Esc Editor schließen</p>
+    </details>
+  </section>
+</main>
+<footer>
+  TECHNOBOX für den M-VAVE FM-1 (nicht mit M-VAVE verbunden). Funktionaler Emulator: Engine, Projekte und Regeln wie in der Firmware; Timing und I/O des Geräts sind nicht nachgebildet (siehe docs/emulator.md). MPL-2.0.
+</footer>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

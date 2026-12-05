@@ -1,0 +1,77 @@
+TECHNOBOX-PROJECT 1
+# DRY HYPNOTIC - trocken und hypnotisch: Scrape, Rim (15 gegen 16), Skin mit tiefem Akzent ueber vier Takte,
+# Impulsbass als kurze Figur im Oberbass, gedaempfte Hats, ein seltener Feedback-Stab.
+g tempo 131
+g master 0.75
+g r_route REVERB
+g r_decay 3.2
+g r_size 0.6
+g r_lp 600
+g r_hp 45
+g r_in_type SOFT
+g r_in_drive 6
+g r_ret_type SOFT
+g r_ret_drive 6
+g r_level 0.7
+g sh_mode KICK
+g sh_len 380
+g sh_depth 0.95
+g fx_sync 1/8D
+g fx_fb 0.4
+g fx_lp 1400
+g fx_level 0.6
+g ac1_t LEVEL
+g ac1_a 0.2
+curve 0 3 0:0:H 0.06:0:H 0.6:1:S
+pat 0
+trk 0 k909 16 0
+tp 0 level 0.85
+tp 0 send 0.55
+tp 0 m0 46
+tp 0 m2 360
+st 0 0 t a
+st 0 4 t
+st 0 8 t
+st 0 12 t
+trk 2 rim 15 0
+tp 2 level 0.468
+tp 2 pan 0.25
+tp 2 send 0.2
+st 2 2 t
+st 2 5 t a
+st 2 9 t
+st 2 13 t
+trk 3 scrape 16 0
+tp 3 level 0.211
+tp 3 pan -0.3
+st 3 2 t
+st 3 6 t
+st 3 10 t a
+st 3 14 t
+trk 4 skin 64 0
+tp 4 level 1.268
+tp 4 m0 62
+tp 4 m3 1400
+st 4 0 t a
+st 4 46 t u=12
+trk 5 hats 16 0
+tp 5 level 0.136
+tp 5 m2 30
+st 5 2 t n=46
+st 5 6 t n=46
+st 5 10 t n=46
+st 5 14 t n=46
+st 5 7 t
+st 5 15 t
+trk 6 impulse 16 0
+tp 6 level 0.37
+tp 6 m1 180
+st 6 3 t n=36
+st 6 7 t n=39 a
+st 6 11 t n=36 s
+st 6 12 t n=43
+trk 7 fbstab 32 0
+tp 7 level 0.11
+tp 7 send 0.5
+st 7 22 t n=48 a
+end

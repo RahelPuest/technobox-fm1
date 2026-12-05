@@ -1,0 +1,8 @@
+01-first-cut 48000 8acc6765
+01-first-cut 44118 4aa285f7
+02-dry-hypnotic 48000 c78b57f3
+02-dry-hypnotic 44118 8547e1f0
+03-industrial-fm 48000 1f5cadc8
+03-industrial-fm 44118 442cb9a5
+04-freeze-slice 48000 f9bfb4e1
+04-freeze-slice 44118 fcad9f67

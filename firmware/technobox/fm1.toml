@@ -1,0 +1,18 @@
+# TECHNOBOX: Berlin techno groovebox for the M-VAVE FM-1 (fm1-base tools/build.py)
+name = "technobox"
+id_prefix = "FM-1_87"           # package identity: dev FM-1_8700, releases FM-1_87XXYYZZ (collisions with other firmwares unchecked)
+usb_manufacturer = "TECHNOBOX"
+usb_product = "TECHNOBOX FM-1"
+o2 = ["dsp_o2.c"]              # the engine at -O2
+words = "words.tsv"
+tagline = "Berlin techno: kick, Rumble, Volume Shaper"
+repo = "https://github.com/RahelPuest/technobox-fm1"
+licence = "MPL-2.0"
+credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita, Hugelton Instruments), MPL-2.0."
+author = "TECHNOBOX contributors"
+description = "A Berlin techno groovebox: four synthesized kick machines feed the Rumble (hall, delay, three drive slots, filters) through an editable Volume Shaper, on a sample-accurate step sequencer with locks, microtiming, ratchets and free track lengths."
+tags = ["groovebox", "drum-machine", "sequencer"]
+install = "https://rahelpuest.github.io/technobox-fm1/install/"
+site = "https://rahelpuest.github.io/technobox-fm1/"
+screenshot = "docs/img/main.png"   # relative to this directory (fm1-base firmware_json.repo_root)
+emu = ["data"]
