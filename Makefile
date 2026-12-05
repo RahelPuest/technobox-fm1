@@ -24,7 +24,7 @@ parity: test web
 	  node tests/parity.mjs $(B)/web-dist/technobox.wasm $$k $(B)/renders/$$n-48000.f32 48000 || exit 1; \
 	  node tests/parity.mjs $(B)/web-dist/technobox.wasm $$k $(B)/renders/$$n-44118.f32 44117.647 || exit 1; done
 	./$(B)/render tests/fx-parity.tbx 8 48000 $(B)/renders/fx-parity.wav $(B)/renders/fx-parity.f32 >/dev/null
-	node tests/parity.mjs $(B)/web-dist/technobox.wasm tests/fx-parity.tbx $(B)/renders/fx-parity.f32 48000
+	node tests/parity.mjs $(B)/web-dist/technobox.wasm tests/fx-parity.tbx $(B)/renders/fx-parity.f32 48000 || exit 1
 browser: web
 	npx playwright test --grep-invert screenshot
 host:
