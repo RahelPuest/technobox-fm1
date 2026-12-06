@@ -86,6 +86,10 @@
 
   <section class="rumble" aria-label="Rumble Machine">
     <h2>RUMBLE</h2>
+    <div class="row">
+      <label>Preset <select id="rpreset"></select></label>
+      <button id="rpresetApply" title="Lädt den Charakter des Rumble (Hall, Ton, Grit, Ducking); Undo holt den alten zurück">Laden</button>
+    </div>
     <div class="row toggles">
       <button id="sendcut" class="tog" aria-pressed="false" aria-keyshortcuts="Q">Send Cut</button>
       <button id="retmute" class="tog" aria-pressed="false" aria-keyshortcuts="W">Return Mute</button>
@@ -124,6 +128,9 @@
       <span>Loop</span><button class="loop tog" data-n="2" aria-pressed="false">2</button><button class="loop tog" data-n="4" aria-pressed="false">4</button><button class="loop tog" data-n="8" aria-pressed="false">8</button>
       <button id="snap" title="Snapshot speichern">Snapshot</button>
       <button id="recall" title="Snapshot abrufen (quantisiert)">Recall</button>
+    </div>
+    <div class="row scenes" id="scenes" role="group" aria-label="Szenen 1 bis 4 (Klick: abrufen, quantisiert nach RECALL Q; Umschalt+Klick: den Klang jetzt speichern)">
+      <span>Szene</span>
     </div>
     <div class="row pats" id="pats" role="group" aria-label="Pattern 1 bis 16 (Klick: wechseln, quantisiert nach PAT Q; Umschalt+Klick: das laufende Pattern dorthin kopieren)">
       <span>Pattern</span>

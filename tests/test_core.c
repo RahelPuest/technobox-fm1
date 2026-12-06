@@ -1005,10 +1005,11 @@ static void test_rumble_audit(void)
     tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
     tb_set_param(&E, -1, SH_MODE, SHM_OFF);
     tb_set_param(&E, -1, R_DECAY, 0.4f);
+    tb_set_param(&E, -1, R_WIDTH, 0.0f);
     tb_cmd(&E, C_PLAY, 0, 0, 0);
     a = run(2.0f, &pk);
     CHECK(pk > 0.01f, "a ghost hit on the RUMBLE lane feeds the Rumble (pk %g)", pk);
-    CHECK(memcmp(L, R, sizeof L) == 0, "the Rumble stays mono");
+    CHECK(memcmp(L, R, sizeof L) == 0, "WIDTH 0: the Rumble mono");
     fresh();
     tb_set_step(&E, TRK_RUMBLE, 2, SFLD_TRIG, 1);
     tb_set_param(&E, -1, SH_MODE, SHM_OFF);
@@ -1345,6 +1346,242 @@ static void test_demo8(void)
 }
 
 
+
+/* the Rumble after the tutorials (2026-12-06): WIDTH stereo above ~150 Hz with the low end mono; GRIT without a
+ * level jump; the parallel route */
+static void test_rumble_tutorials(void)
+{
+    static const int four[] = {0, 4, 8, 12};
+    int pass;
+    double lo_m = 0, lo_s = 0, hi_m = 0, hi_s = 0, rms[2] = {0, 0};
+    float zl[2] = {0, 0}, zh[2] = {0, 0}, lz[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, R_WIDTH, 1.0f);
+    tb_set_param(&E, -1, R_LP, 1500.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.0f, 0);
+    {
+        uint32_t k, j;
+        for (k = 0; k < 96000; k += 128) {
+            tb_engine_render(&E, L, R, 128);
+            for (j = 0; j < 128; j++) {
+                float m = (L[j] + R[j]) * 0.5f, s = (L[j] - R[j]) * 0.5f;
+                int q;
+                zl[0] += (m - zl[0]) * 0.012f; /* ~90 Hz: above (one pole), below (four poles: no leak from above) */
+                zl[1] += (s - zl[1]) * 0.012f;
+                zh[0] = m - zl[0];
+                zh[1] = s - zl[1];
+                lz[0][0] += (m - lz[0][0]) * 0.012f;
+                lz[1][0] += (s - lz[1][0]) * 0.012f;
+                for (q = 1; q < 4; q++) {
+                    lz[0][q] += (lz[0][q - 1] - lz[0][q]) * 0.012f;
+                    lz[1][q] += (lz[1][q - 1] - lz[1][q]) * 0.012f;
+                }
+                lo_m += (double)lz[0][3] * lz[0][3];
+                lo_s += (double)lz[1][3] * lz[1][3];
+                hi_m += (double)zh[0] * zh[0];
+                hi_s += (double)zh[1] * zh[1];
+            }
+        }
+    }
+    CHECK(hi_s > hi_m * 0.05, "WIDTH: the Rumble is stereo above (side %.3g of mid %.3g)", hi_s, hi_m);
+    CHECK(lo_s < lo_m * 0.05, "WIDTH: the low end stays mono (side %.3g of mid %.3g)", lo_s, lo_m);
+    /* GRIT 0 against 30 dB: denser, not 6 dB louder */
+    for (pass = 0; pass < 2; pass++) {
+        fresh();
+        kick_steps(four, 4);
+        tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+        tb_set_param(&E, -1, R_RET_TYPE, 1.0f);
+        tb_set_param(&E, -1, R_RET_DRIVE, pass ? 30.0f : 0.0f);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        run(1.0f, 0);
+        rms[pass] = run(4.0f, 0);
+    }
+    CHECK(rms[1] < rms[0] * 1.6 && rms[1] > rms[0] * 0.6, "GRIT 30 dB within 4 dB of GRIT 0 (%.4f, %.4f)", rms[0], rms[1]);
+    /* the parallel route: hall and delay both sound, bounded */
+    {
+        float pk;
+        fresh();
+        kick_steps(four, 4);
+        tb_set_param(&E, -1, R_ROUTE, (float)RT_PARALLEL);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        run(4.0f, &pk);
+        CHECK(pk > 0.05f && pk < 2.0f && E.nan_count == 0, "REV+DLY sounds, bounded (pk %g)", pk);
+    }
+}
+
+/* 0.4 (2026-12-06): scenes and MORPH TO, the Rumble presets, CHARACTER, PRE SYNC, the multiband route, two machines */
+static float tail_energy(int route, float decay)
+{
+    static const int one[] = {0};
+    fresh();
+    kick_steps(one, 1);
+    tb_set_param(&E, -1, G_TEMPO, 120.0f);
+    tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+    tb_set_param(&E, -1, R_ROUTE, (float)route);
+    tb_set_param(&E, -1, R_DECAY, decay);
+    tb_set_param(&E, -1, R_DSYNC, 6.0f); /* 1/8 */
+    tb_set_param(&E, -1, R_FB, 0.5f);
+    tb_set_param(&E, -1, SH_MODE, 0.0f);
+    tb_cmd(&E, C_LEN, TRK_KICK, 64, 0);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.9f, 0);
+    return run(1.0f, 0);
+}
+static void test_v04(void)
+{
+    static const int four[] = {0, 4, 8, 12};
+    static char buf[200000];
+    int i;
+    uint32_t n;
+    /* a scene: the sound back (globals, the tracks' parameters), tempo and the live settings left alone */
+    fresh();
+    tb_set_param(&E, -1, R_LP, 300.0f);
+    tb_set_param(&E, 2, TP_LEVEL, 1.1f);
+    tb_cmd(&E, C_SCENE_STORE, 0, 0, 0);
+    tb_set_param(&E, -1, R_LP, 2000.0f);
+    tb_set_param(&E, 2, TP_LEVEL, 0.3f);
+    tb_set_param(&E, -1, G_TEMPO, 140.0f);
+    run(0.01f, 0);
+    CHECK(E.prj.scene[0].valid && !E.prj.scene[1].valid, "a scene stored, the others empty");
+    tb_cmd(&E, C_SCENE_RECALL, 0, 0, 0);
+    tb_cmd(&E, C_SCENE_RECALL, 0, 3, 0); /* an empty one: nothing */
+    run(0.01f, 0);
+    CHECK(tb_param_get(&E, -1, R_LP) == 300.0f && tb_param_get(&E, 2, TP_LEVEL) == 1.1f, "a scene recalled: TONE %g, level %g",
+          tb_param_get(&E, -1, R_LP), tb_param_get(&E, 2, TP_LEVEL));
+    CHECK(tb_param_get(&E, -1, G_TEMPO) == 140.0f, "a scene leaves the tempo");
+    /* MORPH TO a scene: half way between now and it */
+    tb_set_param(&E, -1, R_LP, 1000.0f);
+    tb_cmd(&E, C_SCENE_STORE, 0, 1, 0);
+    tb_set_param(&E, -1, R_LP, 200.0f);
+    tb_set_param(&E, -1, G_MORPH_TO, 2.0f);
+    tb_set_param(&E, -1, G_MORPH, 0.5f);
+    run(0.01f, 0);
+    CHECK(fabsf(tb_eff(&E, -1, R_LP) - 600.0f) < 1.0f, "MORPH TO SCENE 2 at 0.5: TONE %g (600)", tb_eff(&E, -1, R_LP));
+    tb_set_param(&E, -1, G_MORPH_TO, 4.0f); /* an empty scene: no morph */
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, -1, R_LP) == 200.0f, "MORPH TO an empty scene does nothing (%g)", tb_eff(&E, -1, R_LP));
+    tb_set_param(&E, -1, G_MORPH, 0.0f);
+    /* another machine on the track: its own parameters stay, the level comes back */
+    tb_cmd(&E, C_MACHINE, 2, M_SKIN, 0);
+    tb_set_param(&E, 2, TP_LEVEL, 0.2f);
+    run(0.01f, 0);
+    {
+        float m0 = tb_param_get(&E, 2, TP_M0);
+        tb_cmd(&E, C_SCENE_RECALL, 0, 0, 0);
+        run(0.01f, 0);
+        CHECK(tb_param_get(&E, 2, TP_M0) == m0 && tb_param_get(&E, 2, TP_LEVEL) == 1.1f,
+              "a scene on another machine: its sound kept, the level back");
+    }
+    /* scenes in the project file: written where they differ, read back the same */
+    tb_set_param(&E, -1, R_HALL, (float)HC_ROOM);
+    tb_cmd(&E, C_SCENE_STORE, 0, 2, 0);
+    run(0.01f, 0);
+    n = tb_project_write(&E.prj, buf, sizeof buf);
+    CHECK(n > 0 && strstr(buf, "scene 2\n") && strstr(buf, "sm 2 rim"), "scenes written (with the machine)");
+    {
+        tb_scene_t keep[TB_NSCENE];
+        memcpy(keep, E.prj.scene, sizeof keep);
+        CHECK(tb_project_parse(&E, buf, n) == 0, "the file with scenes parses");
+        for (i = 0; i < TB_NSCENE; i++) {
+            int t, k, same = keep[i].valid == E.prj.scene[i].valid;
+            if (keep[i].valid) {
+                for (k = 0; k < TB_NGLOBAL; k++)
+                    if (!tb_scene_skip(TB_G0 + k) && fabsf(keep[i].g[k] - E.prj.scene[i].g[k]) > 1e-3f * (1.0f + fabsf(keep[i].g[k])))
+                        same = 0;
+                for (t = 0; t < TB_NTRK; t++) {
+                    same &= keep[i].machine[t] == E.prj.scene[i].machine[t];
+                    for (k = 0; k < TP_COUNT; k++)
+                        if (fabsf(keep[i].tp[t][k] - E.prj.scene[i].tp[t][k]) > 1e-3f * (1.0f + fabsf(keep[i].tp[t][k])))
+                            same = 0;
+                }
+            }
+            CHECK(same, "scene %d read back as written", i + 1);
+        }
+    }
+    CHECK(tb_project_parse(&E, "TECHNOBOX-PROJECT 1\nsg r_lp 300\nend\n", 36) == 2, "a scene line outside a scene refused");
+    /* a recall while playing waits for RECALL Q (the bar) */
+    fresh();
+    kick_steps(four, 4);
+    tb_set_param(&E, -1, R_LP, 400.0f);
+    tb_cmd(&E, C_SCENE_STORE, 0, 0, 0);
+    tb_set_param(&E, -1, R_LP, 1500.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.6f, 0);
+    tb_cmd(&E, C_SCENE_RECALL, 0, 0, 0);
+    run(0.05f, 0);
+    CHECK(E.scene_pend == 1 && tb_param_get(&E, -1, R_LP) == 1500.0f, "a scene recall waits for the bar");
+    run(2.0f, 0);
+    CHECK(E.scene_pend == 0 && tb_param_get(&E, -1, R_LP) == 400.0f && log_last_g(LG_SCENE, -1) % 16u == 0u, "and lands on the one");
+    /* the Rumble presets: each sets its values and sounds, bounded */
+    for (i = 0; i < TB_RPRESETS; i++) {
+        float pk;
+        fresh();
+        kick_steps(four, 4);
+        tb_cmd(&E, C_RUMBLE_PRESET, 0, (uint16_t)i, 0);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        run(3.0f, &pk);
+        CHECK(E.nan_count == 0 && pk > 0.05f && pk < 2.0f && E.rumble.meter_out > 0.005f, "Rumble preset %s sounds, bounded (pk %g)",
+              tb_rumble_preset_name(i), pk);
+    }
+    CHECK(tb_param_get(&E, -1, R_ROUTE) == (float)RT_REVERB, "TIGHT: the hall alone");
+    fresh();
+    tb_cmd(&E, C_RUMBLE_PRESET, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(tb_param_get(&E, -1, R_LP) == 180.0f && tb_param_get(&E, -1, R_DECAY) == 5.5f, "DARK HALL: TONE 180 Hz, 5.5 s");
+    /* CHARACTER: each one sounds, bounded, and they differ */
+    {
+        float r[3];
+        for (i = 0; i < 3; i++) {
+            float pk;
+            fresh();
+            kick_steps(four, 4);
+            tb_set_param(&E, TRK_KICK, TP_LEVEL, 0.0f);
+            tb_set_param(&E, -1, R_HALL, (float)i);
+            tb_set_param(&E, -1, R_LP, 3000.0f);
+            tb_cmd(&E, C_PLAY, 0, 0, 0);
+            run(1.0f, 0);
+            r[i] = run(3.0f, &pk);
+            CHECK(E.nan_count == 0 && pk < 2.0f && r[i] > 0.005f, "CHARACTER %d sounds, bounded (rms %g)", i, r[i]);
+        }
+        CHECK(fabsf(r[0] - r[2]) > 1e-4f && fabsf(r[1] - r[2]) > 1e-4f, "ROOM, PLATE and HALL differ (%g %g %g)", r[0], r[1], r[2]);
+    }
+    /* PRE SYNC: the pre-delay in notes (1/16 at 120 BPM: 125 ms) */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120.0f);
+    tb_set_param(&E, -1, R_PSYNC, 5.0f);
+    run(0.01f, 0);
+    CHECK(fabsf(E.rumble.pre_len - 0.125f * SR) < 2.0f, "PRE SYNC 1/16 at 120 BPM: %g samples", E.rumble.pre_len);
+    tb_set_param(&E, -1, G_TEMPO, 60.0f); /* 250 ms: longer than the line, halved */
+    run(0.01f, 0);
+    CHECK(fabsf(E.rumble.pre_len - 0.125f * SR) < 2.0f, "PRE SYNC 1/16 at 60 BPM: halved to %g samples", E.rumble.pre_len);
+    /* the multiband route: echoes in three bands at 1/8, 1/16T, 1/16, a longer tail than the hall alone */
+    {
+        float hall = tail_energy(RT_REVERB, 0.4f), mb = tail_energy(RT_MULTI, 0.4f);
+        CHECK(mb > hall * 3.0f, "REV+MB: the echoes carry the tail on (rms %g against the hall's %g)", mb, hall);
+        CHECK(fabsf(E.rumble.mb_t_target[1] * 3.0f - E.rumble.mb_t_target[0]) < 1.0f &&
+              fabsf(E.rumble.mb_t_target[2] * 2.0f - E.rumble.mb_t_target[0]) < 1.0f &&
+              fabsf(E.rumble.mb_t_target[0] - 0.25f * SR) < 2.0f, "REV+MB: 1/8, 1/16T, 1/16 at 120 BPM");
+    }
+    {
+        float pk;
+        fresh();
+        kick_steps(four, 4);
+        tb_set_param(&E, -1, R_ROUTE, (float)RT_MULTI);
+        tb_set_param(&E, -1, R_FB, 0.98f);
+        tb_set_param(&E, -1, R_FB_TYPE, 1.0f);
+        tb_set_param(&E, -1, R_FB_DRIVE, 36.0f);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        run(8.0f, &pk);
+        CHECK(E.nan_count == 0 && pk < 2.5f, "REV+MB at FEEDBACK 0.98, driven: bounded (pk %g)", pk);
+        tb_set_param(&E, -1, R_FREEZE, 1.0f);
+        run(8.0f, &pk);
+        CHECK(E.nan_count == 0 && pk < 2.5f, "REV+MB frozen: bounded (pk %g)", pk);
+    }
+}
+
 /* 16 patterns (2026-12-06): each its own steps and locks; copy, clear, undo; the file and the store's chunks */
 typedef struct { char *b; uint32_t n, k; } chunks_t;
 static char chunk_store[16][3840];
@@ -1493,10 +1730,12 @@ int main(int argc, char **argv)
     test_live_audit();
     test_round2();
     test_patterns();
+    test_rumble_tutorials();
+    test_v04();
     {
         int i;
-        static const char *kits[] = {"kits/02-dry-hypnotic.tbx", "kits/03-industrial-fm.tbx", "kits/04-freeze-slice.tbx"};
-        for (i = 0; i < 3; i++)
+        static const char *kits[] = {"kits/02-dry-hypnotic.tbx", "kits/03-industrial-fm.tbx", "kits/04-freeze-slice.tbx", "kits/05-roller.tbx"};
+        for (i = 0; i < 4; i++)
             test_project(kits[i]);
     }
     printf("%d checks, %d failed\n", checks, fails);

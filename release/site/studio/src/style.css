@@ -92,3 +92,5 @@ footer { padding: 12px 16px 24px; color: var(--dim); font-size: 12px; }
 .pats button.pat { min-width: 2.2em; padding: 0.2em 0.3em; }
 .pats button.pat.used:not([aria-pressed="true"]) { border-color: var(--hi2); }
 .pats button.pat.pend { border-style: dashed; border-color: var(--hi2); }
+.scenes button.scene { min-width: 2.6em; }
+.scenes button.scene.pend { border-style: dashed; border-color: var(--hi2); }

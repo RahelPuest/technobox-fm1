@@ -5,7 +5,7 @@
 
 static const char *const CH_TAP[] = {"FULL", "BODY", "TAIL"};
 static const char *const CH_PREPOST[] = {"PRE", "POST"};
-static const char *const CH_ROUTE[] = {"REVERB", "DELAY", "DLY>REV", "REV>DLY"};
+static const char *const CH_ROUTE[] = {"REVERB", "DELAY", "DLY>REV", "REV>DLY", "REV+DLY", "REV+MB"};
 static const char *const CH_SYNC[] = {"OFF", "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D", "1/4", "1/4D", "1/2"};
 static const char *const CH_INDRV[] = {"OFF", "SOFT", "ASYM", "FOLD"};
 static const char *const CH_FBDRV[] = {"OFF", "SOFT", "HARD", "CRUSH"};
@@ -23,6 +23,9 @@ static const char *const CH_Q16[] = {"OFF", "1/16"};
 static const char *const CH_RELQ[] = {"NOW", "BAR"};
 static const char *const CH_FSHAPE[] = {"OFF", "A", "B"};
 static const char *const CH_NBB[] = {"NOW", "BEAT", "BAR"};
+static const char *const CH_HALL[] = {"ROOM", "PLATE", "HALL"};
+static const char *const CH_PSYNC[] = {"OFF", "1/64", "1/32T", "1/32", "1/16T", "1/16"};
+static const char *const CH_MTO[] = {"SNAP", "SCENE 1", "SCENE 2", "SCENE 3", "SCENE 4"};
 
 #define C(nm, lb, mn, mx, df, cv, lk, un) {nm, lb, mn, mx, df, PK_CONT, cv, lk, 0, 0, un}
 #define E(nm, lb, df, lk, ch) {nm, lb, 0.0f, (float)(sizeof ch / sizeof ch[0]) - 1.0f, df, PK_ENUM, PC_LIN, lk, (uint8_t)(sizeof ch / sizeof ch[0]), ch, ""}
@@ -62,14 +65,14 @@ static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
     C("r_fb", "FEEDBK", 0.0f, 0.98f, 0.45f, PC_LIN, 0, ""),
     C("r_fblp", "FB LP", 200.0f, 16000.0f, 2400.0f, PC_EXP, 0, "Hz"),
     E("r_in_type", "IN DRV", 1.0f, 0, CH_INDRV),
-    C("r_in_drive", "DRIVE", 0.0f, 36.0f, 6.0f, PC_LIN, 1, "dB"),
+    C("r_in_drive", "PRE DRV", 0.0f, 36.0f, 6.0f, PC_LIN, 1, "dB"),
     C("r_in_trim", "IN TRIM", -24.0f, 6.0f, -3.0f, PC_LIN, 0, "dB"),
     E("r_fb_type", "FB DRV", 0.0f, 0, CH_FBDRV),
     C("r_fb_drive", "FB AMT", 0.0f, 36.0f, 6.0f, PC_LIN, 0, "dB"),
     C("r_fb_trim", "FB TRIM", -24.0f, 0.0f, -3.0f, PC_LIN, 0, "dB"),
     E("r_ret_type", "RET DRV", 1.0f, 0, CH_RETDRV),
     C("r_ret_drive", "GRIT", 0.0f, 36.0f, 9.0f, PC_LIN, 1, "dB"),
-    C("r_ret_trim", "RET TRM", -24.0f, 6.0f, -6.0f, PC_LIN, 0, "dB"),
+    C("r_ret_trim", "RET TRM", -24.0f, 6.0f, -2.0f, PC_LIN, 0, "dB"),
     C("r_hp", "HP", 20.0f, 1000.0f, 40.0f, PC_EXP, 1, "Hz"),
     C("r_lp", "TONE", 80.0f, 6000.0f, 900.0f, PC_EXP, 1, "Hz"),
     C("r_postlp", "POST LP", 200.0f, 20000.0f, 20000.0f, PC_EXP, 0, "Hz"),
@@ -124,6 +127,10 @@ static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
     C("life", "LIFE", 0.0f, 1.0f, 0.3f, PC_LIN, 0, ""),
     C("fx_hp", "FX HP", 20.0f, 1000.0f, 20.0f, PC_EXP, 0, "Hz"),
     C("morph", "MORPH", 0.0f, 1.0f, 0.0f, PC_LIN, 0, ""),
+    C("r_width", "WIDTH", 0.0f, 1.0f, 0.35f, PC_LIN, 1, ""),
+    E("r_hall", "CHARACTR", 2.0f, 0, CH_HALL),
+    E("r_psync", "PRE SYNC", 0.0f, 0, CH_PSYNC),
+    E("morph_to", "MORPH TO", 0.0f, 0, CH_MTO),
 };
 
 float tb_dj_hz(float v)
@@ -471,6 +478,19 @@ static const tb_machine_desc_t MACH[M_COUNT] = {
         MP("DRIFT", 0.01f, 2.0f, 0.15f, PC_EXP, "Hz"), MP("Q", 5.0f, 80.0f, 30.0f, PC_EXP, ""),
         MP("ATTACK", 5.0f, 3000.0f, 400.0f, PC_EXP, "ms"), MP("RELEASE", 20.0f, 5000.0f, 1200.0f, PC_EXP, "ms"),
         MP("BODY", 200.0f, 8000.0f, 2000.0f, PC_EXP, "Hz"), GLIDE}},
+    /* a struck bar or plate: four modes (MATERIAL from a tuned wooden bar's 1 : 4 : 10 : 17 to a metal's 1 : 2.3 :
+     * 4.3 : 6.6, the wood's upper modes dying fast), excited by a mallet (STRIKE: soft and dark to hard and bright)
+     * at a POSITION along the bar that weights the modes */
+    {"modal", "MODAL", MK_PERC, {MP("PITCH", 60.0f, 2000.0f, 330.0f, PC_EXP, "Hz"), MP("MATERIAL", 0.0f, 1.0f, 0.3f, PC_LIN, ""),
+        MP("DECAY", 30.0f, 4000.0f, 700.0f, PC_EXP, "ms"), MP("STRIKE", 0.0f, 1.0f, 0.5f, PC_LIN, ""),
+        MP("POSITION", 0.0f, 1.0f, 0.3f, PC_LIN, ""), MP("SPREAD", 0.0f, 1.0f, 0.0f, PC_LIN, ""),
+        MP("NOISE", 0.0f, 1.0f, 0.1f, PC_LIN, ""), MP("DRIVE", 0.0f, 1.0f, 0.1f, PC_LIN, "")}},
+    /* the 808's cowbell: two square waves (540 and 800 Hz at the default) through a band-pass, a short hit on a
+     * longer ring */
+    {"cowbell", "COWBELL", MK_PERC, {MP("PITCH", 300.0f, 1200.0f, 540.0f, PC_EXP, "Hz"), MP("RATIO", 1.2f, 2.0f, 1.48f, PC_LIN, ""),
+        MP("DECAY", 20.0f, 1500.0f, 300.0f, PC_EXP, "ms"), MP("TONE", 800.0f, 6000.0f, 2600.0f, PC_EXP, "Hz"),
+        MP("HIT", 0.0f, 1.0f, 0.6f, PC_LIN, ""), MP("Q", 0.5f, 8.0f, 1.5f, PC_EXP, ""),
+        MP("LO-FI", 0.0f, 1.0f, 0.0f, PC_LIN, ""), MP("DRIVE", 0.0f, 1.0f, 0.2f, PC_LIN, "")}},
 };
 
 const tb_machine_desc_t *tb_machine_desc(int m)

@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.3.0"
+#define TB_VERSION_STR "0.4.0"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -27,6 +27,7 @@
 #ifndef TB_NLOCKS
 #define TB_NLOCKS 1024 /* the project's parameter locks, all patterns together (8 bytes each) */
 #endif
+#define TB_NSCENE 4    /* the project's sound scenes */
 #define TB_SNAP_LOCKS 384 /* the locks a snapshot or the undo keeps of its pattern */
 #define TB_NEVT 192
 #define TB_NCMD 256
@@ -60,6 +61,14 @@ typedef struct {
 
 typedef struct { tb_track_t trk[TB_NTRK]; } tb_pattern_t;
 
+/* a scene: the sound without the steps: the globals and the playing pattern's track parameters (with the machines
+ * they belong to); a recall writes them back (a machine's own parameters only where the machine is the same) */
+typedef struct {
+    uint8_t valid, machine[TB_NTRK];
+    float g[TB_NGLOBAL];
+    float tp[TB_NTRK][TP_COUNT];
+} tb_scene_t;
+
 typedef struct {
     uint32_t version;
     float g[TB_NGLOBAL];
@@ -69,6 +78,7 @@ typedef struct {
     uint8_t mute[TB_NTRK];
     uint16_t nlock;
     tb_lock_t lock[TB_NLOCKS];
+    tb_scene_t scene[TB_NSCENE];
 } tb_project_t;
 
 /* a snapshot (and the undo): the playing pattern with its locks, the globals (the performance values), the curves
@@ -122,14 +132,17 @@ enum {
     C_PAT_COPY,            /* b: the pattern the playing one is copied into (with its locks) */
     C_UNDO_MARK,           /* keep the project as it is now (before a destructive edit) */
     C_UNDO,                /* back to the kept pattern and globals (again: forward); tempo, master, mutes, the pattern playing stay */
-    C_PAT_CLEAR            /* b: pattern: its steps and locks cleared (its sounds and lengths kept) */
+    C_PAT_CLEAR,           /* b: pattern: its steps and locks cleared (its sounds and lengths kept) */
+    C_SCENE_STORE,         /* b: scene 0..3: the sound as it is now */
+    C_SCENE_RECALL,        /* b: scene 0..3, quantized by SN_Q */
+    C_RUMBLE_PRESET        /* b: preset: the Rumble's character set (TB_RPRESETS) */
 };
 /* step fields for C_STEP */
 enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR };
 /* the punch-in bank */
 enum { PI_CUT = 0, PI_SLICE, PI_THROW, PI_BAND, PI_REPEAT, PI_FREEZE, PI_N };
 /* log entry types (besides EV_TRIG) */
-enum { LG_LOAD = 3, LG_PLAY, LG_STOP, LG_MUTE, LG_AB, LG_PUNCH, LG_RECALL, LG_PATTERN, LG_SNAP, LG_LOOP, LG_OFF, LG_REC };
+enum { LG_LOAD = 3, LG_PLAY, LG_STOP, LG_MUTE, LG_AB, LG_PUNCH, LG_RECALL, LG_PATTERN, LG_SNAP, LG_LOOP, LG_OFF, LG_REC, LG_SCENE };
 
 typedef struct { uint32_t t, g; uint8_t type, trk, step, rat; } tb_log_t;
 
@@ -205,6 +218,7 @@ typedef struct {
     float macro, macro_target;
     /* recall and pattern switch, pending */
     uint8_t recall_pend, pat_pend, pat_next;
+    uint8_t scene_pend;      /* 1 + the scene a recall waits for (SN_Q), 0 none */
     /* the event log (tests, the browser's status) */
     tb_log_t log[TB_NLOG];
     uint32_t nlog;
@@ -254,3 +268,8 @@ void tb_lock_del(tb_project_t *p, int pat, int trk, int step, int id);          
 int tb_pattern_used(const tb_project_t *p, int pat);
 uint8_t tb_default_machine(int trk); /* the default kit's machine on a track */ /* it has trigs or locks, or differs from the default pattern */
 uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap);
+/* the globals a scene (and MORPH) leaves alone: the tempo, the master, the live settings, the toggles */
+int tb_scene_skip(int id);
+/* the Rumble presets (C_RUMBLE_PRESET): starting points, each a sweet spot; what they leave out stays */
+#define TB_RPRESETS 6
+const char *tb_rumble_preset_name(int i);

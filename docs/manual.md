@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.3.0)
+# TECHNOBOX – Bedienungsanleitung (0.4.0)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -15,8 +15,9 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   Rumble, ohne trockenen Schlag und ohne die Kick abzuschneiden. Die Tonhöhe kommt aus der Note des Steps (C2 =
   Tonhöhe der Kick, C3 eine Oktave höher), der Pegel aus **GHOST** (pro Step lockbar; 0 = aus). So entsteht der
   „MIDI-Rumble“ der Tutorials: Offbeat- oder Sechzehntel-Fahnen und Rumble-Basslinien aus der Kick selbst.
-  Kette: Send (+ Ghost) → IN-Drive → Hall/Delay (4 Routings, nur nass) → HP/TONE (LP mit **RESO**) → RET-Drive →
-  Post-LP → Volume Shaper → Return-Level/Mute. Der Rumble ist mono (Sub bleibt im Club zentriert). Das Delay
+  Kette: Send (+ Ghost) → IN-Drive (PRE DRV) → Hall/Delay (6 Routings, nur nass) → HP → RET-Drive (**GRIT**) →
+  **TONE** (24-dB-Tiefpass mit **RESO**) → Post-LP → Volume Shaper → Return-Level/Mute. Der Hall ist oberhalb von
+  ~150 Hz stereo (WIDTH), darunter mono (Sub bleibt im Club zentriert). Das Delay
   reicht bis 1 s: D TIME über den ganzen Regelweg, D SYNC 1/2 bis hinunter zu 120 BPM (darunter die halbe Länge).
   Die drei Drive-Stufen werden ab ca. 18 dB nicht mehr leiser nachgeregelt: mehr Drive = mehr Zerrung bei etwa
   gleichem Pegel.
@@ -44,7 +45,12 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
     SNARE (nach der 909: zwei geformte Sinus um 180/330 Hz mit eigenen Abklingzeiten, Rauschen in einen „snappy“
     Hochpass- und einen Körper-Pfad geteilt; TUNE, SPREAD, BODY, SNAPPY, SNAP DEC, TONE, BEND, DRIVE – für Techno
     tiefer gestimmt und gefahren), METAL (Industrial-FM-Schlag: Träger, Modulator mit kurzem HIT, ein zweiter weit
-    oben als RING; PITCH, RATIO, INDEX, HIT, DECAY, RING, TONE, DRIVE).
+    oben als RING; PITCH, RATIO, INDEX, HIT, DECAY, RING, TONE, DRIVE), **MODAL** (ein angeschlagener Stab: vier
+    Moden, MATERIAL von Holz (Marimba-Stimmung 1 : 4 : 10 : 17, die hohen Moden sterben schnell) bis Metall
+    (1 : 2,3 : 4,3 : 6,6, lang und hell); PITCH, MATERIAL, DECAY, STRIKE (Schlägel weich und dunkel bis hart und
+    hell), POSITION (wo der Stab getroffen wird: welche Moden klingen), SPREAD (Moden verstimmt), NOISE, DRIVE;
+    Accent härter), **COWBELL** (nach der 808: zwei Rechteckwellen, 540 und 800 Hz, durch einen Bandpass, ein kurzer
+    Schlag auf einem längeren Klingen; PITCH, RATIO, DECAY, TONE, HIT, Q, LO-FI, DRIVE).
   - Bass/Synth (spielen die Step-Note + TUNE): IMPULSE BS (BALANCE, RATIO, HOLLOW), RES PAIR (BEND, DAMP, MOVE),
     FILT VOICE (durchlaufender Oszillator, zwei Bandpässe pro Step, SPREAD, Gate = Step-Gate), FB STAB (zwei
     gekoppelte Delay-Leitungen, COUPLING, INTERVAL), PULSE BASS (WIDTH, CUTOFF, ENV), FM BASS (RATIO, INDEX, BITE),
@@ -62,6 +68,52 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   k-ter von n Durchläufen). Spurlänge 1–64, Reset nach N Takten (0 = frei laufend; so läuft 15 gegen 16).
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
+
+## Neu in 0.4.0 (2026-12-06)
+
+- **Szenen.** Vier Szenen pro Projekt halten den Klang ohne die Steps: alle globalen Werte (Rumble, Shaper, FX,
+  Master, Accent) und die Spur-Parameter des laufenden Patterns. **GLO halten:** weiße 9–12 rufen Szene 1–4 ab
+  (wann: RECALL Q; die wartende blinkt, SEL + HOME nimmt den Abruf zurück), **SEL + weiße 9–12** speichert den Klang
+  jetzt in die Szene. Tempo, Master, Mutes und die Live-Einstellungen bleiben beim Abruf. Hat eine Spur inzwischen
+  eine andere Machine, bleiben deren eigene Parameter; Pegel, Pan, Send und Spur-Effekte kommen zurück. Die Szenen
+  werden mit dem Projekt gespeichert (Zeilen `scene`, `sg`, `sp`, `sm`, nur wo sie abweichen).
+- **MORPH TO** (K3 in der MUTE-Ebene, LIVE-Seite): wohin MORPH gleitet – SNAP (der Snapshot, wie bisher) oder
+  SCENE 1–4. So morpht man zwischen zwei Szenen: Szene 1 abrufen, MORPH TO SCENE 2, mit K2 MORPH hinübergleiten.
+  K4 in der MUTE-Ebene ist RECALL Q.
+- **Rumble-Presets.** Auf den Seiten RUMBLE und SPACE wählt **PRESET** einen Charakter, **OCT+ lädt** ihn, OCT−
+  behält den alten (SEL + HOME nimmt das Laden zurück): **DARK HALL** (langer dunkler Hall, TONE 180 Hz),
+  **WAREHOUSE** (kürzerer Raum, mehr Grit, offener), **DUB** (Hall und punktierte Echos nebeneinander),
+  **GRIND** (dichte Platte, gefaltet und hart geclippt, dann tief zu), **ROLLER** (Hall mit Echos in drei Bändern),
+  **TIGHT** (kleiner Raum, kurz und pumpend). Ein Preset setzt Route, Hall, Ton, Drives, Breite und Ducking;
+  Pegel, Send, Tap und Mutes bleiben.
+- **ROUTE REV+MB (Mehrband-Rumble, nach Bonedo):** Der Hall plus seine Echos in drei Bändern mit eigener Zeit:
+  tief (unter ~110 Hz) im Delay-Takt, Mitte (~220 Hz) in einem Drittel, hoch (über ~450 Hz) in der Hälfte – bei
+  SYNC 1/8 also 1/8, 1/16-Triole, 1/16. Die Fahne rollt mit eigenem Groove. FEEDBK, FB LP und der FB-Drive gelten
+  auch hier; auch bei FEEDBK 0,98 und FREEZE bleibt die Schleife stabil.
+- **Hall-Charakter** (SPACE, dritte Reihe): **CHARACTR** ROOM (kurze Leitungen, dunklere Wände), PLATE (sofort
+  dicht, hell, lebhafter), HALL (der Hall aus 0.3). DECAY gilt in allen dreien. **PRE SYNC** setzt das Pre-Delay in
+  Notenwerten (1/64 … 1/16; OFF: PREDLY in ms) – der Hall setzt im Groove ein; zu lang für die Leitung (1/16 unter
+  75 BPM) halbiert es sich, bleibt im Takt. Dazu PREDLY und DAMP auf derselben Reihe.
+- **Zwei neue Percussion-Machines:** MODAL (Holz bis Metall) und COWBELL (siehe Grundbegriffe). In der
+  MACHINE-Ebene (EDIT halten) liegen sie auf **schwarz 7 und 8**.
+- **Neues Kit „Roller“** (Browser, `kits/05-roller.tbx`): ROLLER-Rumble, MODAL in 12 gegen 16, COWBELL in 10 gegen
+  16, eine dunklere Szene 1 und MORPH TO SCENE 1.
+
+### Rumble nach den Tutorials, MUTE-Ebene
+
+- **Kette wie in den Rumble-Tutorials** (Attack Magazine, MusicRadar, Bonedo, Computer Music): Hall → **GRIT**
+  (Verzerrung) → **TONE** als steiler 24-dB-Tiefpass → Ducking. Vorher kam die Verzerrung nach dem Filter, ihre
+  Obertöne blieben ungefiltert. Jetzt darf GRIT kräftig zupacken: Die Fahne wird dichter und knurrt, das Filter nimmt
+  das Kratzen weg. GRIT hat 9 dB Vorlauf (der Hall ist leise, vorher sättigte die Stufe kaum) und hält die
+  Lautstärke: von 0 bis 30 dB höchstens ein paar dB Unterschied statt vorher 6 dB lauter.
+- **TONE** wie in den Tutorials setzen: 100–250 Hz für das dunkle Grollen, um 800 Hz offener.
+- **WIDTH** (SPACE): Der Hall wird oberhalb von ~150 Hz stereo, darunter bleibt er mono (24 dB steil getrennt; unter
+  120 Hz liegt die Seite 20 dB unter der Mitte) – breit im Raum, im Club kompatibel.
+- **ROUTE REV+DLY:** Hall und Delay nebeneinander statt hintereinander (wie das Effekt-Rack bei MusicRadar).
+- **RUMBLE-Seite:** SEND, DECAY, TONE, LEVEL / DUCK, LENGTH, **GRIT**, SIZE. **SPACE:** ROUTE, SYNC, FEEDBK,
+  **WIDTH** / HP, RESO, GHOST, **PRE DRV** (Crunch auf die Kick vor dem Hall).
+- **GLO halten: MUTE-Ebene.** Weiße oder schwarze Tasten 1–8 schalten die Spuren stumm (wann: MUTE Q, K1),
+  SEL + Taste Solo, weiße 16 holt alle zurück. GLO antippen öffnet weiter die GLOBAL-Seite.
 
 ## Neu in 0.3.0 (2026-12-06)
 
@@ -179,13 +231,18 @@ Recall. **SAVE blinkt**, solange das Projekt ungespeicherte Änderungen hat.
 
 **Machine wechseln, ohne Unfall:** PRESET drehen wählt nur aus (der Name steht groß im Bild), **OCT+ lädt**, OCT−
 behält den alten Klang; nach 4 s verfällt die Wahl. „---“ (Spur leer) gibt es nur mit SEL. Dasselbe gilt auf
-der SHAPER-Seite für die Kurven-Presets. Ein Laden lässt sich mit SEL + HOME zurücknehmen.
+der SHAPER-Seite für die Kurven-Presets und auf RUMBLE und SPACE für die Rumble-Presets. Ein Laden lässt sich mit SEL + HOME zurücknehmen.
 
 **ARP gehalten (PATTERN):** weiße 1–16 die Patterns, SEL + weiße: das laufende dorthin kopieren, REC: das
 laufende leeren, schwarze 1–8 Mutes, **SEL + schwarze 1–8: Solo** (alle anderen stumm, nach MUTE Q; nochmal: alle
 zurück). K1 **MORPH** – der Klang gleitet vom jetzigen Stand zum Snapshot (stetige Werte blenden, Schalter und
-Auswahlen wechseln auf halbem Weg; Tempo, Master und Live-Einstellungen bleiben). Mit SEL + OCT+ eine Szene
-speichern, wegschrauben, mit MORPH zurückgleiten oder mit OCT− springen. K2 PAT Q, K3 MUTE Q, K4 SWING.
+Auswahlen wechseln auf halbem Weg; Tempo, Master und Live-Einstellungen bleiben). Mit SEL + OCT+ einen Snapshot
+speichern, wegschrauben, mit MORPH zurückgleiten oder mit OCT− springen (MORPH TO SCENE 1–4: zu einer Szene statt
+zum Snapshot). K2 PAT Q, K3 MUTE Q, K4 SWING.
+
+**GLO gehalten (MUTE · SZENEN):** weiße oder schwarze 1–8 schalten die Spuren stumm (MUTE Q), SEL + Taste Solo,
+weiße 16 alle zurück; **weiße 9–12 Szene 1–4 abrufen** (RECALL Q), **SEL + weiße 9–12 speichern**. Gespeicherte
+Szenen leuchten, eine wartende blinkt. K1 MUTE Q, K2 MORPH, K3 MORPH TO, K4 RECALL Q.
 
 **SEL + REC: Zufall im Sweetspot** – die Parameter der Spur-Machine springen zwischen ihren jetzigen Wert und den
 Grundwert plus etwas Zufall, nie in die äußeren 5 % (TUNE und GLIDE bleiben). SEL + HOME nimmt es zurück.
@@ -202,12 +259,12 @@ ein Dreh in der Tonart bleibt.
 |---|---|---|
 | HOME | Spurübersicht | – |
 | SEQ | Spur: LENGTH, RESET (Takte), PAT SW (Neustart/weiterlaufen), SWING; mit gehaltenem Step (GRID): NOTE, MICRO, RATCHET, GATE; SEQ nochmal (Step weiter gehalten): ACCENT, SLIDE, COND | **SEQ + weiße Taste:** die Spur endet dort; SEQ + OCT+/−: Steps 17–64 |
-| EDIT | SOUND: die acht Parameter der Machine (Bass/Synth: erst der Klang, in der zweiten Reihe TUNE und GLIDE; Rumble-Spur: ihre Lock-Parameter) → TRK FX: FLTR, RESO, DRIVE, CRUSH / LEVEL, PAN, SEND | **MACHINE** (halten, 300 ms oder sofort mit einer Taste): jede Machine auf ihrer Taste – weiße 1–9 Percussion, 10–14 Bass, schwarze 1–6 Synth, schwarz 11 leer; auf der Kick weiße 1–4. Ein Druck lädt sofort (SEL + HOME nimmt es zurück), die gerade spielende leuchtet; K1–K4 die erste Klangreihe der neuen Machine zum Anhören |
-| ENV | RUMBLE (R SND, DECAY, TONE, LEVEL / DUCK, LENGTH, DRIVE, SIZE) → SPACE (ROUTE, SYNC, FEEDBK, PREDLY / HP, RESO, GHOST, GRIT) | – |
+| EDIT | SOUND: die acht Parameter der Machine (Bass/Synth: erst der Klang, in der zweiten Reihe TUNE und GLIDE; Rumble-Spur: ihre Lock-Parameter) → TRK FX: FLTR, RESO, DRIVE, CRUSH / LEVEL, PAN, SEND | **MACHINE** (halten, 300 ms oder sofort mit einer Taste): jede Machine auf ihrer Taste – weiße 1–9 und schwarze 7–8 Percussion, weiße 10–14 Bass, schwarze 1–6 Synth, schwarz 11 leer; auf der Kick weiße 1–4. Ein Druck lädt sofort (SEL + HOME nimmt es zurück), die gerade spielende leuchtet; K1–K4 die erste Klangreihe der neuen Machine zum Anhören |
+| ENV | RUMBLE (R SND, DECAY, TONE, LEVEL / DUCK, LENGTH, GRIT, SIZE) → SPACE (ROUTE, SYNC, FEEDBK, WIDTH / HP, RESO, GHOST, PRE DRV / CHARACTR, PRE SYNC, PREDLY, DAMP); PRESET: Rumble-Preset, OCT+ lädt | – |
 | LFO | SHAPER (mit Kurve; PRESET wählt ein Kurven-Preset, OCT+ lädt es) | – |
 | FX | FX DELAY → MASTER (FLTR, RESO, LOW, HIGH / DRIVE, GLUE, LEVEL) → PUNCH (Ziele, Quantisierung) → ACCENT | **PERFORM**: weiße 1–6 die Punch-ins CUT, SLICE, THROW, BAND, REPEAT, FREEZE; 7 Fill; 8 Makro; 9–11 Loop 2/4/8 der gewählten Spur – alles gehalten; schwarze 1–8 Spur, 9–11 Rumble-Schalter; K1–K4 die Live-Regler: Master-DJ-Filter, R SND (Send der Kick in den Rumble), Rumble-TONE, THROW-Stärke (die Ziele der Punch-ins stehen auf der PUNCH-Seite). FX loslassen lässt alles los (auch einen Loop, der noch auf seinen Step wartet) |
-| ARP | LIVE: MUTE Q, RECALL Q, PAT Q, Fill-Send / Fill-Shape, Makro-Stärke; PRESET: das Pattern | **PATTERN**: weiße 1–16 Pattern (PAT Q), SEL + weiße: das laufende dorthin kopieren, REC: das laufende leeren; schwarze 1–8 Spur stumm/laut (wann: MUTE Q, sofort/Beat/Eins; nochmal vor dem Wechsel: zurückgenommen), SEL + schwarze: Solo; SEL + OCT+ Snapshot speichern, OCT− Recall; K1 MORPH, K2 PAT Q, K3 MUTE Q, K4 SWING. Ist PERFORM eingerastet, beendet ARP es |
-| GLO | GLOBAL: TEMPO, SWING, LIFE, MASTER / RUMBLE LEVEL, FX LEVEL | – |
+| ARP | LIVE: MUTE Q, RECALL Q, PAT Q, Fill-Send / Fill-Shape, Makro-Stärke, MORPH, MORPH TO; PRESET: das Pattern | **PATTERN**: weiße 1–16 Pattern (PAT Q), SEL + weiße: das laufende dorthin kopieren, REC: das laufende leeren; schwarze 1–8 Spur stumm/laut (wann: MUTE Q, sofort/Beat/Eins; nochmal vor dem Wechsel: zurückgenommen), SEL + schwarze: Solo; SEL + OCT+ Snapshot speichern, OCT− Recall; K1 MORPH, K2 PAT Q, K3 MUTE Q, K4 SWING. Ist PERFORM eingerastet, beendet ARP es |
+| GLO | GLOBAL: TEMPO, SWING, LIFE, MASTER / RUMBLE LEVEL, FX LEVEL | **MUTE · SZENEN**: weiße oder schwarze 1–8 Spur stumm/laut (MUTE Q), SEL + Taste Solo, weiße 16 alle zurück; weiße 9–12 Szene abrufen (RECALL Q), SEL + weiße 9–12 speichern; K1 MUTE Q, K2 MORPH, K3 MORPH TO, K4 RECALL Q |
 | REC | GRID an/aus (bei LIVE REC: Aufnahme aus) | + PLAY: LIVE REC an/aus |
 | SAVE · PLAY | Projekt in den Flash, nur gestoppt (der Flash unterbricht den Ton) · Start/Stop (lässt alles los, beendet LIVE REC) | – |
 | OCT− / OCT+ | KEYS: Oktave · GRID: Steps 1–16 / 17–32 … bis 64 | – |
@@ -225,7 +282,7 @@ Make-up). Auf Neutral (Filter in der Mitte, alles 0) ist jede Stufe abgeschaltet
 | GRID: weiße Taste halten + PRESET / ALGO | Note des Steps / Trig-Bedingung |
 | GRID: SEL + weiße Taste | Accent an/aus |
 | SELECT | Spur wählen (1 KICK, 2 RUMBLE, 3–8) |
-| ALGO · K1–K4 · PRESET | Reihe der Seite · ihre vier Werte · Machine der Spur wählen, OCT+ lädt (SHAPER: Kurven-Preset, LIVE: Pattern) |
+| ALGO · K1–K4 · PRESET | Reihe der Seite · ihre vier Werte · Machine der Spur wählen, OCT+ lädt (SHAPER: Kurven-Preset, RUMBLE/SPACE: Rumble-Preset, LIVE: Pattern) |
 | SEL + HOME | Undo / Redo des letzten zerstörenden Schritts |
 | SEL + REC | Zufall im Sweetspot für den Klang der Spur (mit Undo) |
 | SEL + FX | PERFORM einrasten (für beide Hände auf den Tasten); FX beendet es |
@@ -251,9 +308,9 @@ geladen, **Leertaste** oder **Play** startet.
 | Step-Raster | Klick/Tipp = Trig. Rechtsklick, Shift-Klick, langes Drücken oder „Steps wählen“ = Step bearbeiten |
 | Step-Editor | Trig, Accent, Micro, Ratchet, Bedingung; Lock-Modus an: jeder lockbare Regler schreibt einen Lock (blau) |
 | Regler | ziehen (Maus/Touch, Shift = fein), Pfeiltasten, Bild↑/↓, Pos1/Ende; Doppelklick/-tipp = Standardwert |
-| RUMBLE | Hauptseite SEND, DECAY, TONE, LEVEL, DUCK, LENGTH, DRIVE, SIZE; Send Cut, Return Mute, Freeze, Shape A/B direkt; Reiter SPACE (wie am FM-1) und EXPERT (alles Übrige) |
+| RUMBLE | Preset wählen + Laden (Undo holt den alten Klang); Hauptseite SEND, DECAY, TONE, LEVEL, DUCK, LENGTH, GRIT, SIZE; Send Cut, Return Mute, Freeze, Shape A/B direkt; Reiter SPACE (wie am FM-1, mit CHARACTR, PRE SYNC, PREDLY, DAMP) und EXPERT (alles Übrige) |
 | VOLUME SHAPER | Kurve A oder B bearbeiten: Punkt ziehen, auf freie Fläche tippen = neuer Punkt (max. 8), Segmenttyp, Löschen, Preset anwenden; grüner Balken = aktuelle Verstärkung |
-| PERFORM | Punch-in-Bank (Maus/Touch halten, Tasten 1–6), Makro, Loop 2/4/8, Snapshot, Recall, Pattern 1–16 (Umschalt+Klick: das laufende dorthin kopieren), Pattern leeren, Undo, Einstellungen |
+| PERFORM | Punch-in-Bank (Maus/Touch halten, Tasten 1–6), Makro, Loop 2/4/8, Snapshot, Recall, Szene 1–4 (Klick: abrufen, Umschalt+Klick: speichern), Pattern 1–16 (Umschalt+Klick: das laufende dorthin kopieren), Pattern leeren, Undo, Einstellungen mit MORPH TO |
 | FX-DELAY · ACCENT | FX-Delay und die drei Accent-Ziele |
 | Status | wartende quantisierte Aktionen, Pegel, Event-Log |
 | Dateien | Kit wählen, Speichern/Laden (lokal im Browser), Export/Import `.tbx`, WAV-Render Takt a–b |

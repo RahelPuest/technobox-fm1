@@ -39,7 +39,7 @@ enum {
     /* Rumble: tap */
     R_TAP,           /* enum Full, Body, Tail */
     R_TAP_POST,      /* enum Pre, Post (relative to the kick's drive) */
-    R_ROUTE,         /* enum Reverb, Delay, Delay>Reverb, Reverb>Delay */
+    R_ROUTE,         /* enum Reverb, Delay, Delay>Reverb, Reverb>Delay, Reverb+Delay, Reverb+multiband delay */
     /* reverb */
     R_PREDELAY,      /* ms */
     R_DECAY,         /* s (T60) */
@@ -120,6 +120,10 @@ enum {
     G_LIFE,          /* 0..1 per-hit variation of the machine tracks' level (not the kick): no two hits alike */
     FX_HP,           /* Hz: a high-pass in the FX delay's feedback (dub: the repeats thin out, never mud); <= 20 off */
     G_MORPH,         /* 0..1: the sound glides from now (0) to the snapshot (1): continuous values cross, the rest at 0.5 */
+    R_WIDTH,         /* 0..1: the Rumble's hall in stereo above ~150 Hz (the low end stays mono) */
+    R_HALL,          /* enum ROOM, PLATE, HALL: the hall's character (density, line lengths, damping, sway) */
+    R_PSYNC,         /* enum OFF, 1/64, 1/32T, 1/32, 1/16T, 1/16: the pre-delay in note values (OFF: R_PREDELAY ms) */
+    G_MORPH_TO,      /* enum SNAP, SC 1..4: what MORPH glides to (the snapshot or a scene) */
     G_END
 };
 #define TB_NGLOBAL (G_END - TB_G0)
@@ -160,6 +164,8 @@ enum {
     M_RIM, M_SCRAPE, M_SKIN, M_WIRE, M_BURST, M_HATS, M_RIDE, M_SNARE, M_METAL,
     /* bass and synth */
     M_IMPULSE, M_RESPAIR, M_FILTVOICE, M_FBSTAB, M_PULSE, M_FMBASS, M_RESBASS, M_CHORD, M_FMHOOK, M_SYNC, M_DRONE,
+    /* percussion added in 0.4 (at the end: the ids of the older ones stay) */
+    M_MODAL, M_COWBELL,
     M_COUNT
 };
 /* punch-in targets (PI_*_T) */

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 [ -f "$HOME/emsdk/emsdk_env.sh" ] && ! command -v emcc >/dev/null 2>&1 && . "$HOME/emsdk/emsdk_env.sh" >/dev/null 2>&1
 OUT=build/web-dist
 rm -rf "$OUT" && mkdir -p "$OUT/src" "$OUT/kits"
-cc -std=c99 -o build/gen_constants tools/gen_constants.c core/tb_shaper.c core/tb_params.c
+cc -std=c99 -o build/gen_constants tools/gen_constants.c core/*.c -lm
 ./build/gen_constants > web/src/constants.js
 emcc -std=c99 -O2 -ffp-contract=off -Wall -Wno-unused-parameter -Wno-unused-function --no-entry -sSTANDALONE_WASM \
   -sINITIAL_MEMORY=4194304 -sSTACK_SIZE=65536 -sALLOW_MEMORY_GROWTH=0 -sERROR_ON_UNDEFINED_SYMBOLS=1 \

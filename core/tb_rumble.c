@@ -27,6 +27,10 @@ void tb_rumble_clear(tb_rumble_t *r)
     r_zero(r->fdn_lp, sizeof r->fdn_lp);
     r->fb_lp.y = 0.0f;
     r->hp.ic1 = r->hp.ic2 = r->lp.ic1 = r->lp.ic2 = r->plp.ic1 = r->plp.ic2 = 0.0f;
+    r->lp2.ic1 = r->lp2.ic2 = r->s_hp.ic1 = r->s_hp.ic2 = r->s_lp.ic1 = r->s_lp.ic2 = 0.0f;
+    r->s_hp2.ic1 = r->s_hp2.ic2 = 0.0f;
+    r_zero(r->mb_f, sizeof r->mb_f);
+    r->rv_b = r->side = 0.0f;
     r->body.ic1 = r->body.ic2 = 0.0f;
     r->band_f.ic1 = r->band_f.ic2 = 0.0f;
     r->dc_in.x1 = r->dc_in.y1 = r->dc_ret.x1 = r->dc_ret.y1 = 0.0f;
@@ -46,6 +50,7 @@ void tb_rumble_init(tb_rumble_t *r, float sr)
         for (i = 0; i < TB_AP_N; i++) {
             r->ap_off[i] = off;
             r->ap_len[i] = (int32_t)((float)AP_BASE[i] * sr / 44100.0f);
+            r->ap_g[i] = AP_G[i];
             off += r->ap_len[i] + 1;
         }
         off = 0;
@@ -71,8 +76,15 @@ void tb_rumble_init(tb_rumble_t *r, float sr)
     r->cut_down = tb_smooth_coef(2.0f, sr);
     r->cut_up = tb_smooth_coef(25.0f, sr);
     r->dly_t = r->dly_t_target = 0.3f * sr;
+    for (i = 0; i < 3; i++)
+        r->mb_t[i] = r->mb_t_target[i] = 0.3f * sr;
+    /* the bands: the sub and the boom below ~110 Hz, the body around 220, the growl above 450 */
+    tb_svf_set(&r->mb_c[0], 110.0f, 0.707f, sr);
+    tb_svf_set(&r->mb_c[1], 220.0f, 0.8f, sr);
+    tb_svf_set(&r->mb_c[2], 450.0f, 0.707f, sr);
     tb_svf_set(&r->body_c, 140.0f, 0.6f, sr);
     tb_svf_set(&r->band_c, 900.0f, 1.4f, sr);
+    tb_svf_set(&r->s_hp_c, 160.0f, 0.707f, sr);
     tb_drive_set(&r->drv_in, DRV_OFF, 0.0f, 0.0f);
     tb_drive_set(&r->drv_fb, DRV_OFF, 0.0f, 0.0f);
     tb_drive_set(&r->drv_ret, DRV_OFF, 0.0f, 0.0f);
@@ -84,15 +96,60 @@ float tb_sync_beats(int s)
     return (s > 0 && s < 12) ? B[s] : 0.0f;
 }
 
+float tb_psync_beats(int s)
+{
+    static const float B[6] = {0.0f, 0.0625f, 0.08333333f, 0.125f, 0.16666667f, 0.25f};
+    return (s > 0 && s < 6) ? B[s] : 0.0f;
+}
+
+/* CHARACTER: the line lengths, the diffusers, the damping and the sway, against the HALL (the 0.3 sound, 1 / AP_G) */
+static const struct { float len, ap, damp, mod; } HCH[3] = {
+    {0.55f, 0.92f, 0.7f, 0.5f},  /* ROOM: short lines, a little thinner at the start, darker walls */
+    {0.8f, 1.1f, 1.8f, 1.6f},    /* PLATE: dense at once, bright, a livelier sway */
+    {1.0f, 1.0f, 1.0f, 1.0f},    /* HALL */
+};
+
 static const uint8_t IN_TYPES[4] = {DRV_OFF, DRV_SOFT, DRV_ASYM, DRV_FOLD};
 static const uint8_t FB_TYPES[4] = {DRV_OFF, DRV_SOFT, DRV_HARD, DRV_CRUSH};
 static const uint8_t RET_TYPES[4] = {DRV_OFF, DRV_SOFT, DRV_ASYM, DRV_HARD};
 
+/* the RETURN drive (GRIT): the hall's tail is quiet (peaks ~0.3), so the slot gets RET_HEAD dB more drive than its
+ * knob says (it saturates for real, as the tutorials' amps and fuzz do), and its output is matched in level to its
+ * input at that level (a sine of peak RET_REF, 32 points): GRIT changes the density and the growl, not the loudness */
+#define RET_HEAD 9.0f
+#define RET_REF 0.3f
+static void ret_drive_set(tb_drive_t *d, int type, float drive_db, float trim_db)
+{
+    float si = 0.0f, so = 0.0f;
+    int k;
+    tb_drive_set(d, type, drive_db + RET_HEAD, 0.0f);
+    if (type == DRV_OFF || type == DRV_CRUSH) {
+        d->post *= tb_db(trim_db);
+        return;
+    }
+    d->post = 1.0f;
+    for (k = 0; k < 32; k++) {
+        float s = RET_REF * tb_sin_turns(((float)k + 0.5f) * (1.0f / 32.0f)), y = tb_drive(d, s);
+        si += s * s;
+        so += y * y;
+    }
+    d->post = tb_db(trim_db) * tb_exp2f(0.5f * tb_log2f(si / tb_maxf(so, 1e-12f)));
+}
+
 void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
 {
-    float sr = r->sr, size = tb_clampf(p->size, 0.0f, 1.0f), scale = (0.35f + 0.65f * size) * sr / 44100.0f, t60;
+    int hc = (p->hall < 0 || p->hall > HC_HALL) ? HC_HALL : p->hall;
+    float sr = r->sr, size = tb_clampf(p->size, 0.0f, 1.0f), scale = (0.35f + 0.65f * size) * sr / 44100.0f * HCH[hc].len, t60;
+    float pre_ms = p->predelay_ms, pb = tb_psync_beats(p->psync);
     int i;
-    r->pre_len = tb_clampf(p->predelay_ms * 0.001f * sr, 1.0f, (float)(TB_PRE_MAX - 4));
+    if (pb > 0.0f) { /* PRE SYNC: in note values; too long for the line (1/16 below 75 BPM): halved, still in time */
+        pre_ms = pb * 60000.0f / tb_clampf(p->tempo, 20.0f, 400.0f);
+        while (pre_ms * 0.001f * sr > (float)(TB_PRE_MAX - 4))
+            pre_ms *= 0.5f;
+    }
+    r->pre_len = tb_clampf(pre_ms * 0.001f * sr, 1.0f, (float)(TB_PRE_MAX - 4));
+    for (i = 0; i < TB_AP_N; i++)
+        r->ap_g[i] = tb_minf(AP_G[i] * HCH[hc].ap, 0.8f);
     r->frozen = (uint8_t)(p->freeze != 0);
     t60 = tb_clampf(p->decay_s, 0.1f, 30.0f);
     for (i = 0; i < TB_FDN_N; i++) {
@@ -103,8 +160,9 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
         /* per-line gain for the T60: 10^(-3 len / (T60 sr)); Freeze holds it at 1 (lossless) */
         r->fdn_g[i] = r->frozen ? 1.0f : tb_exp2f(-9.9657843f * len / (t60 * sr));
     }
-    r->mod_depth = (float)TB_FDN_MOD * 0.5f * sr / 44100.0f * (0.4f + 0.6f * size);
-    r->damp_c = r->frozen ? 0.0f : tb_onepole_coef(tb_clampf(p->damp_hz, 200.0f, 0.45f * sr), sr);
+    r->mod_depth = tb_minf((float)TB_FDN_MOD * 0.5f * sr / 44100.0f * (0.4f + 0.6f * size) * HCH[hc].mod,
+                           (float)TB_FDN_MOD * 0.5f * sr / 44100.0f); /* never past the lines' room */
+    r->damp_c = r->frozen ? 0.0f : tb_onepole_coef(tb_clampf(p->damp_hz * HCH[hc].damp, 200.0f, 0.45f * sr), sr);
     /* delay time: synced to the tempo or free, in samples; slewed in the tick */
     {
         float beats = tb_sync_beats(p->dsync), ms = p->dtime_ms;
@@ -114,17 +172,23 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
                 ms *= 0.5f;
         }
         r->dly_t_target = tb_clampf(ms * 0.001f * sr, 2.0f, (float)(TB_DLY_MAX - 4));
+        r->mb_t_target[0] = r->dly_t_target;            /* low: the delay time */
+        r->mb_t_target[1] = r->dly_t_target * (1.0f / 3.0f); /* mid: a third (1/16T at 1/8) */
+        r->mb_t_target[2] = r->dly_t_target * 0.5f;     /* high: a half (1/16 at 1/8) */
     }
     r->fb = r->frozen ? 1.0f : tb_clampf(p->fb, 0.0f, 0.98f); /* Freeze holds the delay too */
     r->fb_lp_c = tb_onepole_coef(tb_clampf(p->fblp_hz, 100.0f, 0.45f * sr), sr);
     tb_drive_set(&r->drv_in, IN_TYPES[p->in_type & 3], p->in_drive, p->in_trim);
     tb_drive_set(&r->drv_fb, FB_TYPES[p->fb_type & 3], p->fb_drive, p->fb_trim);
-    tb_drive_set(&r->drv_ret, RET_TYPES[p->ret_type & 3], p->ret_drive, p->ret_trim);
+    ret_drive_set(&r->drv_ret, RET_TYPES[p->ret_type & 3], p->ret_drive, p->ret_trim);
     tb_svf_set(&r->hp_c, p->hp_hz, 0.707f, sr);
-    tb_svf_set(&r->lp_c, p->lp_hz, 0.707f + tb_clampf(p->lp_res, 0.0f, 1.0f) * tb_clampf(p->lp_res, 0.0f, 1.0f) * 5.3f, sr);
+    /* TONE: two stages, 24 dB (Butterworth Q 0.54 / 1.31); RESO lifts the second */
+    tb_svf_set(&r->lp_c, p->lp_hz, 0.54f, sr);
+    tb_svf_set(&r->lp2_c, p->lp_hz, 1.31f + tb_clampf(p->lp_res, 0.0f, 1.0f) * tb_clampf(p->lp_res, 0.0f, 1.0f) * 4.7f, sr);
+    r->width = tb_clampf(p->width, 0.0f, 1.0f);
     r->plp_on = (uint8_t)(p->postlp_hz < 19999.0f);
     tb_svf_set(&r->plp_c, p->postlp_hz, 0.6f, sr);
-    r->route = (uint8_t)(p->route & 3);
+    r->route = (uint8_t)(p->route > RT_MULTI ? RT_REVERB : p->route);
     r->feed_target = (p->sendcut || p->freeze) ? 0.0f : 1.0f;
     r->ret_target = p->mute ? 0.0f : tb_clampf(p->level, 0.0f, 1.5f);
     r->cut_target = 1.0f - tb_clampf(p->cut, 0.0f, 1.0f);
@@ -182,8 +246,8 @@ static float reverb(tb_rumble_t *r, float x)
         if (rd < 0)
             rd += r->ap_len[i] + 1;
         z = buf[rd];
-        y = -AP_G[i] * x + z;
-        buf[w] = x + AP_G[i] * y;
+        y = -r->ap_g[i] * x + z;
+        buf[w] = x + r->ap_g[i] * y;
         if (++w > r->ap_len[i])
             w = 0;
         r->ap_w[i] = w;
@@ -207,8 +271,10 @@ static float reverb(tb_rumble_t *r, float x)
         r->fdn_lp[i] = d + (r->fdn_lp[i] - d) * r->damp_now;
         o[i] = r->fdn_lp[i] * r->fdn_g_now[i];
     }
-    /* the output: every line, signs alternating (taken before the mix: decorrelated) */
+    /* the outputs: every line, signs alternating (taken before the mix: decorrelated); the second one (the stereo
+     * side) with another pattern, orthogonal to the first */
     y = o[0] - o[1] + o[2] - o[3] + o[4] - o[5] + o[6] - o[7];
+    r->rv_b = (o[0] + o[1] - o[2] - o[3] + o[4] + o[5] - o[6] - o[7]) * RV_OUT;
     /* the mix: an 8-point Hadamard transform, scaled by 1/sqrt(8) (energy kept: lossless at gain 1) */
     {
         int h, j;
@@ -262,6 +328,46 @@ static float delay(tb_rumble_t *r, float x)
     return y;
 }
 
+/* a read of the delay line, d samples back (fractional, linear) */
+static float dly_read(const tb_rumble_t *r, float d)
+{
+    float rp = (float)r->dly_w - d, frac, a, b;
+    int32_t i0, i1;
+    if (rp < 0.0f)
+        rp += (float)TB_DLY_MAX;
+    i0 = (int32_t)rp;
+    frac = rp - (float)i0;
+    if (i0 >= TB_DLY_MAX)
+        i0 -= TB_DLY_MAX;
+    i1 = i0 + 1 >= TB_DLY_MAX ? 0 : i0 + 1;
+    a = (float)r->dly[i0] * (1.0f / DLY_SCALE);
+    b = (float)r->dly[i1] * (1.0f / DLY_SCALE);
+    return a + (b - a) * frac;
+}
+
+/* the multiband echoes: one line, three reads, each through its band; each band's repeats return at its own time
+ * (the low band's repeat is read where the low band was written, and so on: what leaks across the bands is small) */
+static float mb_delay(tb_rumble_t *r, float x)
+{
+    float lo, mid, hi, y, fbk;
+    int i;
+    for (i = 0; i < 3; i++)
+        r->mb_t[i] += (r->mb_t_target[i] - r->mb_t[i]) * 0.0008f;
+    lo = tb_svf_lp(&r->mb_f[0], &r->mb_c[0], dly_read(r, r->mb_t[0]));
+    mid = tb_svf_bp(&r->mb_f[1], &r->mb_c[1], dly_read(r, r->mb_t[1]));
+    hi = tb_svf_hp(&r->mb_f[2], &r->mb_c[2], dly_read(r, r->mb_t[2]));
+    y = lo + mid * 1.3f + hi;
+    /* the bands overlap: their gains sum to ~1.47 at worst, so the loop gets 0.68 (FEEDBACK 1 never runs away) */
+    fbk = tb_op_lp(&r->fb_lp, (lo + mid + hi) * 0.68f, r->fb_lp_c);
+    if (!r->frozen)
+        fbk = tb_drive(&r->drv_fb, fbk);
+    fbk *= r->fb;
+    r->dly[r->dly_w] = (int16_t)(tb_clampf(x + fbk, -3.99f, 3.99f) * DLY_SCALE);
+    if (++r->dly_w >= TB_DLY_MAX)
+        r->dly_w = 0;
+    return y;
+}
+
 float tb_rumble_tick(tb_rumble_t *r, float x, float g_lo, float g_hi)
 {
     float y;
@@ -275,22 +381,33 @@ float tb_rumble_tick(tb_rumble_t *r, float x, float g_lo, float g_hi)
         if (r->drv_in.type == DRV_ASYM || r->drv_in.type == DRV_FOLD)
             x = tb_dc(&r->dc_in, x, r->dc_r);
     }
+    r->rv_b = 0.0f;
     switch (r->route) {
     case RT_DELAY: y = delay(r, x); break;
     case RT_DLY_REV: y = reverb(r, delay(r, x)); break;
-    case RT_REV_DLY: y = delay(r, reverb(r, x)); break;
+    case RT_REV_DLY: y = delay(r, reverb(r, x)); r->rv_b = 0.0f; break;
+    case RT_PARALLEL: y = reverb(r, x) + delay(r, x) * 0.7f; break;
+    case RT_MULTI: y = reverb(r, x); y += mb_delay(r, y) * 0.8f; break;
     default: y = reverb(r, x); break;
     }
-    /* HP / LP, then the RETURN drive, then the optional post low-pass that darkens what the drive added */
+    /* HP, the RETURN drive (GRIT), then TONE: the drive's harmonics go through the steep low-pass */
     y = tb_svf_hp(&r->hp, &r->hp_c, y);
-    y = tb_svf_lp(&r->lp, &r->lp_c, y);
     if (r->drv_ret.type != DRV_OFF) {
         y = tb_drive(&r->drv_ret, y);
         if (r->drv_ret.type == DRV_ASYM)
             y = tb_dc(&r->dc_ret, y, r->dc_r);
     }
+    y = tb_svf_lp(&r->lp, &r->lp_c, y);
+    y = tb_svf_lp(&r->lp2, &r->lp2_c, y);
     if (r->plp_on)
         y = tb_svf_lp(&r->plp, &r->plp_c, y);
+    /* the side: the hall's second output above 150 Hz, under the same TONE (12 dB), WIDTH deep */
+    {
+        float s = tb_svf_hp(&r->s_hp, &r->s_hp_c, r->rv_b);
+        s = tb_svf_hp(&r->s_hp2, &r->s_hp_c, s); /* 24 dB: below ~120 Hz mono, as the tutorials keep it */
+        s = tb_svf_lp(&r->s_lp, &r->lp_c, s);
+        r->side = s * r->width * 2.5f;
+    }
     /* BAND CUT punch-in: crossfade to a band-pass (the sub goes, the rough mids stay) */
     r->band += (r->band_target - r->band) * r->ret_a;
     if (r->band > 0.0005f) {
@@ -301,13 +418,18 @@ float tb_rumble_tick(tb_rumble_t *r, float x, float g_lo, float g_hi)
     if (r->split_on) {
         float lo = tb_op_lp(&r->split, y, r->split_c);
         y = lo * g_lo + (y - lo) * g_hi;
+        r->side *= g_hi;
     } else {
         y *= g_lo;
+        r->side *= g_lo;
     }
     r->cutg += (r->cut_target - r->cutg) * (r->cut_target < r->cutg ? r->cut_down : r->cut_up);
     y *= r->ret * r->cutg;
+    r->side *= r->ret * r->cutg; /* (BAND CUT keeps it: it has no sub) */
     if (!(y == y)) /* never a NaN out of the Rumble */
         y = 0.0f;
+    if (!(r->side == r->side))
+        r->side = 0.0f;
     r->meter_out = tb_maxf(r->meter_out * 0.9995f, tb_absf(y));
     return y;
 }

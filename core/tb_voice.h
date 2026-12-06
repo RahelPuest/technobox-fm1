@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 TECHNOBOX contributors */
 /* The percussion, bass and synth machines (tracks 2..7): one mono voice per track, original synthesis.
- * Percussion: RIM, SCRAPE, SKIN, WIRE, BURST, NOISE HATS, RIDE, SNARE, METAL.
+ * Percussion: RIM, SCRAPE, SKIN, WIRE, BURST, NOISE HATS, RIDE, SNARE, METAL, MODAL, COWBELL.
  * Bass / synth: IMPULSE BASS, RES PAIR, FILTER VOICE, FB STAB, PULSE BASS, FM BASS, RES BASS, CHORD STAB, FM HOOK,
  * SYNC LEAD, RES DRONE. Tonal machines play the step's note + TUNE; a slide glides to the next note with the
  * envelopes running on (no retrigger); a gate closes at the step's gate length. */
@@ -28,7 +28,7 @@ typedef struct {
     float env[4], ec[4];          /* envelopes and their per-sample coefficients */
     float ph[6];                  /* oscillator phases (turns) */
     float z[6];                   /* misc state */
-    tb_res_t res[3];
+    tb_res_t res[4];
     tb_svf_t f[4];
     tb_svf_coef_t fc[4];
     tb_rng_t rng;

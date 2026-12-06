@@ -174,3 +174,26 @@ test('16 patterns: switch, copy with shift, clear and undo', async ({ page }, in
   await expect.poll(trigs).toBe(0);
   await expect(pats.nth(11)).toHaveClass(/used/);
 });
+
+test('0.4: Rumble presets, scenes store and recall, undo', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'desktop only');
+  await start(page);
+  const tone = page.locator('#rumbleMain [role=slider][aria-label="TONE"]');
+  const scenes = page.locator('#scenes button.scene');
+  await expect(scenes).toHaveCount(4);
+  await expect(page.locator('#rpreset option')).toHaveCount(6);
+  await page.locator('#rpreset').selectOption({ label: 'DARK HALL' });
+  await page.locator('#rpresetApply').click();
+  await expect(tone).toHaveAttribute('aria-valuetext', /^180/);
+  await scenes.nth(0).click({ modifiers: ['Shift'] });          // the sound stored in scene 1
+  await expect(scenes.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(scenes.nth(1)).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('#rpreset').selectOption({ label: 'GRIND' });
+  await page.locator('#rpresetApply').click();
+  await expect(tone).toHaveAttribute('aria-valuetext', /^250/);
+  await scenes.nth(0).click();                                  // stopped: at once
+  await expect(tone).toHaveAttribute('aria-valuetext', /^180/);
+  await page.locator('#undo').click();
+  await expect(tone).toHaveAttribute('aria-valuetext', /^250/);
+  await page.locator('#rumbleDetail').getByText('CHARACTR').waitFor();
+});

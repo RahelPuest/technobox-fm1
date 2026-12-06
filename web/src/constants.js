@@ -6,7 +6,7 @@ export const K = {
   TP_M0: 3,
   TP_COUNT: 15,
   TB_G0: 64,
-  G_END: 141,
+  G_END: 145,
   G_TEMPO: 64,
   G_SWING: 65,
   G_MASTER: 66,
@@ -42,6 +42,7 @@ export const K = {
   SH_LSYNC: 137,
   G_LIFE: 138,
   G_MORPH: 140,
+  R_WIDTH: 141,
   FX_HP: 139,
   SH_MODE: 94,
   SH_RATCH: 95,
@@ -146,6 +147,14 @@ export const K = {
   C_UNDO: 32,
   C_PAT_CLEAR: 33,
   MUTE_Q: 134,
+  C_SCENE_STORE: 34,
+  C_SCENE_RECALL: 35,
+  C_RUMBLE_PRESET: 36,
+  TB_NSCENE: 4,
+  TB_RPRESETS: 6,
+  R_HALL: 142,
+  R_PSYNC: 143,
+  G_MORPH_TO: 144,
   PI_CUT: 0,
   PI_SLICE: 1,
   PI_THROW: 2,
@@ -171,5 +180,6 @@ export const K = {
   M_HATS: 10,
   TF_RESET_ON_SWITCH: 1,
 };
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 export const SHAPER_PRESETS = ['DUCK', 'SWELL', 'DOUBLE', 'GATE', 'GAPS', 'SLICE', 'FLAT'];
+export const RUMBLE_PRESETS = ['DARK HALL', 'WAREHOUSE', 'DUB', 'GRIND', 'ROLLER', 'TIGHT'];

@@ -12,15 +12,18 @@
  *              note, + ALGO the trig condition, + REC clears its locks (none: the step), + SEQ the step's rows;
  *              SEL + white: accent; black 1..8 the track, 9 SEND CUT, 10 RETURN MUTE, 11 FREEZE
  *            LIVE REC (REC held + PLAY): as KEYS, the notes written into the nearest sixteenth; REC or stop ends it
- *   encoders SELECT the track, ALGO the row, PRESET the machine (SHAPER: the curve, LIVE: the pattern), K1..K4 the row
+ *   encoders SELECT the track, ALGO the row, PRESET the machine (SHAPER: the curve, RUMBLE / SPACE: the Rumble
+ *              preset, LIVE: the pattern), K1..K4 the row
  *   tap      HOME tracks · SEQ track/step · EDIT sound, track FX · ENV Rumble pages · LFO shaper · FX delay, master,
  *            punch, accent · ARP song · GLO global · SAVE (stopped) · PLAY start/stop
  *   hold     FX (300 ms or with a key) PERFORM: white 1..6 CUT SLICE THROW BAND REPEAT FREEZE, 7 fill, 8 macro,
  *              9..11 loop 2/4/8; K1..K4 the punch targets; SEL + FX latches it (FX ends it)
- *            EDIT (300 ms or with a key) MACHINE: each machine on a key (white 1..9 percussion, 10..14 bass, black
- *              1..6 synth, 11 none; the kick: white 1..4), loaded at once (SEL + HOME undoes it); K1..K4 its sound
+ *            EDIT (300 ms or with a key) MACHINE: each machine on a key (white 1..9 and black 7..8 percussion,
+ *              white 10..14 bass, black 1..6 synth, 11 none; the kick: white 1..4), loaded at once (SEL + HOME undoes it); K1..K4 its sound
  *            ARP PATTERN: white 1..16 the 16 patterns (PAT Q; SEL: the playing one copied there), black 1..8 mutes
  *              (MUTE Q; SEL: solo), REC clears the playing pattern (undoable), OCT- recall, SEL + OCT+ snapshot
+ *            GLO MUTE: white or black 1..8 a track's mute (MUTE Q; SEL: solo), white 16 all back in; white 9..12 the
+ *              scenes 1..4 (a tap recalls, SN Q; SEL + it stores); K1 MUTE Q, K2 MORPH, K3 MORPH TO, K4 RECALL Q
  *   SEL      + PLAY panic, + LFO shape A/B, + SELECT tempo, + K fine; alone: the next row / page
  * A stop or the end of the PERFORM layer lets every held punch-in go. */
 #define TB_SR_MAX 44118 /* as dsp_o2.c: one layout of the engine in both units */
@@ -118,8 +121,8 @@ static const int16_t PAGE[PG_N][ROWS][4] = {
     {{Q_LEN, Q_RESET, Q_SWITCH, G_SWING}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {NONE, NONE, NONE, NONE}},
     {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_SEND, NONE}, {NONE, NONE, NONE, NONE}},
-    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_IN_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
-    {{R_ROUTE, R_DSYNC, R_FB, R_PREDELAY}, {R_HP, R_RES, R_GHOST, R_RET_DRIVE}, {NONE, NONE, NONE, NONE}},
+    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
+    {{R_ROUTE, R_DSYNC, R_FB, R_WIDTH}, {R_HP, R_RES, R_GHOST, R_IN_DRIVE}, {R_HALL, R_PSYNC, R_PREDELAY, R_DAMP}},
     {{R_DSYNC, R_DTIME, R_FB, R_FBLP}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{R_IN_TYPE, R_IN_DRIVE, R_IN_TRIM, NONE}, {R_FB_TYPE, R_FB_DRIVE, R_FB_TRIM, NONE}, {R_RET_TYPE, R_RET_DRIVE, R_RET_TRIM, NONE}},
     {{R_HP, R_LP, R_RES, R_POSTLP}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
@@ -128,7 +131,7 @@ static const int16_t PAGE[PG_N][ROWS][4] = {
     {{MS_FLT, MS_RES, MS_LOW, MS_HIGH}, {MS_DRIVE, MS_GLUE, G_MASTER, NONE}, {NONE, NONE, NONE, NONE}},
     {{PI_THROW_T, PI_BAND_T, PI_REPEAT_T, PI_REPEAT_DIV}, {PI_SLICE_Q, PI_REPEAT_Q, PI_REL_Q, PI_THROW_AMT}, {NONE, NONE, NONE, NONE}},
     {{AC1_T, AC1_A, AC2_T, AC2_A}, {AC3_T, AC3_A, NONE, NONE}, {NONE, NONE, NONE, NONE}},
-    {{MUTE_Q, SN_Q, PAT_Q, FILL_SEND}, {FILL_SHAPE, MACRO_DEPTH, NONE, NONE}, {NONE, NONE, NONE, NONE}},
+    {{MUTE_Q, SN_Q, PAT_Q, FILL_SEND}, {FILL_SHAPE, MACRO_DEPTH, G_MORPH, G_MORPH_TO}, {NONE, NONE, NONE, NONE}},
     {{G_TEMPO, G_SWING, G_LIFE, G_MASTER}, {R_LEVEL, FX_LEVEL, NONE, NONE}, {NONE, NONE, NONE, NONE}},
 };
 /* the RUMBLE lane's SOUND page: the Rumble parameters its locks form */
@@ -139,6 +142,7 @@ static const int16_t HOME_R[4] = {TP_SEND, R_LEVEL, R_LP, R_DECAY};
 static const int16_t TONAL[2][4] = {{TP_M1, TP_M2, TP_M3, TP_M4}, {TP_M5, TP_M6, TP_M0, TP_M7}};
 /* K1..K4 while a layer is held: what its screen shows */
 static const int16_t PERF_K[4] = {MS_FLT, TP_SEND, R_LP, PI_THROW_AMT}; /* the master filter, the kick's send into the Rumble, its tone, THROW */
+static const int16_t MUTE_K[4] = {MUTE_Q, G_MORPH, G_MORPH_TO, SN_Q}; /* GLO held: mutes, scenes and MORPH */
 static const int16_t SONG_K[4] = {G_MORPH, PAT_Q, MUTE_Q, G_SWING}; /* MORPH to the snapshot; when patterns and mutes change; swing */
 /* the SEQ page with a step held */
 static const int16_t STEPROWS[ROWS][4] = {{Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE}, {Q_ACC, Q_SLIDE, Q_COND, NONE}, {NONE, NONE, NONE, NONE}};
@@ -149,7 +153,7 @@ static const uint8_t CONDS[][3] = {{CND_ALWAYS, 1, 1}, {CND_PROB, 12, 1}, {CND_P
                                    {CND_EVERY, 4, 3}, {CND_EVERY, 4, 4}};
 #define NCONDS ((int)(sizeof CONDS / sizeof CONDS[0]))
 
-enum { LY_NONE = 0, LY_PERF, LY_SONG, LY_MACH };
+enum { LY_NONE = 0, LY_PERF, LY_SONG, LY_MACH, LY_MUTE };
 static struct {
     uint8_t page, row, trk, spage, redraw, preset;
     uint8_t layer, latch;  /* the layer held (or latched: PERFORM) */
@@ -162,6 +166,7 @@ static struct {
     const char *pop_help;  /* the knob's popup: one line on what the parameter does (help.h) */
     uint16_t pat_used;     /* bit k: pattern k has something in it (refreshed by the frame) */
     uint8_t preset_on;     /* SHAPER: PRESET's first turn applies the preset shown, later turns step */
+    uint8_t rpreset;       /* the Rumble preset loaded last (PRESET on RUMBLE / SPACE starts there) */
     uint8_t loop_trk[3];   /* the track each held loop key looped */
     uint16_t key_seq[NKEYS], seq_n;   /* the order the keys went down in (a released key returns to the last one) */
     int8_t oct;            /* the keyboard's octave (KEYS) */
@@ -183,7 +188,7 @@ static struct {
     uint32_t saved_hash;   /* the project as saved / loaded: SAVE lights while it differs */
     uint32_t act_t;        /* the last key, button or playing moment (autosave waits 3 s after it) */
 } ui;
-enum { BR_NONE = 0, BR_MACH, BR_SHAPE };
+enum { BR_NONE = 0, BR_MACH, BR_SHAPE, BR_RUMBLE };
 
 static void text_cat(char *d, const char *s)
 {
@@ -560,6 +565,22 @@ static int next_machine(int m, int dir, int allow_none)
 }
 
 static void undo_mark(void) { tb_cmd(&eng, C_UNDO_MARK, 0, 0, 0); }
+static const char *when_text(int q_id);
+/* GLO held, white 9..12: a scene recalled (quantized by RECALL Q, undoable), SEL + it stored */
+static void scene_key(int k, int sel)
+{
+    static const char *const SN[TB_NSCENE] = {"SCENE 1", "SCENE 2", "SCENE 3", "SCENE 4"};
+    if (sel) {
+        tb_cmd(&eng, C_SCENE_STORE, 0, (uint16_t)k, 0);
+        app_say(SN[k], "STORED");
+    } else if (!eng.prj.scene[k].valid) {
+        app_say(SN[k], "EMPTY  SEL+KEY STORES");
+    } else {
+        undo_mark();
+        tb_cmd(&eng, C_SCENE_RECALL, 0, (uint16_t)k, 0);
+        app_say(SN[k], when_text(SN_Q));
+    }
+}
 /* K1..K4 in the machine layer: the first SOUND row of the machine just loaded */
 static int mach_k(int k)
 {
@@ -580,6 +601,9 @@ static int mach_of_key(int w, int b)
         kind = MK_KICK;
     } else if (w >= 0 && w < 9) {
         want = w;
+        kind = MK_PERC;
+    } else if (b == 6 || b == 7) { /* the percussion past nine (MODAL, COWBELL) */
+        want = 9 + b - 6;
         kind = MK_PERC;
     } else if (w >= 9 && w < 14) {
         want = w - 9;
@@ -857,6 +881,9 @@ static uint32_t prj_hash(void)
     uint32_t h = 2166136261u, i, n = (uint32_t)((const uint8_t *)&eng.prj.lock[eng.prj.nlock] - b); /* the locks in use */
     for (i = 0; i < n; i++)
         h = (h ^ b[i]) * 16777619u;
+    b = (const uint8_t *)eng.prj.scene; /* and the scenes (after the lock list) */
+    for (i = 0; i < sizeof eng.prj.scene; i++)
+        h = (h ^ b[i]) * 16777619u;
     return h;
 }
 static int prj_dirty(void)
@@ -913,6 +940,27 @@ static void lights(uint32_t btn)
             else
                 dk |= 1u << WK[8 + k];
         lb |= 1u << B_FX;
+    } else if (ui.layer == LY_MUTE) { /* white and black 1..8: lit = sounds, dim = muted; white 16 all back */
+        for (k = 0; k < TB_NTRK; k++) {
+            const tb_trkrt_t *r = &eng.rt[k];
+            int on = !eng.prj.mute[k], pend = r->pend_mute != 0xFF && r->pend_mute == (uint8_t)on;
+            if (!has_content((int)k))
+                continue;
+            if (pend ? blink() : on) {
+                lk |= 1u << WK[k];
+                lk |= 1u << BK[k];
+            } else {
+                dk |= 1u << WK[k];
+                dk |= 1u << BK[k];
+            }
+        }
+        for (k = 0; k < TB_NSCENE; k++) /* white 9..12 the scenes: lit stored, blinking queued */
+            if (eng.scene_pend == k + 1 ? blink() : eng.prj.scene[k].valid)
+                lk |= 1u << WK[8 + k];
+            else
+                dk |= 1u << WK[8 + k];
+        dk |= 1u << WK[15];
+        lb |= 1u << B_GLO;
     } else if (ui.layer == LY_SONG) { /* white: the playing pattern lit, the one queued blinking, the used ones dim */
         for (k = 0; k < TB_NPAT; k++)
             if (k == eng.prj.cur_pat || (eng.pat_pend && k == eng.pat_next && blink()))
@@ -934,7 +982,7 @@ static void lights(uint32_t btn)
                 dk |= 1u << WK[k];
         }
     }
-    if (ui.layer == LY_MACH || ui.layer == LY_SONG) {
+    if (ui.layer == LY_MACH || ui.layer == LY_SONG || ui.layer == LY_MUTE) {
         ; /* (their keys, above) */
     } else if (ui.layer != LY_NONE || ui.grid) { /* black: the tracks, the Rumble's toggles */
         lk |= 1u << BK[ui.trk];
@@ -1074,6 +1122,23 @@ static void input(void)
             }
             continue;
         }
+        if (ui.layer == LY_MUTE) { /* GLO held: white or black 1..8 a track's mute (SEL: solo), white 16 all back */
+            if (down) {
+                int t = w >= 0 ? w : b;
+                if (t >= 0 && t < TB_NTRK) {
+                    pat_mute(t, sel);
+                } else if (w >= 8 && w < 8 + TB_NSCENE) { /* white 9..12: the scenes (SEL: store) */
+                    scene_key(w - 8, sel);
+                } else if (w == 15) {
+                    int j, q = (int)(tb_param_get(&eng, 0, MUTE_Q) + 0.5f);
+                    for (j = 0; j < TB_NTRK; j++)
+                        tb_cmd(&eng, C_MUTE, (uint8_t)j, (uint16_t)(q == 0 ? Q_NOW : (q == 1 ? Q_BEAT : Q_BAR)), 0.0f);
+                    app_say("ALL TRACKS", "BACK IN");
+                }
+            }
+            ui.lay_used = 1;
+            continue;
+        }
         if (ui.layer == LY_MACH) { /* EDIT held: a key loads its machine */
             if (down)
                 mach_key(w, b);
@@ -1158,8 +1223,8 @@ static void input(void)
             }
             continue;
         }
-        if (k == B_FX || k == B_ARP || k == B_EDIT) {
-            int ly = k == B_FX ? LY_PERF : (k == B_ARP ? LY_SONG : LY_MACH);
+        if (k == B_FX || k == B_ARP || k == B_EDIT || k == B_GLO) {
+            int ly = k == B_FX ? LY_PERF : (k == B_ARP ? LY_SONG : (k == B_GLO ? LY_MUTE : LY_MACH));
             if (down) {
                 if (k == B_FX && ui.latch) { /* FX ends the latched PERFORM layer */
                     layer_end();
@@ -1268,6 +1333,10 @@ static void input(void)
                     if (ui.browse == BR_MACH) {
                         tb_cmd(&eng, C_MACHINE, ui.trk, (uint16_t)ui.browse_v, 0);
                         app_say(tb_machine_desc(ui.browse_v)->label, "LOADED  SEL+HOME UNDO");
+                    } else if (ui.browse == BR_RUMBLE) {
+                        ui.rpreset = (uint8_t)ui.browse_v;
+                        tb_cmd(&eng, C_RUMBLE_PRESET, 0, ui.rpreset, 0);
+                        app_say(tb_rumble_preset_name(ui.rpreset), "LOADED  SEL+HOME UNDO");
                     } else {
                         ui.preset = (uint8_t)ui.browse_v;
                         tb_cmd(&eng, C_CURVE_PRESET, eng.ab_now, ui.preset, 1.0f);
@@ -1348,6 +1417,15 @@ static void input(void)
             ui.browse_until = plat_ms() + 4000u;
             app_say(tb_curve_preset_name(ui.browse_v), "OCT+ LOAD  OCT- KEEP");
             ui.msg_until = ui.browse_until;
+        } else if (ui.page == PG_RUMBLE || ui.page == PG_ROUTE) { /* a Rumble preset chosen, not yet loaded */
+            if (ui.browse == BR_RUMBLE)
+                ui.browse_v = (int16_t)((ui.browse_v + TB_RPRESETS + (e > 0 ? 1 : -1)) % TB_RPRESETS);
+            else
+                ui.browse_v = ui.rpreset;
+            ui.browse = BR_RUMBLE;
+            ui.browse_until = plat_ms() + 4000u;
+            app_say(tb_rumble_preset_name(ui.browse_v), "OCT+ LOAD  OCT- KEEP");
+            ui.msg_until = ui.browse_until;
         } else if (ui.page == PG_SONG) {
             int k = (eng.pat_pend ? eng.pat_next : eng.prj.cur_pat) + (e > 0 ? 1 : -1);
             white_pat(k < 0 ? TB_NPAT - 1 : k % TB_NPAT, 0);
@@ -1364,7 +1442,8 @@ static void input(void)
     }
     for (k = 0; k < 4u; k++)
         if ((e = plat_enc(EN_K1 + (int)k)) != 0) {
-            int id = ui.layer == LY_PERF ? PERF_K[k] : (ui.layer == LY_SONG ? SONG_K[k] : ui.layer == LY_MACH ? mach_k((int)k) : page_id(ui.row, (int)k));
+            int id = ui.layer == LY_PERF ? PERF_K[k] : (ui.layer == LY_SONG ? SONG_K[k] : ui.layer == LY_MACH ? mach_k((int)k) :
+                     ui.layer == LY_MUTE ? MUTE_K[k] : page_id(ui.row, (int)k));
             if (id != NONE)
                 turn_param(id, e, sel);
             if (sel)
@@ -1885,14 +1964,16 @@ static const char *const MSHORT[M_COUNT] = {
     [M_RIM] = "RIM", [M_SCRAPE] = "SCRAPE", [M_SKIN] = "SKIN", [M_WIRE] = "WIRE", [M_BURST] = "BURST", [M_HATS] = "HATS",
     [M_RIDE] = "RIDE", [M_SNARE] = "SNARE", [M_METAL] = "METAL", [M_IMPULSE] = "IMPULS", [M_RESPAIR] = "PAIR",
     [M_FILTVOICE] = "VOICE", [M_FBSTAB] = "FBSTAB", [M_PULSE] = "PULSE", [M_FMBASS] = "FMBASS", [M_RESBASS] = "RESBAS",
-    [M_CHORD] = "CHORD", [M_FMHOOK] = "FMHOOK", [M_SYNC] = "SYNC", [M_DRONE] = "DRONE"};
-static void o_mach_group(int y, const char *cap, int w0, int b0, int n)
+    [M_CHORD] = "CHORD", [M_FMHOOK] = "FMHOOK", [M_SYNC] = "SYNC", [M_DRONE] = "DRONE", [M_MODAL] = "MODAL",
+    [M_COWBELL] = "COWBEL"};
+/* a group of machine keys: n boxes, the first nw on white w0.., the rest on black b0.. (the synth group's 7th: none) */
+static void o_mach_group(int y, const char *cap, int w0, int nw, int b0, int n)
 {
     int i;
     o_ink = K_DIM;
     o_ts(0, y, cap, 1);
     for (i = 0; i < n; i++) {
-        int m = (b0 >= 0 && i == 6) ? M_NONE : mach_of_key(w0 >= 0 ? w0 + i : -1, b0 >= 0 ? b0 + i : -1);
+        int m = (nw == 0 && i == 6) ? M_NONE : mach_of_key(i < nw ? w0 + i : -1, i >= nw ? b0 + i - nw : -1);
         char t[24];
         if (m < 0)
             continue;
@@ -1910,11 +1991,11 @@ static void o_mach(void)
         o_ts(0, 20, "THE RUMBLE LANE HAS NO MACHINE:", 1);
         o_ts(0, 28, "ITS TRIGS PLAY GHOST HITS", 1);
     } else if (ui.trk == TRK_KICK) {
-        o_mach_group(12, "WHITE 1-4: KICKS", 0, -1, 4);
+        o_mach_group(12, "WHITE 1-4: KICKS", 0, 4, -1, 4);
     } else {
-        o_mach_group(11, "WHITE 1-9: PERCUSSION", 0, -1, 9);
-        o_mach_group(51, "WHITE 10-14: BASS", 9, -1, 5);
-        o_mach_group(80, "BLACK 1-6: SYNTH  11: EMPTY", -1, 0, 7);
+        o_mach_group(11, "W 1-9, B 7-8: PERCUSSION", 0, 9, 6, 11);
+        o_mach_group(51, "WHITE 10-14: BASS", 9, 5, -1, 5);
+        o_mach_group(80, "BLACK 1-6: SYNTH  11: EMPTY", -1, 0, 0, 7);
     }
     o_ink = K_FG;
     o_bottom();
@@ -1962,6 +2043,42 @@ static void o_song(void)                             /* ARP held: the PATTERN la
     o_info(88, "K3 MUTE Q", MUTE_Q);
     o_ts(0, 95, "W1-16 PATTERN  SEL+W COPY TO", 1);
     o_ts(0, 101, "B1-8 MUTE SEL+B SOLO REC CLEAR", 1);
+    o_ink = K_FG;
+    o_bottom();
+}
+static void o_mute(void)                             /* GLO held: the MUTE layer */
+{
+    char t[24], n[10];
+    int i;
+    tb_param_text(MUTE_Q, tb_param_get(&eng, 0, MUTE_Q), t, 0);
+    o_header("MUTE", t, K_ACC);
+    for (i = 0; i < TB_NTRK; i++) { /* two rows of four big boxes: the tracks */
+        int x = (i % 4) * 30, y = 12 + (i / 4) * 26, mu = eng.prj.mute[i];
+        int pend = eng.rt[i].pend_mute != 0xFF && eng.rt[i].pend_mute != mu, full = !mu && !(pend && blink());
+        if (pend && mu && blink())
+            full = 1;
+        o_ink = has_content(i) ? K_TRK(i) : K_DIM;
+        if (full)
+            o_box(x, y, 29, 24);
+        else
+            o_frame(x, y, 29, 24);
+        n[0] = (char)('1' + i);
+        n[1] = 0;
+        o_tm(x + 2, y + 2, n, !full, 1);
+        text_n(n, has_content(i) ? trk_label(i) : "-", 6);
+        o_ts(x + 2, y + 16, n, !full);
+    }
+    for (i = 0; i < TB_NSCENE; i++) { /* the scenes on white 9..12: filled stored, blinking queued */
+        char sc[6] = {'S', 'C', 'N', ' ', (char)('1' + i), 0};
+        o_ink = K_FG;
+        o_kbox(i * 30, 64, 29, sc, eng.scene_pend == i + 1 ? blink() : eng.prj.scene[i].valid, !eng.prj.scene[i].valid);
+    }
+    o_ink = K_DIM;
+    o_info(76, "K1 MUTE Q", MUTE_Q);
+    o_info(83, "K2 MORPH", G_MORPH);
+    o_info(90, "K3 MORPH>", G_MORPH_TO);
+    o_info(97, "K4 RECALL", SN_Q);
+    o_ts(0, 104, "1-8 MUTE 9-12 SCENE SEL STORES", 1);
     o_ink = K_FG;
     o_bottom();
 }
@@ -2059,6 +2176,8 @@ static void draw(void)
         o_perf();
     else if (ui.layer == LY_SONG)
         o_song();
+    else if (ui.layer == LY_MUTE)
+        o_mute();
     else if ((ui.btn >> B_SEL & 1u) && !ui.sel_used)
         o_sel();
     else if (ui.page == PG_HOME)
@@ -2184,6 +2303,12 @@ int app_expect(const char *what, int *got)
         *got = eng.prj.mute[atoi(what + 4) % TB_NTRK];
     else if (!strcmp(what, "snap"))
         *got = eng.snap->valid;
+    else if (!strncmp(what, "scene", 5)) /* sceneN: scene N (1..4) stored */
+        *got = eng.prj.scene[(atoi(what + 5) - 1) & 3].valid;
+    else if (!strcmp(what, "rlp"))
+        *got = (int)(tb_param_get(&eng, 0, R_LP) + 0.5f);
+    else if (!strcmp(what, "rhall"))
+        *got = (int)(tb_param_get(&eng, 0, R_HALL) + 0.5f);
     else if (!strcmp(what, "pattern"))
         *got = eng.prj.cur_pat;
     else if (!strcmp(what, "loop"))

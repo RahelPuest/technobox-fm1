@@ -433,6 +433,55 @@ release SEL
 release ARP
 wait 2000
 expect mute0 0
+# GLO held: the MUTE layer: white 4 mutes track 4 (on the one), SEL + black 3 solo, white 16 all back; GLO tap: GLOBAL
+press GLO
+wait 350
+expect layer 4
+tapkey w3
+wait 50
+shot mute.png
+release GLO
+wait 2200
+expect mute3 1
+press GLO
+tapkey w15
+release GLO
+wait 2200
+expect mute3 0
+# GLO held: SEL + white 9 stores scene 1; ENV (the RUMBLE page) + PRESET + OCT+ loads DARK HALL (TONE 180 Hz);
+# white 9 recalls scene 1 (on the one): the TONE back; RECALL of an empty scene changes nothing
+expect scene1 0
+press GLO
+press SEL
+tapkey w8
+release SEL
+wait 50
+shot scenes.png
+release GLO
+wait 50
+expect scene1 1
+tap ENV
+wait 50
+turn PRESET 1
+wait 50
+shot rumble-preset.png
+tap OCT+
+wait 50
+expect rlp 180
+press GLO
+tapkey w8
+release GLO
+wait 2200
+expect rlp 600
+press GLO
+tapkey w9
+release GLO
+wait 50
+expect rlp 600
+tap GLO
+wait 50
+expect layer 0
+expect page 15
 # ARP held + K1: MORPH towards the snapshot
 press ARP
 turn K1 20
@@ -475,6 +524,26 @@ expect machine 6
 tap EDIT
 wait 50
 expect page 2
+# EDIT held + black 7 / 8: the percussion past nine, MODAL and COWBELL
+press EDIT
+wait 350
+tapkey b6
+release EDIT
+wait 50
+expect machine 25
+press EDIT
+wait 350
+tapkey b7
+wait 50
+shot machines-perc.png
+release EDIT
+wait 50
+expect machine 26
+press SEL
+tap HOME
+release SEL
+wait 50
+expect machine 25
 # save into the flash: refused while playing, then stopped
 tap SAVE
 wait 300

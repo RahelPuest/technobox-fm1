@@ -21,7 +21,7 @@ static const help_t HELP_PARAM[] = {
     {"master", "overall output level"},
     {"r_tap", "what of the kick feeds the Rumble"},
     {"r_tap_post", "tap before or after the kick's drive"},
-    {"r_route", "hall, delay or both in a chain"},
+    {"r_route", "hall, delay, chains, side by side; MB: 3 bands"},
     {"r_predelay", "gap between the kick and its hall"},
     {"r_decay", "how long the Rumble rings out"},
     {"r_size", "room size: small and dense to wide"},
@@ -31,16 +31,16 @@ static const help_t HELP_PARAM[] = {
     {"r_fb", "how often the delay repeats"},
     {"r_fblp", "darkens each delay repeat"},
     {"r_in_type", "saturation type into the Rumble"},
-    {"r_in_drive", "dirt before the hall: grit and weight"},
+    {"r_in_drive", "crunch on the kick before the hall"},
     {"r_in_trim", "level after the input drive"},
     {"r_fb_type", "saturation type in the delay loop"},
     {"r_fb_drive", "dirt that grows with each repeat"},
     {"r_fb_trim", "level after the loop drive"},
     {"r_ret_type", "saturation type on the return"},
-    {"r_ret_drive", "dirt after the hall: rough, dense tail"},
+    {"r_ret_drive", "distortion on the tail before TONE: dense, growling"},
     {"r_ret_trim", "level after the return drive"},
     {"r_hp", "low cut: removes the deepest sub"},
-    {"r_lp", "low-pass: low = deep rumble, high = open"},
+    {"r_lp", "24 dB low-pass: 100-250 Hz deep, 800 open"},
     {"r_postlp", "darkens what the return drive adds"},
     {"r_level", "how loud the Rumble is in the mix"},
     {"r_mute", "silences the Rumble's return"},
@@ -93,6 +93,10 @@ static const help_t HELP_PARAM[] = {
     {"mute_q", "when a mute takes effect"},
     {"life", "small random changes per hit: less robotic"},
     {"morph", "glides from the pattern to the snapshot"},
+    {"r_width", "the hall in stereo above 150 Hz, lows mono"},
+    {"r_hall", "room: short, dark; plate: dense, bright; hall"},
+    {"r_psync", "pre-delay in notes (OFF: PREDLY in ms)"},
+    {"morph_to", "what MORPH glides to: the snapshot or a scene"},
     {0, 0}};
 
 /* machine parameters, by label (the same word means the same on every machine) */
@@ -163,6 +167,8 @@ static const help_t HELP_MACH[] = {
     {"BALANCE", "balance between the two parts"},
     {"DEPTH", "modulation depth"},
     {"STRIKE", "where it is struck: soft to sharp"},
+    {"MATERIAL", "wood (short highs) to metal (long, bright)"},
+    {"POSITION", "where the bar is hit: which modes ring"},
     {0, 0}};
 
 static const char *help_find(const help_t *h, const char *key)

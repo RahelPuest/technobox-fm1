@@ -172,6 +172,13 @@ EXPORT int tb_w_pi_on(int i) { return (i >= 0 && i < PI_N) ? E.pi_on[i] : 0; }
 EXPORT int tb_w_pi_pend(int i) { return (i >= 0 && i < PI_N) ? (E.pi_pend_on[i] ? 1 : (E.pi_pend_off[i] ? 2 : 0)) : 0; }
 EXPORT int tb_w_snap_valid(void) { return E.snap->valid; }
 EXPORT int tb_w_recall_pending(void) { return E.recall_pend; }
+EXPORT int tb_w_scenes(void) /* bit k: scene k stored; bits 8..: 1 + the scene a recall waits for */
+{
+    int k, b = 0;
+    for (k = 0; k < TB_NSCENE; k++)
+        b |= E.prj.scene[k].valid << k;
+    return b | E.scene_pend << 8;
+}
 EXPORT int tb_w_pat_pending(void) { return E.pat_pend ? 1 + E.pat_next : 0; }
 EXPORT int tb_w_loop(int t) { return (t >= 0 && t < TB_NTRK) ? E.rt[t].loop_len : 0; }
 EXPORT float tb_w_macro(void) { return E.macro; }

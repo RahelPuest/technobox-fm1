@@ -70,8 +70,11 @@ static const float NORM[M_COUNT] = {
     [M_RIM] = 1.175f, [M_SCRAPE] = 2.371f, [M_SKIN] = 0.631f, [M_WIRE] = 3.936f, [M_BURST] = 1.514f, [M_HATS] = 2.951f,
     [M_RIDE] = 0.776f, [M_SNARE] = 0.861f, [M_METAL] = 0.495f, [M_IMPULSE] = 1.758f, [M_RESPAIR] = 0.61f, [M_FILTVOICE] = 3.055f, [M_FBSTAB] = 4.074f,
     [M_PULSE] = 0.871f, [M_FMBASS] = 1.047f, [M_RESBASS] = 1.035f, [M_CHORD] = 1.479f, [M_FMHOOK] = 0.724f,
-    [M_SYNC] = 1.189f, [M_DRONE] = 4.955f};
+    [M_SYNC] = 1.189f, [M_DRONE] = 4.955f, [M_MODAL] = 0.30f, [M_COWBELL] = 1.9f};
 static const float HAT_F[6] = {205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f};
+/* MODAL's mode ratios: a tuned wooden bar (marimba) and a metal one, MATERIAL blends them */
+static const float MODE_WOOD[4] = {1.0f, 3.99f, 9.87f, 17.3f};
+static const float MODE_METAL[4] = {1.0f, 2.32f, 4.25f, 6.63f};
 static const int8_t VOICING[5][3] = {{0, 7, 12}, {0, 2, 7}, {3, 7, 10}, {0, 5, 7}, {3, 10, 14}};
 
 void tb_voice_init(tb_voice_t *v, float sr, uint32_t seed)
@@ -169,6 +172,26 @@ void tb_voice_params(tb_voice_t *v, const float *mp)
         tb_svf_set(&v->fc[3], p[3] * 0.3f, 0.6f, sr); /* nothing low */
         break;
     }
+    case M_MODAL: { /* the modes' tunings, decays and weights (in ph[0..3]: MODAL has no oscillators) */
+        float mat = p[1], ex = 1.0f - 0.7f * mat, pos = 0.1f + 0.4f * p[4];
+        int k;
+        for (k = 0; k < 4; k++) {
+            float r = MODE_WOOD[k] + (MODE_METAL[k] - MODE_WOOD[k]) * mat, hz;
+            r *= 1.0f + p[5] * 0.09f * (float)k * ((k & 1) ? 1.0f : -0.6f); /* SPREAD: the modes pulled out of tune */
+            hz = p[0] * r;
+            res_set(&v->res[k], hz, p[2] * 0.001f * powr(r, -ex), sr);
+            v->ph[k] = hz < 0.4f * sr ? (0.3f + 0.7f * tb_absf(tb_sin_turns(0.5f * (float)(k + 1) * pos))) / (1.0f + (float)k * 0.5f) : 0.0f;
+        }
+        v->ec[1] = dcoef(v, 3.0f + 5.0f * (1.0f - p[3]));                            /* the mallet's noise */
+        v->ec[2] = tb_onepole_coef(300.0f * tb_exp2f((p[3] + (v->acc > 0.5f ? 0.2f : 0.0f)) * 6.0f), sr);
+        break;
+    }
+    case M_COWBELL:
+        v->ec[0] = dcoef(v, 18.0f);                                   /* the hit */
+        v->ec[1] = dcoef(v, p[2] * (v->acc > 0.5f ? 1.25f : 1.0f));   /* the ring */
+        tb_svf_set(&v->fc[0], p[3], p[5], sr);
+        tb_svf_set(&v->fc[1], 250.0f, 0.7f, sr);
+        break;
     case M_IMPULSE:
         v->ec[0] = dcoef(v, p[1]);
         tb_svf_set(&v->fc[0], p[6] * (v->acc > 0.5f ? 2.0f : 1.0f), 0.8f, sr);
@@ -265,6 +288,7 @@ void tb_voice_trigger(tb_voice_t *v, int note, float vel, float acc, int legato)
     case M_RESBASS:
     case M_SKIN:
     case M_RESPAIR:
+    case M_MODAL:
         v->z[0] = 1.0f; /* the impulse on the first sample */
         break;
     case M_SCRAPE:
@@ -475,6 +499,38 @@ float tb_voice_tick(tb_voice_t *v)
         for (i = 0; i < 4; i++)
             v->env[i] *= v->ec[i];
         if (v->env[0] < 0.0003f && v->env[3] < 0.0003f)
+            v->on = 0;
+        break;
+    }
+    case M_MODAL: {
+        float x = v->z[0], nz = tb_noise(&v->rng) * v->env[1];
+        int k;
+        v->z[0] = 0.0f;
+        v->env[1] *= v->ec[1];
+        x += nz * (0.15f + 0.6f * p[6]);
+        v->z[1] = x + (v->z[1] - x) * v->ec[2]; /* STRIKE: the mallet's hardness, a low-pass on the excitation */
+        y = 0.0f;
+        for (k = 0; k < 4; k++)
+            y += res_tick(&v->res[k], v->z[1]) * v->ph[k];
+        y = y * 1.6f + nz * p[6] * 0.25f;
+        if (t > p[2] * 0.0011f + 0.05f)
+            v->on = 0;
+        break;
+    }
+    case M_COWBELL: {
+        float a = adv(&v->ph[0], p[0] * isr) < 0.5f ? 1.0f : -1.0f, b = adv(&v->ph[1], p[0] * p[1] * isr) < 0.5f ? 1.0f : -1.0f;
+        y = tb_svf_bp(&v->f[0], &v->fc[0], (a + b) * 0.5f);
+        y = tb_svf_hp(&v->f[1], &v->fc[1], y);
+        y *= v->env[0] * p[4] * (v->acc > 0.5f ? 1.4f : 1.0f) + v->env[1] * (0.7f - 0.3f * p[4]);
+        if (p[6] > 0.01f) { /* LO-FI as RIDE's */
+            float q = tb_exp2f(-(12.0f - 7.0f * p[6]));
+            if ((v->cnt % (1u + (uint32_t)(p[6] * 7.0f))) == 0u)
+                v->z[4] = (float)tb_floori(y / q + 0.5f) * q;
+            y = v->z[4];
+        }
+        v->env[0] *= v->ec[0];
+        v->env[1] *= v->ec[1];
+        if (v->env[1] < 0.0003f)
             v->on = 0;
         break;
     }
@@ -701,7 +757,7 @@ float tb_voice_tick(tb_voice_t *v)
         v->machine != M_CHORD && v->machine != M_FMHOOK && v->machine != M_SYNC) {
         /* the machines without their own DRIVE stage use their DRIVE parameter here (where they have one) */
         static const int8_t DRV[M_COUNT] = {
-            [M_RIM] = 3, [M_SCRAPE] = 6, [M_SKIN] = 5, [M_WIRE] = 4, [M_BURST] = 6, [M_HATS] = 4, [M_RIDE] = 7, [M_SNARE] = 7, [M_METAL] = 7,
+            [M_RIM] = 3, [M_SCRAPE] = 6, [M_SKIN] = 5, [M_WIRE] = 4, [M_BURST] = 6, [M_HATS] = 4, [M_RIDE] = 7, [M_SNARE] = 7, [M_METAL] = 7, [M_MODAL] = 7, [M_COWBELL] = 7,
             [M_RESPAIR] = 5, [M_FILTVOICE] = 5, [M_FBSTAB] = 5, [M_DRONE] = -1};
         int di = DRV[v->machine];
         if (di > 0)

@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.3.0, 2026-12-06.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.4.0, 2026-12-06.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -20,7 +20,11 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | Rumble-Delay 1 s (D TIME ganz, 1/2 ab 120 BPM, darunter halbiert); Freeze hält auch das Delay | gebaut, auto | tb_rumble.c | T |
 | TONE-Resonanz (RESO), Shaper-Länge in Notenwerten (L SYNC), Drive ohne Pegelverlust über 18 dB | gebaut, auto | tb_rumble.c, tb_dsp.h, tb_engine.c | T, P |
 | FM-1: RUMBLE-Seite als Live-Seite (R SND, DECAY, TONE, LEVEL …), HOME auf RUMBLE mit R SND/LEVEL/TONE | gebaut, auto | app.c | H |
-| Rumble: Stereobreite oberhalb des Subs, Hall-Charakter (Raum/Platte), Pre-Delay in Notenwerten | offen (Vorschlag aus dem Audit) | – | – |
+| Rumble: Hall-Charakter ROOM/PLATE/HALL (CHARACTR), Pre-Delay in Notenwerten (PRE SYNC, halbiert wenn zu lang), Stereobreite (WIDTH) | gebaut, auto | tb_rumble.c, tb_params.c, app.c | T `test_v04`, G (HALL = 0.3-Klang unverändert), P |
+| Rumble-Route REV+MB: Hall plus Echos in drei Bändern (tief Delay-Zeit, Mitte ⅓, hoch ½), Schleife bei FB 0,98 und FREEZE stabil | gebaut, auto | tb_rumble.c | T `test_v04`, G/P (kits/05-roller.tbx) |
+| Rumble-Presets DARK HALL, WAREHOUSE, DUB, GRIND, ROLLER, TIGHT (PRESET + OCT+, Undo; Browser: Auswahl + Laden) | gebaut, auto | tb_engine.c, app.c, app.js | T, H, B |
+| Vier Szenen pro Projekt (globale Werte + Spur-Parameter des laufenden Patterns), Abruf nach RECALL Q, gespeichert im Projekt; MORPH TO SNAP/SCENE 1–4; GLO halten: weiße 9–12 | gebaut, auto | tb_engine.c, tb_project.c, app.c, app.js | T `test_v04`, H, B |
+| MODAL (4 Moden, Holz bis Metall, Schlägelhärte, Anschlagposition) und COWBELL (808-Art); in der MACHINE-Ebene schwarz 7/8; Lautheit wie die übrigen Percussion eingemessen | gebaut, auto | tb_voice.c, tb_params.c, app.c | T `test_machines`, H, G/P (kits/05-roller.tbx) |
 | Lautheit pro Machine eingemessen; Accent +2,5 dB auf allen Machines; DRIVE stetig ab 0; Filter/Q mit Pegelausgleich | gebaut, auto | tb_voice.c | Sweep-Messung, T, P |
 | 808-Hats (6 Oszillatoren, BP 3,44/7,1 kHz, zwei Bänder), 909-Clap-Werte für BURST, 303-Art bei PULSE BASS (24 dB, Accent-Sweep) | gebaut, auto | tb_voice.c, tb_params.c | P, Golden |
 | FB STAB ohne Aufschaukeln; tote Regelbereiche korrigiert (HARD TAIL TONE, IMPULSE/RES PAIR FILTER, FM FEEDBK) | gebaut, auto | tb_voice.c, tb_kick.c, tb_params.c | T `test_live_audit` |
@@ -30,7 +34,7 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | Knopf-Beschleunigung, quadratische Pegel-Kurven, TUNE in Halbtönen, Bass/Synth-SOUND-Reihen nach Klang geordnet; Kopfzeile FRZ/CUT/RM/Q; SAVE blinkt bei Änderungen; Kit-Wechsel im Browser fragt beim Spielen | gebaut | app.c, tb_params.c, app.js | H, B |
 | Runde 2: MORPH zum Snapshot (ARP + K1), Solo (ARP + SEL + Taste), Zufall im Sweetspot (SEL + REC), Autosave, Zufalls-Trigs 25/50/75 %, FX HP, SNARE und METAL, Pegel unabhängig von der Tonhöhe, Browser-MIDI wie FM-1 | gebaut, auto | tb_engine.c, tb_voice.c, tb_project.c, app.c, app.js | T `test_round2`, H, P |
 | RIDE statt TEXTURE (808-Cymbal-Bänder, Glocke, Stock, 909-LO-FI); EDIT halten = Machine-Auswahl auf den Tasten | gebaut, auto | tb_voice.c, tb_params.c, app.c | T, H, P |
-| Retrig pro Spur, Tap-Tempo/Nudge, Modal-Resonator, Cowbell, mehrere Szenen-Speicher, ein Fill „nächster Takt“ | offen | – | – |
+| Retrig pro Spur, Tap-Tempo/Nudge, ein Fill „nächster Takt“, Mute-Gruppen, euklidischer Füller | offen | – | – |
 | Dry-Mute speist Rumble weiter; Send Cut lässt ausklingen; Return Mute; Freeze hält/klingt danach ab | auto | – | T `test_feed_and_cuts` |
 | 16 Steps, Transport, Tempo | gebaut, auto | core/tb_engine.c | T, B, H |
 | Demo-Pattern „First Cut“ | gebaut, auto | kits/01-first-cut.tbx (eingebaut in app.c ist Dry Hypnotic) | G, P, B, H |
@@ -87,6 +91,8 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | Projekt im Flash in bis zu 16 Objekten (61 KB), gestückelt geschrieben und gelesen, ungenutzte Patterns weggelassen | gebaut, auto; **am Gerät ungetestet** | app.c, tb_project.c `*_chunks` | T (Stücke, defektes Stück abgewiesen) |
 | Rumble-Hall: 8 Leitungen (int16), Hadamard, 4 Eingangs-Allpässe, 2 modulierte Leitungen (gegen metallisches Klingeln) | gebaut, auto | tb_rumble.c | T, G, P |
 | Rumble-Bedienung auf zwei Seiten (RUMBLE, SPACE); Rest im Projekt / Studio EXPERT | gebaut, auto | app.c, web/src/app.js | H, B |
+| Rumble nach den Tutorials: Hall → GRIT (9 dB Vorlauf, pegelgleich) → TONE 24 dB → Shaper; WIDTH stereo über ~150 Hz, Bass mono; Route REV+DLY | gebaut, auto; **nicht angehört** | tb_rumble.c | T `test_rumble_tutorials`, G, P |
+| MUTE-Ebene (GLO gehalten) | gebaut, auto | app.c | H |
 | Kurzbeschreibung jedes Parameters im Regler-Popup | gebaut, auto | firmware/technobox/help.h | H |
 | Temporäre Spur-Loops 2/4/8 mit Rückkehr zur Hintergrundposition | gebaut, auto | tb_engine.c C_LOOP | T, H |
 | Fill: Trigs + Overrides (Send, Shape) | gebaut, auto | tb_engine.c | T |

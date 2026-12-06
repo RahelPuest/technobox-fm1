@@ -7,13 +7,13 @@ Microtiming, Ratchets und freien Spurlängen. Dazu ein **Browser-Emulator** mit 
 > **Nicht auf Hardware getestet.** TECHNOBOX lief bisher nativ, im Browser und in fm1-bases Host-Simulator. Das
 > Device-Paket baut und besteht alle fm1-base-Prüfungen, wurde aber nie installiert (docs/build.md).
 
-## Status 0.3.0 (Phasen 1–3 in Software; Phase 4 braucht das Gerät)
+## Status 0.4.0 (Phasen 1–3 in Software; Phase 4 braucht das Gerät)
 
 | | |
 |---|---|
-| Engine | 4 Kicks, 9 Percussion- und 11 Bass/Synth-Machines, Rumble (4 Routings, 3 Drive-Slots), Volume Shaper A/B, FX-Delay, Sequencer mit Locks, Micro, Ratchets, Slide, Bedingungen, 15/16; Punch-in-Bank, Snapshot/Recall, 16 Patterns, Spur-Loops, Fill, Makro |
-| Geprüft | 295 Engine-Checks, 8 Golden-Renders (4 Kits × 2 Raten), nativ/WASM **bitgleich**, Browser-Smoke (Desktop + Touch), Host-Simulator der ganzen FM-1-App |
-| FM-1-Paket | `technobox.fwsc`, Identität FM-1_8700, Release `technobox-0.3.0.fwsc` (FM-1_87000300), Image 223 KB, Pool 325/344 KB, .bss 82/96 KB |
+| Engine | 4 Kicks, 11 Percussion- und 11 Bass/Synth-Machines, Rumble (6 Routings inkl. Mehrband, 3 Hall-Charaktere, 6 Presets, 3 Drive-Slots), Volume Shaper A/B, FX-Delay, Sequencer mit Locks, Micro, Ratchets, Slide, Bedingungen, freie Spurlängen; Punch-in-Bank, Snapshot/Recall, 4 Szenen mit MORPH, 16 Patterns, Spur-Loops, Fill, Makro |
+| Geprüft | 351 Engine-Checks, 10 Golden-Renders (5 Kits × 2 Raten), nativ/WASM **bitgleich**, Browser-Smoke (Desktop + Touch), Host-Simulator der ganzen FM-1-App |
+| FM-1-Paket | `technobox.fwsc`, Identität FM-1_8700, Release `technobox-0.4.0.fwsc` (FM-1_87000400), Image 226 KB, Pool 329/344 KB, .bss 82/96 KB |
 | Offen | alles am Gerät (CPU, Installation), Hörprüfung – siehe [Feature-Matrix](docs/feature-matrix.md) |
 
 ## Online

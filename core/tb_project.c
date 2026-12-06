@@ -14,6 +14,11 @@
  *   st 0 4 t a n=36 g=50 u=-10 r=2 c=e4.4 L=send:0.8 L=sh_ab:1
  *                                     a step: t trig, a accent, s slide, n note, g gate %, u micro %, r ratchets,
  *                                     c condition (f fill, nf not fill, eN.K the K-th of every N), L lock id:value
+ *   scene 0                           a scene (0..3), after the patterns: it starts as the project's globals and
+ *                                     the playing pattern's tracks, the lines after it are where it differs:
+ *   sm 3 rim                          a track's machine (its own parameters then start at that machine's defaults)
+ *   sg r_lp 220                       a global
+ *   sp 3 level 0.6                    a track parameter
  *   end
  *
  * Parsing reads the file twice: once only to check it (a file with an error leaves the project as it was and the
@@ -28,6 +33,8 @@ typedef struct {
     uint8_t mach[TB_NPAT][TB_NTRK];
     uint32_t nlock, line;
     int pat, header, ended;
+    int cur, scene;               /* the pattern that plays, the scene the sm / sg / sp lines go to (-1 none) */
+    uint8_t smach[TB_NTRK];       /* that scene's machines */
 } pc_t;
 
 typedef struct { const char *s; uint32_t n; } tok_t;
@@ -310,8 +317,71 @@ static int parse_line(pc_t *c, const char *text, uint32_t n)
             return (int)c->line;
         if (tk[0].s[0] == 'p')
             c->pat = (int)k;
-        else if (p)
-            p->cur_pat = (uint8_t)k;
+        else {
+            c->cur = (int)k;
+            if (p)
+                p->cur_pat = (uint8_t)k;
+        }
+    } else if (tok_eq(tk[0], "scene")) {
+        int32_t k;
+        int t;
+        if (nt != 2 || !inum(tk[1], &k) || k < 0 || k >= TB_NSCENE)
+            return (int)c->line;
+        c->scene = (int)k;
+        for (t = 0; t < TB_NTRK; t++)
+            c->smach[t] = c->mach[c->cur][t];
+        if (p) {
+            tb_scene_t *sc = &p->scene[k];
+            const tb_pattern_t *pt = &p->pat[c->cur];
+            uint32_t i;
+            for (i = 0; i < TB_NGLOBAL; i++)
+                sc->g[i] = p->g[i];
+            for (t = 0; t < TB_NTRK; t++) {
+                sc->machine[t] = pt->trk[t].machine;
+                for (i = 0; i < TP_COUNT; i++)
+                    sc->tp[t][i] = pt->trk[t].p[i];
+            }
+            sc->valid = 1;
+        }
+    } else if (tok_eq(tk[0], "sm")) {
+        int32_t t;
+        char nm[24];
+        int m, k;
+        if (c->scene < 0 || nt != 3 || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK || !name_of(tk[2], nm, sizeof nm) ||
+            (m = tb_machine_by_name(nm)) < 0 || (t == TRK_KICK) != (tb_machine_desc(m)->kind == MK_KICK) ||
+            (t == TRK_RUMBLE && m != M_NONE))
+            return (int)c->line;
+        c->smach[t] = (uint8_t)m;
+        if (p) {
+            tb_scene_t *sc = &p->scene[c->scene];
+            float mn, mx, df;
+            uint8_t cv;
+            sc->machine[t] = (uint8_t)m;
+            for (k = TP_M0; k <= TP_M7; k++) {
+                tb_tparam_range(m, k, &mn, &mx, &df, &cv);
+                sc->tp[t][k] = df;
+            }
+        }
+    } else if (tok_eq(tk[0], "sg")) {
+        char nm[24];
+        int id;
+        float v;
+        if (c->scene < 0 || nt != 3 || !name_of(tk[1], nm, sizeof nm) || (id = tb_param_by_name(nm)) < TB_G0 ||
+            !pvalue(id, tk[2], &v))
+            return (int)c->line;
+        if (p)
+            p->scene[c->scene].g[id - TB_G0] = tb_param_clamp(id, v);
+    } else if (tok_eq(tk[0], "sp")) {
+        int32_t t;
+        int id;
+        float v;
+        if (c->scene < 0 || nt != 4 || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK)
+            return (int)c->line;
+        id = tparam_id(c->smach[t], tk[2]);
+        if (id < 0 || !num(tk[3], &v) || !(v == v))
+            return (int)c->line;
+        if (p)
+            p->scene[c->scene].tp[t][id] = tb_tparam_clamp(c->smach[t], id, v);
     } else if (tok_eq(tk[0], "mute")) {
         int32_t t, v;
         if (nt != 3 || !inum(tk[1], &t) || !inum(tk[2], &v) || t < 0 || t >= TB_NTRK || v < 0 || v > 1)
@@ -431,7 +501,8 @@ static void pc_init(pc_t *c, tb_project_t *p)
     int k, t;
     c->p = p;
     c->nlock = c->line = 0;
-    c->pat = c->header = c->ended = 0;
+    c->pat = c->header = c->ended = c->cur = 0;
+    c->scene = -1;
     for (k = 0; k < TB_NPAT; k++)
         for (t = 0; t < TB_NTRK; t++)
             c->mach[k][t] = tb_default_machine(t);
@@ -742,6 +813,51 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
                     w_s(&w, ":");
                     w_pval(&w, id, lv[i]);
                 }
+                w_s(&w, "\n");
+            }
+        }
+    }
+    for (k = 0; k < TB_NSCENE; k++) { /* the scenes: where they differ from the project and its playing pattern */
+        const tb_scene_t *sc = &p->scene[k];
+        const tb_pattern_t *pt = &p->pat[p->cur_pat];
+        if (!sc->valid)
+            continue;
+        w_s(&w, "scene ");
+        w_i(&w, k);
+        w_s(&w, "\n");
+        for (i = 0; i < TB_NGLOBAL; i++) {
+            if (sc->g[i] == p->g[i] || tb_scene_skip(TB_G0 + i))
+                continue;
+            w_s(&w, "sg ");
+            w_s(&w, tb_param_desc(TB_G0 + i)->name);
+            w_s(&w, " ");
+            w_pval(&w, TB_G0 + i, sc->g[i]);
+            w_s(&w, "\n");
+        }
+        for (t = 0; t < TB_NTRK; t++) {
+            int other = sc->machine[t] != pt->trk[t].machine;
+            if (other) {
+                w_s(&w, "sm ");
+                w_i(&w, t);
+                w_s(&w, " ");
+                w_s(&w, tb_machine_desc(sc->machine[t])->name);
+                w_s(&w, "\n");
+            }
+            for (i = 0; i < TP_COUNT; i++) {
+                float base = pt->trk[t].p[i];
+                if (other && i >= TP_M0 && i <= TP_M7) {
+                    float mn, mx;
+                    uint8_t cv;
+                    tb_tparam_range(sc->machine[t], i, &mn, &mx, &base, &cv);
+                }
+                if (sc->tp[t][i] == base || (sc->machine[t] == M_NONE && i >= TP_M0 && i <= TP_M7))
+                    continue;
+                w_s(&w, "sp ");
+                w_i(&w, t);
+                w_s(&w, " ");
+                w_s(&w, tb_param_desc(i)->name);
+                w_s(&w, " ");
+                w_f(&w, sc->tp[t][i]);
                 w_s(&w, "\n");
             }
         }

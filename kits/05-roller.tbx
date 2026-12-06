@@ -1,0 +1,79 @@
+TECHNOBOX-PROJECT 1
+# ROLLER - der Rumble in drei Baendern (REV+MB: tief 1/8, Mitte 1/16T, hoch 1/16), Pre-Delay 1/32,
+# MODAL (Holz) in 12 gegen 16, COWBELL in 10 gegen 16, geschlossene Hats, ein kurzer Pulsbass.
+# Szene 1: dunkler und trockener (GLO halten + weiss 9 ruft sie ab, MORPH TO SCENE 1 gleitet hin).
+g tempo 134
+g master 0.68
+g r_route REV+MB
+g r_hall HALL
+g r_psync 1/32
+g r_decay 3.5
+g r_size 0.7
+g r_damp 3500
+g r_dsync 1/8
+g r_fb 0.45
+g r_fblp 2000
+g r_lp 220
+g r_res 0.2
+g r_hp 36
+g r_in_type SOFT
+g r_in_drive 6
+g r_ret_type ASYM
+g r_ret_drive 12
+g r_width 0.3
+g r_level 0.8
+g sh_mode KICK
+g sh_len 400
+g sh_depth 0.9
+g fx_sync 1/8D
+g fx_fb 0.35
+g fx_lp 1600
+g fx_level 0.5
+g morph_to 1
+curve 0 3 0:0:H 0.05:0:H 0.6:1:S
+pat 0
+trk 0 kware 16 0
+tp 0 level 0.85
+tp 0 send 0.65
+st 0 0 t a
+st 0 4 t
+st 0 8 t
+st 0 12 t
+trk 2 modal 12 0
+tp 2 level 0.7
+tp 2 pan -0.3
+tp 2 send 0.25
+tp 2 m0 392
+tp 2 m1 0.15
+tp 2 m2 500
+st 2 0 t a
+st 2 3 t
+st 2 7 t
+st 2 10 t
+trk 3 cowbell 10 0
+tp 3 level 0.35
+tp 3 pan 0.35
+tp 3 send 0.3
+tp 3 m2 160
+st 3 2 t
+st 3 7 t a
+trk 5 hats 16 0
+tp 5 level 0.14
+tp 5 m2 28
+st 5 2 t
+st 5 6 t
+st 5 10 t
+st 5 14 t
+trk 6 pulse 16 0
+tp 6 level 0.45
+st 6 3 t n=36
+st 6 11 t n=36 a
+st 6 14 t n=39
+scene 0
+sg r_hall ROOM
+sg r_lp 150
+sg r_decay 2.2
+sg r_ret_drive 18
+sp 2 send 0.05
+sp 5 level 0.08
+end

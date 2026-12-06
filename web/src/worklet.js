@@ -110,7 +110,7 @@ class TechnoboxProcessor extends AudioWorkletProcessor {
     return { type: 'state', playing: x.tb_w_playing(), step: x.tb_w_cur_step(), now: x.tb_w_now(), pos, mute, pend,
       ab: x.tb_w_ab(), abPend: x.tb_w_ab_pending(), loadPend: x.tb_w_load_pending(), peak: [x.tb_w_peak(0), x.tb_w_peak(1)],
       rIn: x.tb_w_rumble_in(), rOut: x.tb_w_rumble_out(), shGain: x.tb_w_shaper_gain(), shLevel: x.tb_w_shaper_level(),
-      nan: x.tb_w_nan(), log, meter, loop, pi, piPend, snap: x.tb_w_snap_valid(), recallPend: x.tb_w_recall_pending(),
+      nan: x.tb_w_nan(), log, meter, loop, pi, piPend, snap: x.tb_w_snap_valid(), recallPend: x.tb_w_recall_pending(), scenes: x.tb_w_scenes(),
       patPend: x.tb_w_pat_pending(), pat: x.tb_w_cur_pat(), patUsed: this.patUsed, macro: x.tb_w_macro(), fill: x.tb_w_fill() };
   }
 

@@ -3,7 +3,7 @@
 // The TECHNOBOX browser emulator's page: the panel, the AudioWorklet, files, WAV export, Web MIDI.
 // The engine runs in the worklet; a second instance of the same technobox.wasm here gives the parameter
 // descriptors, value texts and the offline WAV render.
-import { K, VERSION, SHAPER_PRESETS } from './constants.js';
+import { K, VERSION, SHAPER_PRESETS, RUMBLE_PRESETS } from './constants.js';
 
 const $ = (id) => document.getElementById(id);
 const BASE = new URL('.', document.baseURI); // works under any sub-path
@@ -349,6 +349,27 @@ function buildPerform() {
   document.querySelectorAll('button.loop').forEach((b) => holdButton(b, (on) => cmd(K.C_LOOP, ui.trk, on ? Number(b.dataset.n) : 0, 0)));
   $('snap').addEventListener('click', () => { cmd(K.C_SNAP, 0, 0, 0); say('Snapshot gespeichert.', 'ok'); });
   $('recall').addEventListener('click', () => cmd(K.C_RECALL, 0, 0, 0));
+  for (let i = 0; i < K.TB_NSCENE; i++) {
+    const b = document.createElement('button');
+    b.className = 'tog scene';
+    b.textContent = String(i + 1);
+    b.setAttribute('aria-pressed', 'false');
+    b.title = `Szene ${i + 1}: Klick ruft sie ab (RECALL Q), Umschalt+Klick speichert den Klang jetzt`;
+    b.addEventListener('click', (ev) => {
+      if (ev.shiftKey) { cmd(K.C_SCENE_STORE, 0, i, 0); say(`Szene ${i + 1} gespeichert.`, 'ok'); return; }
+      if (!(ui.scenes & (1 << i))) { say(`Szene ${i + 1} ist leer: Umschalt+Klick speichert sie.`); return; }
+      cmd(K.C_UNDO_MARK, 0, 0, 0);
+      cmd(K.C_SCENE_RECALL, 0, i, 0);
+      setTimeout(() => request({ type: 'dump' }).then((d) => { ui.dump = d; render(); }), 80);
+    });
+    $('scenes').appendChild(b);
+  }
+  $('rpresetApply').addEventListener('click', () => {
+    cmd(K.C_UNDO_MARK, 0, 0, 0);
+    cmd(K.C_RUMBLE_PRESET, 0, Number($('rpreset').value), 0);
+    say(`Rumble-Preset ${RUMBLE_PRESETS[Number($('rpreset').value)]} geladen (Undo holt den alten Klang zurück).`, 'ok');
+    setTimeout(() => request({ type: 'dump' }).then((d) => { ui.dump = d; render(); }), 80);
+  });
   for (let i = 0; i < 16; i++) {
     const b = document.createElement('button');
     b.className = 'tog pat';
@@ -366,6 +387,7 @@ function buildPerform() {
   const k = $('perfKnobs');
   [K.PI_THROW_T, K.PI_BAND_T, K.PI_REPEAT_T, K.PI_REPEAT_DIV, K.PI_SLICE_Q, K.PI_REPEAT_Q, K.PI_REL_Q, K.FILL_SHAPE, K.SN_Q, K.PAT_Q]
     .forEach((id) => pDrawers.push(choice(k, id, P[id].label)));
+  pDrawers.push(choice(k, K.G_MORPH_TO, P[K.G_MORPH_TO].label));
   [K.PI_THROW_AMT, K.FILL_SEND, K.MACRO_DEPTH].forEach((id) => pDrawers.push(globalKnob(k, id)));
   const f = $('fxKnobs');
   pDrawers.push(choice(f, K.FX_SYNC, 'FX SYNC'));
@@ -401,9 +423,9 @@ function releaseAll() {
 
 // the Rumble as on the FM-1: one page of eight, SPACE for the room and the repeats; the rest behind EXPERT
 const RTABS = {
-  SPACE: [['c', K.R_ROUTE], ['c', K.R_DSYNC], ['k', K.R_FB], ['k', K.R_PREDELAY], ['k', K.R_HP], ['k', K.R_RES], ['k', K.R_GHOST],
-    ['k', K.R_RET_DRIVE]],
-  EXPERT: [['c', K.R_TAP], ['c', K.R_TAP_POST], ['k', K.R_DAMP], ['k', K.R_DTIME], ['k', K.R_FBLP], ['c', K.R_IN_TYPE],
+  SPACE: [['c', K.R_ROUTE], ['c', K.R_DSYNC], ['k', K.R_FB], ['k', K.R_WIDTH], ['k', K.R_HP], ['k', K.R_RES], ['k', K.R_GHOST],
+    ['k', K.R_IN_DRIVE], ['c', K.R_HALL], ['c', K.R_PSYNC], ['k', K.R_PREDELAY], ['k', K.R_DAMP]],
+  EXPERT: [['c', K.R_TAP], ['c', K.R_TAP_POST], ['k', K.R_DTIME], ['k', K.R_FBLP], ['c', K.R_IN_TYPE],
     ['k', K.R_IN_TRIM], ['c', K.R_FB_TYPE], ['k', K.R_FB_DRIVE], ['k', K.R_FB_TRIM], ['c', K.R_RET_TYPE], ['k', K.R_RET_TRIM],
     ['k', K.R_POSTLP]],
 };
@@ -415,7 +437,9 @@ function buildRumble() {
   rDrawers.push(knob(main, { id: K.TP_SEND, label: 'SEND', machine: () => (tr(0) ? tr(0).machine : 1), get: () => (tr(0) ? tr(0).p[K.TP_SEND] : 0),
     set: (v) => { const s = lockTarget(); if (s >= 0 && ui.trk === 0) lock(0, s, K.TP_SEND, v); else setParam(0, K.TP_SEND, v); }, lockable: true,
     getLock: () => (lockTarget() >= 0 && ui.trk === 0 ? lockOf(0, lockTarget(), K.TP_SEND) : undefined) }));
-  [K.R_DECAY, K.R_LP, K.R_LEVEL, K.SH_DEPTH, K.SH_LEN, K.R_IN_DRIVE, K.R_SIZE].forEach((id) => rDrawers.push(globalKnob(main, id)));
+  [K.R_DECAY, K.R_LP, K.R_LEVEL, K.SH_DEPTH, K.SH_LEN, K.R_RET_DRIVE, K.R_SIZE].forEach((id) => rDrawers.push(globalKnob(main, id)));
+  const rp = $('rpreset');
+  if (!rp.options.length) RUMBLE_PRESETS.forEach((n, i) => { const o = document.createElement('option'); o.value = i; o.textContent = n; rp.appendChild(o); });
   const tabs = $('rtabs');
   tabs.innerHTML = '';
   for (const name of Object.keys(RTABS)) {
@@ -698,12 +722,20 @@ function status() {
   if (s.loadPend) p.push('Projekt-Wechsel');
   if (s.recallPend) p.push('Recall');
   if (s.patPend) p.push(`Pattern ${s.patPend}`);
+  if (s.scenes >> 8) p.push(`Szene ${s.scenes >> 8}`);
   s.piPend.forEach((v, i) => { if (v) p.push(`${PUNCH[i][0]} ${v === 1 ? 'an' : 'aus'}`); });
   // the punch-in bank, the macro, loops, snapshot, pattern
   [...$('punches').children].forEach((b, i) => { b.setAttribute('aria-pressed', String(!!s.pi[i])); b.classList.toggle('pend', !!s.piPend[i]); });
   $('macro').setAttribute('aria-pressed', String(s.macro > 0.01));
   document.querySelectorAll('button.loop').forEach((b) => b.setAttribute('aria-pressed', String(s.loop[ui.trk] === Number(b.dataset.n))));
   $('recall').disabled = !s.snap;
+  ui.scenes = s.scenes & 0xff;
+  [...$('scenes').querySelectorAll('button.scene')].forEach((b, i) => {
+    b.setAttribute('aria-pressed', String(!!(s.scenes >> i & 1)));
+    b.classList.toggle('pend', (s.scenes >> 8) === i + 1);
+  });
+  if (ui.wasScene && !(s.scenes >> 8)) request({ type: 'dump' }).then((d) => { ui.dump = d; render(); });
+  ui.wasScene = s.scenes >> 8;
   [...$('pats').querySelectorAll('button.pat')].forEach((b, i) => {
     b.setAttribute('aria-pressed', String(s.pat === i));
     b.classList.toggle('pend', s.patPend === i + 1);

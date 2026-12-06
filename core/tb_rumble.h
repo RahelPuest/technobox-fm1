@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 TECHNOBOX contributors */
 /* The Rumble Machine: the kick is its only source.
- *   kick send -> IN drive -> reverb / delay (4 routings, all wet) -> HP / LP -> RETURN drive -> post LP
- *   -> Volume Shaper -> return level / mute -> mix
+ *   kick send -> IN drive -> reverb / delay (6 routings, all wet) -> HP -> RETURN drive (GRIT) -> LP 24 dB (TONE,
+ *   RESO) -> post LP -> Volume Shaper -> return level / mute -> mix; the hall's stereo side above ~150 Hz (WIDTH)
+ * The order follows the rumble tutorials (reverb, then distortion, then a steep low-pass): the drive's harmonics are
+ * filtered, so it can be pushed for density and growl without fizz.
  * The delay's feedback runs through its own low-pass and the FB drive slot. Send Cut closes the feed and lets the
  * tail ring out; Freeze closes the feed and holds the hall (lossless feedback) or the delay (feedback 1, its drive
  * bypassed), filters and shaper stay live.
@@ -25,7 +27,11 @@
 #define TB_AP_MAX ((210 + 159 + 562 + 410) * (TB_SR_MAX / 100) / 441 + TB_AP_N * 8)
 #define TB_DLY_MAX (TB_SR_MAX + 64)               /* 1 s (int16): D TIME's whole range, 1/2 down to 120 BPM */
 
-enum { RT_REVERB = 0, RT_DELAY, RT_DLY_REV, RT_REV_DLY };
+enum { RT_REVERB = 0, RT_DELAY, RT_DLY_REV, RT_REV_DLY, RT_PARALLEL /* hall and delay side by side */,
+       RT_MULTI /* the hall plus its echoes in three bands, each at its own time (low the delay time, mid a third,
+                 * high a half: 1/8, 1/16T, 1/16 at D SYNC 1/8): a rolling tail with a groove of its own */ };
+/* the hall's character */
+enum { HC_ROOM = 0, HC_PLATE, HC_HALL };
 
 typedef struct {
     float sr, inv_sr;
@@ -37,6 +43,7 @@ typedef struct {
      * slowly (no fixed comb: the ringing of a small network is what sounds metallic); lines in int16, scale 1/8192 */
     float ap[TB_AP_MAX];
     int32_t ap_off[TB_AP_N], ap_len[TB_AP_N], ap_w[TB_AP_N];
+    float ap_g[TB_AP_N];         /* the diffusers' gains: CHARACTER (a plate is dense from the start) */
     int16_t fdn[TB_FDN_MAX];
     int32_t fdn_off[TB_FDN_N], fdn_cap[TB_FDN_N], fdn_w[TB_FDN_N];
     float fdn_len[TB_FDN_N];
@@ -50,12 +57,20 @@ typedef struct {
     float fb;
     tb_op_t fb_lp;
     float fb_lp_c;
+    /* the multiband echoes (RT_MULTI): three reads of the delay line, each through its band */
+    float mb_t[3], mb_t_target[3];
+    tb_svf_t mb_f[3];
+    tb_svf_coef_t mb_c[3];
     tb_drive_t drv_in, drv_fb, drv_ret;
     tb_dc_t dc_in, dc_ret;
     float dc_r;
     /* filters */
-    tb_svf_t hp, lp, plp;
-    tb_svf_coef_t hp_c, lp_c, plp_c;
+    tb_svf_t hp, lp, lp2, plp;
+    tb_svf_coef_t hp_c, lp_c, lp2_c, plp_c;
+    /* the stereo side: the hall's second (decorrelated) output, above ~150 Hz, through the same low-pass */
+    float rv_b, width, side;
+    tb_svf_t s_hp, s_hp2, s_lp;
+    tb_svf_coef_t s_hp_c;
     uint8_t plp_on, route, frozen;
     /* tap filter (BODY) */
     tb_svf_t body;
@@ -78,12 +93,13 @@ typedef struct {
 typedef struct {
     /* the parameters the Rumble reads, in real units (from the engine's globals and the kick track's locks) */
     float predelay_ms, decay_s, size, damp_hz;
+    int hall, psync;   /* CHARACTER (HC_*); the pre-delay in note values (0: predelay_ms) */
     float dtime_ms;
     int dsync;
     float fb, fblp_hz;
     int in_type, fb_type, ret_type;
     float in_drive, in_trim, fb_drive, fb_trim, ret_drive, ret_trim;
-    float hp_hz, lp_hz, postlp_hz, lp_res;
+    float hp_hz, lp_hz, postlp_hz, lp_res, width;
     float level;
     int mute, sendcut, freeze;
     int route;
@@ -102,3 +118,5 @@ float tb_rumble_tap(tb_rumble_t *r, float pre, float post, float tailw, int tap,
 float tb_rumble_tick(tb_rumble_t *r, float x, float g_lo, float g_hi);
 /* beats of a D SYNC division (0 = off) */
 float tb_sync_beats(int dsync);
+/* beats of a PRE SYNC division (0 = off) */
+float tb_psync_beats(int psync);

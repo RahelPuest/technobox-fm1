@@ -352,11 +352,11 @@ static int acc_target(float sel)
     return -1;
 }
 
-/* MORPH: the globals it leaves alone (tempo, master, the live settings, the toggles, itself) */
-static int morph_skip(int id)
+/* MORPH and the scenes: the globals they leave alone (tempo, master, the live settings, the toggles, MORPH) */
+int tb_scene_skip(int id)
 {
     switch (id) {
-    case G_TEMPO: case G_MASTER: case G_MORPH: case G_LIFE: case SN_Q: case PAT_Q: case MUTE_Q: case R_MUTE: case R_SENDCUT:
+    case G_TEMPO: case G_MASTER: case G_MORPH: case G_MORPH_TO: case G_LIFE: case SN_Q: case PAT_Q: case MUTE_Q: case R_MUTE: case R_SENDCUT:
     case R_FREEZE: case MACRO_DEPTH: case PI_THROW_T: case PI_BAND_T: case PI_REPEAT_T: case PI_REPEAT_DIV: case PI_SLICE_Q:
     case PI_REPEAT_Q: case PI_REL_Q: case PI_THROW_AMT: case SH_QUANT:
         return 1;
@@ -370,9 +370,37 @@ static float morph_to(float v, float s, int cont, float mo)
     return cont ? v + (s - v) * mo : (mo >= 0.5f ? s : v);
 }
 
+/* MORPH's target: the snapshot (MORPH TO SNAP) or a scene; its globals, a track's parameters and machine */
+static int morph_target(const tb_engine_t *e, const float **g, int t, const float **tp, uint8_t *mach)
+{
+    int k = (int)(e->prj.g[G_MORPH_TO - TB_G0] + 0.5f);
+    if (k <= 0) {
+        if (!e->snap->valid)
+            return 0;
+        *g = e->snap->g;
+        if (t >= 0) {
+            *tp = e->snap->pat.trk[t].p;
+            *mach = e->snap->pat.trk[t].machine;
+        }
+        return 1;
+    }
+    if (k > TB_NSCENE || !e->prj.scene[k - 1].valid)
+        return 0;
+    *g = e->prj.scene[k - 1].g;
+    if (t >= 0) {
+        *tp = e->prj.scene[k - 1].tp[t];
+        *mach = e->prj.scene[k - 1].machine[t];
+    }
+    return 1;
+}
+
 float tb_eff(const tb_engine_t *e, int t, int id)
 {
-    float v, m = e->macro, mo = e->snap->valid ? e->prj.g[G_MORPH - TB_G0] : 0.0f;
+    const float *mg = 0, *mtp = 0;
+    uint8_t mm = 0;
+    float v, m = e->macro, mo = e->prj.g[G_MORPH - TB_G0];
+    if (mo > 0.0005f && !morph_target(e, &mg, (id >= TB_G0 || t < 0 || t >= TB_NTRK) ? -1 : t, &mtp, &mm))
+        mo = 0.0f;
     if (id >= TB_G0 && id < G_END) {
         if (id == R_FREEZE && e->pi_on[PI_FREEZE])
             return 1.0f;
@@ -381,8 +409,8 @@ float tb_eff(const tb_engine_t *e, int t, int id)
         if (!lock_find(e->rt[TRK_RUMBLE].lk_id, e->rt[TRK_RUMBLE].lk_v, id, &v) &&
             !lock_find(e->rt[TRK_KICK].lk_id, e->rt[TRK_KICK].lk_v, id, &v))
             v = GB(e, id);
-        if (mo > 0.0005f && !morph_skip(id))
-            v = morph_to(v, e->snap->g[id - TB_G0], tb_param_desc(id)->kind == PK_CONT, mo);
+        if (mo > 0.0005f && !tb_scene_skip(id))
+            v = morph_to(v, mg[id - TB_G0], tb_param_desc(id)->kind == PK_CONT, mo);
         if (m > 0.0005f) { /* the transition macro thins the Rumble */
             if (id == R_HP)
                 v = tb_minf(1000.0f, v * (1.0f + 6.0f * m));
@@ -398,10 +426,9 @@ float tb_eff(const tb_engine_t *e, int t, int id)
         int s;
         if (!lock_find(e->rt[t].lk_id, e->rt[t].lk_v, id, &v))
             v = tk->p[id];
-        if (mo > 0.0005f) { /* MORPH: the snapshot's value (a machine's own parameters only for the same machine) */
-            const tb_track_t *st = &e->snap->pat.trk[t];
-            if (id < TP_M0 || id > TP_M7 || st->machine == tk->machine)
-                v = morph_to(v, st->p[id], 1, mo);
+        if (mo > 0.0005f) { /* MORPH: the target's value (a machine's own parameters only for the same machine) */
+            if (id < TP_M0 || id > TP_M7 || mm == tk->machine)
+                v = morph_to(v, mtp[id], 1, mo);
         }
         if (e->rt[t].acc) /* accent as a modulation source: up to three targets, each its own amount */
             for (s = 0; s < 3; s++)
@@ -609,6 +636,77 @@ static void take_snap(tb_engine_t *e)
     s->valid = 1;
 }
 
+/* ------------------------------------------------------------ scenes --- */
+static void scene_store(tb_engine_t *e, int k)
+{
+    tb_scene_t *sc = &e->prj.scene[k];
+    const tb_pattern_t *pt = &e->prj.pat[e->prj.cur_pat];
+    int t;
+    e_copy(sc->g, e->prj.g, sizeof sc->g);
+    for (t = 0; t < TB_NTRK; t++) {
+        sc->machine[t] = pt->trk[t].machine;
+        e_copy(sc->tp[t], pt->trk[t].p, sizeof sc->tp[t]);
+    }
+    sc->valid = 1;
+}
+static void scene_apply(tb_engine_t *e, int k)
+{
+    const tb_scene_t *sc = &e->prj.scene[k];
+    tb_pattern_t *pt = &e->prj.pat[e->prj.cur_pat];
+    int t, i;
+    e->scene_pend = 0;
+    if (!sc->valid)
+        return;
+    for (i = 0; i < TB_NGLOBAL; i++)
+        if (!tb_scene_skip(TB_G0 + i))
+            e->prj.g[i] = sc->g[i];
+    for (t = 0; t < TB_NTRK; t++)
+        for (i = 0; i < TP_COUNT; i++)
+            if (i < TP_M0 || i > TP_M7 || sc->machine[t] == pt->trk[t].machine)
+                pt->trk[t].p[i] = sc->tp[t][i];
+    update_tempo(e);
+    e->ab_now = (uint8_t)(GB(e, SH_AB) > 0.5f);
+    log_ev(e, e->now, e->cur_step, LG_SCENE, (uint8_t)k, 0, 0);
+}
+
+/* ---------------------------------------------------- Rumble presets --- */
+typedef struct { int16_t id; float v; } rp_val_t;
+static const struct { const char *name; rp_val_t v[20]; } RPRESET[TB_RPRESETS] = {
+    /* a long dark hall, a deep TONE, a soft growl: the classic Berghain rumble */
+    {"DARK HALL", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_HALL}, {R_DECAY, 5.5f}, {R_SIZE, 0.85f}, {R_DAMP, 2500}, {R_PSYNC, 0},
+                   {R_PREDELAY, 20}, {R_LP, 180}, {R_RES, 0.15f}, {R_HP, 32}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6},
+                   {R_RET_TYPE, 2}, {R_RET_DRIVE, 14}, {R_WIDTH, 0.3f}, {SH_DEPTH, 0.9f}, {SH_LEN, 450}, {-1, 0}}},
+    /* a shorter room, more grit, the mids open: concrete and noise */
+    {"WAREHOUSE", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_ROOM}, {R_DECAY, 2.4f}, {R_SIZE, 0.6f}, {R_DAMP, 4500}, {R_PSYNC, 0},
+                   {R_PREDELAY, 8}, {R_LP, 320}, {R_RES, 0.2f}, {R_HP, 40}, {R_IN_TYPE, 2}, {R_IN_DRIVE, 9},
+                   {R_RET_TYPE, 1}, {R_RET_DRIVE, 18}, {R_WIDTH, 0.45f}, {SH_DEPTH, 0.85f}, {SH_LEN, 320}, {-1, 0}}},
+    /* the hall and dotted echoes side by side, the repeats darkening: dub techno */
+    {"DUB", {{R_ROUTE, RT_PARALLEL}, {R_HALL, HC_HALL}, {R_DECAY, 3.0f}, {R_SIZE, 0.7f}, {R_DAMP, 3000}, {R_PSYNC, 0},
+             {R_PREDELAY, 12}, {R_DSYNC, 8}, {R_FB, 0.55f}, {R_FBLP, 1200}, {R_FB_TYPE, 1}, {R_FB_DRIVE, 6},
+             {R_LP, 450}, {R_RES, 0.1f}, {R_HP, 45}, {R_RET_TYPE, 1}, {R_RET_DRIVE, 8}, {R_WIDTH, 0.5f}, {SH_DEPTH, 0.8f}, {-1, 0}}},
+    /* a bright dense plate folded and hard-clipped, then shut down to a low growl */
+    {"GRIND", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_PLATE}, {R_DECAY, 2.8f}, {R_SIZE, 0.5f}, {R_DAMP, 5000}, {R_PSYNC, 0},
+               {R_PREDELAY, 4}, {R_LP, 250}, {R_RES, 0.35f}, {R_HP, 38}, {R_IN_TYPE, 3}, {R_IN_DRIVE, 12},
+               {R_RET_TYPE, 3}, {R_RET_DRIVE, 26}, {R_WIDTH, 0.2f}, {SH_DEPTH, 0.9f}, {SH_LEN, 380}, {-1, 0}}},
+    /* the hall rolling in three bands (1/8, 1/16T, 1/16): a tail with its own groove */
+    {"ROLLER", {{R_ROUTE, RT_MULTI}, {R_HALL, HC_HALL}, {R_DECAY, 3.5f}, {R_SIZE, 0.7f}, {R_DAMP, 3500}, {R_PSYNC, 3},
+                {R_DSYNC, 6}, {R_FB, 0.45f}, {R_FBLP, 2000}, {R_FB_TYPE, 0}, {R_LP, 220}, {R_RES, 0.2f}, {R_HP, 36},
+                {R_RET_TYPE, 2}, {R_RET_DRIVE, 12}, {R_WIDTH, 0.3f}, {SH_DEPTH, 0.9f}, {SH_LEN, 400}, {-1, 0}}},
+    /* a small room, short and pumping: the rumble as a pulse under fast kicks */
+    {"TIGHT", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_ROOM}, {R_DECAY, 1.3f}, {R_SIZE, 0.4f}, {R_DAMP, 4000}, {R_PSYNC, 0},
+               {R_PREDELAY, 6}, {R_LP, 400}, {R_RES, 0.1f}, {R_HP, 42}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6},
+               {R_RET_TYPE, 2}, {R_RET_DRIVE, 10}, {R_WIDTH, 0.25f}, {SH_DEPTH, 0.95f}, {SH_LEN, 250}, {-1, 0}}},
+};
+const char *tb_rumble_preset_name(int i) { return (i >= 0 && i < TB_RPRESETS) ? RPRESET[i].name : ""; }
+static void rumble_preset(tb_engine_t *e, int k)
+{
+    int i;
+    if (k < 0 || k >= TB_RPRESETS)
+        return;
+    for (i = 0; i < 20 && RPRESET[k].v[i].id >= 0; i++)
+        e->prj.g[RPRESET[k].v[i].id - TB_G0] = tb_param_clamp(RPRESET[k].v[i].id, RPRESET[k].v[i].v);
+}
+
 static void apply_recall(tb_engine_t *e)
 {
     const tb_snap_t *s = e->snap;
@@ -703,7 +801,7 @@ static void stop(tb_engine_t *e)
     }
     for (t = 0; t < TB_NVOICE; t++)
         tb_voice_release(&e->voice[t]);
-    e->recall_pend = e->pat_pend = 0;
+    e->recall_pend = e->pat_pend = e->scene_pend = 0;
 }
 
 static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
@@ -906,6 +1004,21 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
             }
         }
         break;
+    case C_SCENE_STORE:
+        if (c->b < TB_NSCENE)
+            scene_store(e, c->b);
+        break;
+    case C_SCENE_RECALL:
+        if (c->b < TB_NSCENE && e->prj.scene[c->b].valid) {
+            if (!e->playing || GB(e, SN_Q) < 0.5f)
+                scene_apply(e, c->b);
+            else
+                e->scene_pend = (uint8_t)(c->b + 1);
+        }
+        break;
+    case C_RUMBLE_PRESET:
+        rumble_preset(e, c->b);
+        break;
     case C_PAT_CLEAR: /* a pattern's steps and locks (its sounds, lengths and settings stay) */
         if (c->b < TB_NPAT) {
             int t, i, a, b;
@@ -1105,6 +1218,8 @@ static void rumble_params_now(tb_engine_t *e)
     tb_rumble_par_t p;
     int bt = (int)GB(e, PI_BAND_T);
     p.predelay_ms = G(e, R_PREDELAY);
+    p.hall = (int)G(e, R_HALL);
+    p.psync = (int)G(e, R_PSYNC);
     p.decay_s = G(e, R_DECAY);
     p.size = G(e, R_SIZE);
     p.damp_hz = G(e, R_DAMP);
@@ -1124,6 +1239,7 @@ static void rumble_params_now(tb_engine_t *e)
     p.hp_hz = G(e, R_HP);
     p.lp_hz = G(e, R_LP);
     p.lp_res = G(e, R_RES);
+    p.width = G(e, R_WIDTH);
     p.postlp_hz = G(e, R_POSTLP);
     p.level = G(e, R_LEVEL);
     p.mute = G(e, R_MUTE) > 0.5f || e->prj.mute[TRK_RUMBLE]; /* the RUMBLE track's mute (SONG, MUTE Q) is the return's */
@@ -1175,6 +1291,8 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
             apply_recall(e);
             changed = 1;
         }
+        if (e->scene_pend && quant_hit(GB(e, SN_Q), G))
+            scene_apply(e, e->scene_pend - 1);
         if (e->load_pending && G % 16u == 0u) {
             apply_load(e);
             changed = 1;
@@ -1415,12 +1533,12 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             gR += oR;
             oL = oR = 0.0f;
         }
-        if (rep_rumble) {
-            gL += y;
-            gR += y;
+        if (rep_rumble) { /* (the side: the hall in stereo above ~150 Hz) */
+            gL += y + e->rumble.side;
+            gR += y - e->rumble.side;
         } else {
-            oL += y;
-            oR += y;
+            oL += y + e->rumble.side;
+            oR += y - e->rumble.side;
         }
         /* the machine tracks */
         for (t = 2; t < TB_NTRK; t++) {
