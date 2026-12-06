@@ -152,3 +152,25 @@ test('machines on tracks 3..8, punch-ins by mouse and keyboard, focus loss relea
   await expect(page.locator('#pending')).not.toContainText('Recall', { timeout: 5000 });
   await expect(page.locator('#nan')).toHaveText('');
 });
+
+test('16 patterns: switch, copy with shift, clear and undo', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'desktop only');
+  await start(page);
+  const pats = page.locator('#pats button.pat');
+  await expect(pats).toHaveCount(16);
+  const trigs = () => page.locator('.step.on').count();
+  const n1 = await trigs();
+  expect(n1).toBeGreaterThan(0);
+  await pats.nth(11).click({ modifiers: ['Shift'] });          // the playing pattern copied into 12
+  await pats.nth(11).click();                                   // stopped: at once
+  await expect(pats.nth(11)).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(trigs).toBe(n1);
+  await page.locator('#patClear').click();
+  await expect.poll(trigs).toBe(0);
+  await page.locator('#undo').click();
+  await expect.poll(trigs).toBe(n1);
+  await pats.nth(4).click();                                    // an empty pattern
+  await expect(pats.nth(4)).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(trigs).toBe(0);
+  await expect(pats.nth(11)).toHaveClass(/used/);
+});

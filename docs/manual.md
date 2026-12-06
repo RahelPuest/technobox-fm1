@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.2.0)
+# TECHNOBOX – Bedienungsanleitung (0.3.0)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -63,6 +63,30 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
 
+## Neu in 0.3.0 (2026-12-06)
+
+- **16 Patterns pro Projekt.** Jedes Pattern hat eigene Steps, Locks, Machines, Klänge und Spurlängen.
+  **ARP halten** öffnet die PATTERN-Ebene: weiße Tasten 1–16 wechseln das Pattern (wann: PAT Q, sofort, auf dem
+  Beat oder der Eins; das wartende blinkt), **SEL + weiße Taste** kopiert das laufende Pattern dorthin, **REC**
+  leert das laufende Pattern (Klänge und Längen bleiben; SEL + HOME holt es zurück), schwarze Tasten 1–8 schalten
+  die Spuren stumm (SEL: Solo), **OCT−** Recall, **SEL + OCT+** Snapshot speichern; K1 MORPH, K2 PAT Q, K3 MUTE Q,
+  K4 SWING. Bilder mit Inhalt leuchten gedimmt, das laufende hell. Den SONG-Modus gibt es nicht mehr; die
+  ARP-Seite heißt LIVE (Quantisierungen, Fill, Makro; PRESET blättert dort durch die Patterns).
+- **Spurlänge schnell:** **SEQ halten + weiße Taste** – die Spur endet auf diesem Step (1–16); SEQ + OCT+/OCT−
+  wählt die Steps 17–32, 33–48, 49–64. Jede Spur hat ihre eigene Länge (1–64): eine Spur auf 16, eine auf 15, eine
+  auf 7 – Polyrhythmus. Weiter auch auf der SEQ-Seite mit K1 LENGTH.
+- **Rumble auf zwei Seiten.** ENV: **RUMBLE** (SEND, DECAY, TONE, LEVEL / DUCK, LENGTH, DRIVE, SIZE) und **SPACE**
+  (ROUTE, SYNC, FEEDBK, PREDLY / HP, RESO, GHOST, GRIT). Die übrigen Werte (Tap, Drive-Arten und Trims, Damp,
+  freie Delay-Zeit, Post-LP) stehen im Projekt und in der Studio-Ansicht unter EXPERT. DRIVE und GRIT schalten
+  ihre Stufe ein, wenn sie aus ist.
+- **Hall ohne Metall.** Der Rumble-Hall hat jetzt acht statt vier Leitungen, vier Diffusoren am Eingang und zwei
+  langsam schwankende Leitungen. Gemessen am Impuls: die Kammfilter-Welligkeit im Spektrum sinkt von 12–16 dB auf
+  7–9 dB, die Echodichte ist fast die von Rauschen (vorher klar einzelne Reflexionen). DECAY und Lautstärke bleiben
+  wie vorher.
+- **Hilfe im Popup:** Wer einen Regler dreht, sieht über Name und Wert eine Zeile, was er tut.
+- **Speicher:** Das Projekt liegt in bis zu 16 Flash-Objekten (61 KB Text); Patterns ohne Inhalt werden nicht
+  geschrieben. Ein Projekt hält bis zu 1024 Locks (höchstens 4 pro Step).
+
 ## Klang: Grundsätze (Audit 2026-11-27)
 
 - **Gleich laut:** Jede Machine ist auf die Lautheit ihrer Art eingemessen (Percussion, Bass, Synth). Ein
@@ -115,7 +139,8 @@ RECALL führt also immer nach Hause. Recall schreibt in das Pattern zurück, aus
 schaltet dorthin; Tempo, Master, LIFE und die Live-Einstellungen (Quantisierungen, Punch-Ziele) bleiben, wie sie
 gerade sind. **Undo** (SEL + HOME) nimmt den letzten zerstörenden Schritt zurück – Machine laden, Kurven-Preset,
 Step löschen, Pattern kopieren, Recall, Live-Aufnahme –, nochmal SEL + HOME stellt ihn wieder her; Tempo, Mutes und
-das laufende Pattern bleiben dabei · **Pattern A/B** (PAT Q; jede Spur läuft mit ihrer
+das laufende Pattern bleiben dabei (Undo kennt das laufende Pattern mit seinen Locks und die Klangwerte) ·
+**16 Patterns** (PAT Q; jede Spur läuft mit ihrer
 Phase weiter oder startet neu, Einstellung pro Spur; die Position ist (Schritte seit Start − Ursprung) mod neue
 Länge) · **Spur-Loops** 2/4/8 Steps (gehalten; die Hintergrundphase läuft weiter, Rückkehr auf dem nächsten Step an
 die Hintergrundposition) · **Fill** (gehalten: FILL-Trigs spielen; optional FILL SND öffnet den Rumble-Send, FILL
@@ -156,10 +181,11 @@ Recall. **SAVE blinkt**, solange das Projekt ungespeicherte Änderungen hat.
 behält den alten Klang; nach 4 s verfällt die Wahl. „---“ (Spur leer) gibt es nur mit SEL. Dasselbe gilt auf
 der SHAPER-Seite für die Kurven-Presets. Ein Laden lässt sich mit SEL + HOME zurücknehmen.
 
-**ARP gehalten (SONG):** K1 **MORPH** – der Klang gleitet vom jetzigen Stand zum Snapshot (stetige Werte
-blenden, Schalter und Auswahlen wechseln auf halbem Weg; Tempo, Master und Live-Einstellungen bleiben). Mit
-SEL + 9 eine Szene speichern, wegschrauben, mit MORPH zurückgleiten oder mit 10 springen. K2 Master-Filter,
-K3 SWING, K4 MUTE Q. **SEL + weiße 1–8: Solo** (alle anderen stumm, nach MUTE Q; nochmal: alle zurück).
+**ARP gehalten (PATTERN):** weiße 1–16 die Patterns, SEL + weiße: das laufende dorthin kopieren, REC: das
+laufende leeren, schwarze 1–8 Mutes, **SEL + schwarze 1–8: Solo** (alle anderen stumm, nach MUTE Q; nochmal: alle
+zurück). K1 **MORPH** – der Klang gleitet vom jetzigen Stand zum Snapshot (stetige Werte blenden, Schalter und
+Auswahlen wechseln auf halbem Weg; Tempo, Master und Live-Einstellungen bleiben). Mit SEL + OCT+ eine Szene
+speichern, wegschrauben, mit MORPH zurückgleiten oder mit OCT− springen. K2 PAT Q, K3 MUTE Q, K4 SWING.
 
 **SEL + REC: Zufall im Sweetspot** – die Parameter der Spur-Machine springen zwischen ihren jetzigen Wert und den
 Grundwert plus etwas Zufall, nie in die äußeren 5 % (TUNE und GLIDE bleiben). SEL + HOME nimmt es zurück.
@@ -175,12 +201,12 @@ ein Dreh in der Tonart bleibt.
 | Knopf | Antippen (nochmal: nächste Reihe der Seite, nach der letzten die nächste Seite der Gruppe – wie TONIC; SEL + Knopf: zurück, außer FX und LFO; „1/2“ im Kopf zeigt die Reihe) | Halten: Ebene, solange gehalten |
 |---|---|---|
 | HOME | Spurübersicht | – |
-| SEQ | Spur: LENGTH, RESET (Takte), PAT SW (Neustart/weiterlaufen), SWING; mit gehaltenem Step (GRID): NOTE, MICRO, RATCHET, GATE; SEQ nochmal (Step weiter gehalten): ACCENT, SLIDE, COND | – |
+| SEQ | Spur: LENGTH, RESET (Takte), PAT SW (Neustart/weiterlaufen), SWING; mit gehaltenem Step (GRID): NOTE, MICRO, RATCHET, GATE; SEQ nochmal (Step weiter gehalten): ACCENT, SLIDE, COND | **SEQ + weiße Taste:** die Spur endet dort; SEQ + OCT+/−: Steps 17–64 |
 | EDIT | SOUND: die acht Parameter der Machine (Bass/Synth: erst der Klang, in der zweiten Reihe TUNE und GLIDE; Rumble-Spur: ihre Lock-Parameter) → TRK FX: FLTR, RESO, DRIVE, CRUSH / LEVEL, PAN, SEND | **MACHINE** (halten, 300 ms oder sofort mit einer Taste): jede Machine auf ihrer Taste – weiße 1–9 Percussion, 10–14 Bass, schwarze 1–6 Synth, schwarz 11 leer; auf der Kick weiße 1–4. Ein Druck lädt sofort (SEL + HOME nimmt es zurück), die gerade spielende leuchtet; K1–K4 die erste Klangreihe der neuen Machine zum Anhören |
-| ENV | RUMBLE (die Live-Seite: R SND, DECAY, TONE, LEVEL / DEPTH, LENGTH, HP, RESO / GHOST, SHIFT, Shape A/B, L SYNC) → ROUTING → R DELAY → DRIVE → FILTER (HP, TONE, RESO, POST LP) | – |
+| ENV | RUMBLE (R SND, DECAY, TONE, LEVEL / DUCK, LENGTH, DRIVE, SIZE) → SPACE (ROUTE, SYNC, FEEDBK, PREDLY / HP, RESO, GHOST, GRIT) | – |
 | LFO | SHAPER (mit Kurve; PRESET wählt ein Kurven-Preset, OCT+ lädt es) | – |
 | FX | FX DELAY → MASTER (FLTR, RESO, LOW, HIGH / DRIVE, GLUE, LEVEL) → PUNCH (Ziele, Quantisierung) → ACCENT | **PERFORM**: weiße 1–6 die Punch-ins CUT, SLICE, THROW, BAND, REPEAT, FREEZE; 7 Fill; 8 Makro; 9–11 Loop 2/4/8 der gewählten Spur – alles gehalten; schwarze 1–8 Spur, 9–11 Rumble-Schalter; K1–K4 die Live-Regler: Master-DJ-Filter, R SND (Send der Kick in den Rumble), Rumble-TONE, THROW-Stärke (die Ziele der Punch-ins stehen auf der PUNCH-Seite). FX loslassen lässt alles los (auch einen Loop, der noch auf seinen Step wartet) |
-| ARP | SONG: MUTE Q, RECALL Q, PAT Q, Fill-Send / Fill-Shape, Makro-Stärke; PRESET: Pattern A/B | **SONG**: weiße 1–8 Spur stumm/laut (wann: MUTE Q, sofort/Beat/Eins; nochmal vor dem Wechsel: zurückgenommen), SEL + 9 Snapshot speichern (9 allein nicht: neben RECALL), 10 Recall, 11/12 Pattern A/B; SEL + 11/12: das laufende Pattern nach A/B kopieren; K1 MORPH, K2 Master-Filter, K3 SWING, K4 MUTE Q; SEL + 1–8 Solo. Ist PERFORM eingerastet, beendet ARP es |
+| ARP | LIVE: MUTE Q, RECALL Q, PAT Q, Fill-Send / Fill-Shape, Makro-Stärke; PRESET: das Pattern | **PATTERN**: weiße 1–16 Pattern (PAT Q), SEL + weiße: das laufende dorthin kopieren, REC: das laufende leeren; schwarze 1–8 Spur stumm/laut (wann: MUTE Q, sofort/Beat/Eins; nochmal vor dem Wechsel: zurückgenommen), SEL + schwarze: Solo; SEL + OCT+ Snapshot speichern, OCT− Recall; K1 MORPH, K2 PAT Q, K3 MUTE Q, K4 SWING. Ist PERFORM eingerastet, beendet ARP es |
 | GLO | GLOBAL: TEMPO, SWING, LIFE, MASTER / RUMBLE LEVEL, FX LEVEL | – |
 | REC | GRID an/aus (bei LIVE REC: Aufnahme aus) | + PLAY: LIVE REC an/aus |
 | SAVE · PLAY | Projekt in den Flash, nur gestoppt (der Flash unterbricht den Ton) · Start/Stop (lässt alles los, beendet LIVE REC) | – |
@@ -199,7 +225,7 @@ Make-up). Auf Neutral (Filter in der Mitte, alles 0) ist jede Stufe abgeschaltet
 | GRID: weiße Taste halten + PRESET / ALGO | Note des Steps / Trig-Bedingung |
 | GRID: SEL + weiße Taste | Accent an/aus |
 | SELECT | Spur wählen (1 KICK, 2 RUMBLE, 3–8) |
-| ALGO · K1–K4 · PRESET | Reihe der Seite · ihre vier Werte · Machine der Spur wählen, OCT+ lädt (SHAPER: Kurven-Preset, SONG: Pattern) |
+| ALGO · K1–K4 · PRESET | Reihe der Seite · ihre vier Werte · Machine der Spur wählen, OCT+ lädt (SHAPER: Kurven-Preset, LIVE: Pattern) |
 | SEL + HOME | Undo / Redo des letzten zerstörenden Schritts |
 | SEL + REC | Zufall im Sweetspot für den Klang der Spur (mit Undo) |
 | SEL + FX | PERFORM einrasten (für beide Hände auf den Tasten); FX beendet es |
@@ -212,7 +238,7 @@ Make-up). Auf Neutral (Filter in der Mitte, alles 0) ist jede Stufe abgeschaltet
 Beim Einschalten zeigt TECHNOBOX HOME und lädt das gespeicherte Projekt, sonst das eingebaute Demo „Dry Hypnotic“.
 
 ![HOME: Spurübersicht beim Spielen](img/fm1-home.png) ![FX gehalten: PERFORM](img/fm1-perform.png)
-![ARP gehalten: SONG](img/fm1-song.png) ![SEQ mit gehaltenem Step](img/fm1-seq.png) ![ENV: RUMBLE mit Kurve](img/fm1-rumble.png)
+![ARP gehalten: PATTERN](img/fm1-song.png) ![SEQ mit gehaltenem Step](img/fm1-seq.png) ![ENV: RUMBLE mit Kurve](img/fm1-rumble.png)
 ![EDIT, zweite Seite: Spur-Effekte](img/fm1-trackfx.png) ![FX, MASTER](img/fm1-master.png) ![KEYS: Spur 8 eine Oktave höher](img/fm1-keys.png)
 
 ## Im Browser
@@ -225,9 +251,9 @@ geladen, **Leertaste** oder **Play** startet.
 | Step-Raster | Klick/Tipp = Trig. Rechtsklick, Shift-Klick, langes Drücken oder „Steps wählen“ = Step bearbeiten |
 | Step-Editor | Trig, Accent, Micro, Ratchet, Bedingung; Lock-Modus an: jeder lockbare Regler schreibt einen Lock (blau) |
 | Regler | ziehen (Maus/Touch, Shift = fein), Pfeiltasten, Bild↑/↓, Pos1/Ende; Doppelklick/-tipp = Standardwert |
-| RUMBLE | Hauptseite SEND, TAIL, TONE, DEPTH, LEVEL; Send Cut, Return Mute, Freeze, Shape A/B direkt; Reiter TAP, ROUTING, ZEIT, DRIVE, FILTER |
+| RUMBLE | Hauptseite SEND, DECAY, TONE, LEVEL, DUCK, LENGTH, DRIVE, SIZE; Send Cut, Return Mute, Freeze, Shape A/B direkt; Reiter SPACE (wie am FM-1) und EXPERT (alles Übrige) |
 | VOLUME SHAPER | Kurve A oder B bearbeiten: Punkt ziehen, auf freie Fläche tippen = neuer Punkt (max. 8), Segmenttyp, Löschen, Preset anwenden; grüner Balken = aktuelle Verstärkung |
-| PERFORM | Punch-in-Bank (Maus/Touch halten, Tasten 1–6), Makro, Loop 2/4/8, Snapshot, Recall, Pattern A/B, Einstellungen |
+| PERFORM | Punch-in-Bank (Maus/Touch halten, Tasten 1–6), Makro, Loop 2/4/8, Snapshot, Recall, Pattern 1–16 (Umschalt+Klick: das laufende dorthin kopieren), Pattern leeren, Undo, Einstellungen |
 | FX-DELAY · ACCENT | FX-Delay und die drei Accent-Ziele |
 | Status | wartende quantisierte Aktionen, Pegel, Event-Log |
 | Dateien | Kit wählen, Speichern/Laden (lokal im Browser), Export/Import `.tbx`, WAV-Render Takt a–b |

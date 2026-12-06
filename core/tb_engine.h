@@ -17,15 +17,17 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.2.0"
+#define TB_VERSION_STR "0.3.0"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
 #define TB_NSTEP 64
 #define TB_NLOCK 4
-#ifndef TB_NPAT
-#define TB_NPAT 2 /* the FM-1's RAM: the engine lives in fm1-base's 336 KiB pool */
+#define TB_NPAT 16
+#ifndef TB_NLOCKS
+#define TB_NLOCKS 1024 /* the project's parameter locks, all patterns together (8 bytes each) */
 #endif
+#define TB_SNAP_LOCKS 384 /* the locks a snapshot or the undo keeps of its pattern */
 #define TB_NEVT 192
 #define TB_NCMD 256
 #define TB_NLOG 512
@@ -43,9 +45,11 @@ typedef struct {
     uint8_t flags, note, gate, ratchet; /* gate: % of a step (1..200); ratchet 1..8 */
     int8_t micro;                       /* -50..50 % of a step */
     uint8_t cond, cond_n, cond_k;
-    uint8_t lock_id[TB_NLOCK];          /* 0xFF = none */
-    float lock_v[TB_NLOCK];
-} tb_step_t;
+} tb_step_t;                            /* 8 bytes; its locks (up to TB_NLOCK) are in the project's lock list */
+
+/* a parameter lock: sorted by key, then id (a step's locks together, a pattern's together) */
+typedef struct { uint16_t key; uint8_t id, pad; float v; } tb_lock_t;
+static inline uint16_t tb_lock_key(int pat, int trk, int step) { return (uint16_t)(pat << 9 | trk << 6 | step); }
 
 enum { TF_RESET_ON_SWITCH = 1 }; /* tb_track_t.flags: a pattern switch restarts this track (else its phase runs on) */
 typedef struct {
@@ -63,12 +67,17 @@ typedef struct {
     tb_pattern_t pat[TB_NPAT];
     uint8_t cur_pat;
     uint8_t mute[TB_NTRK];
+    uint16_t nlock;
+    tb_lock_t lock[TB_NLOCKS];
 } tb_project_t;
 
-/* a snapshot: the playing pattern, the globals (the performance values), the curves and the mutes */
+/* a snapshot (and the undo): the playing pattern with its locks, the globals (the performance values), the curves
+ * and the mutes */
 typedef struct {
     uint8_t valid, pat_idx;  /* pat_idx: the pattern it was taken from (a recall goes back there) */
     tb_pattern_t pat;
+    uint16_t nlock;
+    tb_lock_t lock[TB_SNAP_LOCKS]; /* keys with pattern 0 */
     float g[TB_NGLOBAL];
     tb_curve_t curve[2];
     uint8_t mute[TB_NTRK];
@@ -93,7 +102,7 @@ enum {
     C_CURVE_N,             /* a: curve, b: count */
     C_CURVE_PRESET,        /* a: curve, b: preset, v: amount (DUCK) */
     C_AB,                  /* b: 0/1 shape, honours SH_QUANT */
-    C_LOAD,                /* the staged project becomes the project (quantized to the next bar if playing) */
+    C_LOAD,                /* the parsed project starts: positions, machines, snapshot (at the next bar if playing) */
     C_LOCK_CLEAR,          /* a: track, b: step, v: lock id (-1 all) */
     C_RESET_BARS,          /* a: track, b: bars */
     C_TRIG,                /* a: track: a live hit now (MIDI, a pad), without locks; v: accent 0/1 */
@@ -110,9 +119,10 @@ enum {
     C_NOTE_OFF,            /* a: track, b: note: its key let go (closes the gate if it is the track's live note) */
     C_REC_NOTE,            /* as C_NOTE_ON, and written into the nearest sixteenth of the track while playing */
     C_PANIC,               /* every voice, the Rumble and the delays silent at once (from the audio thread) */
-    C_PAT_COPY,            /* b: the pattern the playing one is copied into */
+    C_PAT_COPY,            /* b: the pattern the playing one is copied into (with its locks) */
     C_UNDO_MARK,           /* keep the project as it is now (before a destructive edit) */
-    C_UNDO                 /* back to the kept project (again: forward); tempo, master, mutes, the pattern playing stay */
+    C_UNDO,                /* back to the kept pattern and globals (again: forward); tempo, master, mutes, the pattern playing stay */
+    C_PAT_CLEAR            /* b: pattern: its steps and locks cleared (its sounds and lengths kept) */
 };
 /* step fields for C_STEP */
 enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR };
@@ -142,9 +152,9 @@ typedef struct {
 typedef struct {
     float sr, inv_sr;
     tb_project_t prj;
-    tb_project_t *stage;     /* tb_project_parse writes here; C_LOAD copies it in */
     tb_snap_t *snap;
-    uint8_t undo_ok;         /* stage holds an undo state (a parse clears it) */
+    tb_snap_t *undo;         /* the pattern (and globals) before the last destructive edit */
+    uint8_t undo_ok;         /* undo holds a state (a parse clears it) */
     uint32_t hum;            /* LIFE: the random source of the per-hit variation */
     /* transport */
     uint8_t playing, fill, load_pending;
@@ -179,7 +189,7 @@ typedef struct {
     tb_svf_coef_t ms_c;
     float ms_lo[2], ms_hi[2], ms_env;
     /* the FX delay */
-    int16_t fx[TB_FX_MAX];
+    int16_t *fx;             /* TB_FX_MAX samples, static (on the FM-1 in .bss: the pool holds the project) */
     int32_t fx_w;
     float fx_t, fx_t_target, fx_lp, fx_lp_c, fx_fb, fx_level, fx_hpz, fx_hp_c;
     uint8_t fx_hp_on;
@@ -224,5 +234,23 @@ float tb_eff(const tb_engine_t *e, int trk, int id);
 /* the machine tracks a punch-in target covers (bit t) */
 uint32_t tb_target_tracks(const tb_engine_t *e, int target);
 
+/* a project file: checked whole first (an error returns its line and changes nothing), then read into the project,
+ * which C_LOAD then starts. Call it where the render does not run meanwhile (the browser's worklet, the FM-1's start) */
 int tb_project_parse(tb_engine_t *e, const char *text, uint32_t len);
+/* the same from chunks (store objects): get(ctx, k, dst, max) puts chunk k (< max bytes: the last; < 0: none); buf
+ * holds chunk + TB_LINE_MAX bytes */
+#define TB_LINE_MAX 400
+typedef int (*tb_chunk_fn)(void *ctx, uint32_t k, char *dst, uint32_t max);
+int tb_project_parse_chunks(tb_engine_t *e, tb_chunk_fn get, void *ctx, char *buf, uint32_t chunk);
+/* the project in chunks of exactly chunk bytes, the last shorter (an extra "\n" when it would end on a chunk's end);
+ * flush returns 0 when it kept one; the total, 0 when one failed */
+typedef int (*tb_flush_fn)(void *ctx, const char *b, uint32_t n);
+uint32_t tb_project_write_chunks(const tb_project_t *p, char *buf, uint32_t chunk, tb_flush_fn flush, void *ctx);
+/* the project's locks */
+int tb_step_locks(const tb_project_t *p, int pat, int trk, int step, uint8_t *id, float *v); /* the step's (<= TB_NLOCK) */
+int tb_lock_get(const tb_project_t *p, int pat, int trk, int step, int id, float *v);         /* 1: there is one */
+int tb_lock_put(tb_project_t *p, int pat, int trk, int step, int id, float v);                /* 0: the step or the list full */
+void tb_lock_del(tb_project_t *p, int pat, int trk, int step, int id);                        /* id < 0: all of the step */
+int tb_pattern_used(const tb_project_t *p, int pat);
+uint8_t tb_default_machine(int trk); /* the default kit's machine on a track */ /* it has trigs or locks, or differs from the default pattern */
 uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap);

@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.2.0, 2026-11-26.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.3.0, 2026-12-06.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -25,7 +25,7 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | 808-Hats (6 Oszillatoren, BP 3,44/7,1 kHz, zwei Bänder), 909-Clap-Werte für BURST, 303-Art bei PULSE BASS (24 dB, Accent-Sweep) | gebaut, auto | tb_voice.c, tb_params.c | P, Golden |
 | FB STAB ohne Aufschaukeln; tote Regelbereiche korrigiert (HARD TAIL TONE, IMPULSE/RES PAIR FILTER, FM FEEDBK) | gebaut, auto | tb_voice.c, tb_kick.c, tb_params.c | T `test_live_audit` |
 | SWING (war definiert, aber ohne Wirkung), LIFE (Variation pro Anschlag, nicht die Kick) | gebaut, auto | tb_engine.c | T |
-| Undo/Redo (SEL + HOME) über den Staging-Puffer; Recall ins Herkunfts-Pattern, Tempo/Master bleiben; Auto-Snapshot beim Laden; Snapshot nur mit SEL | gebaut, auto | tb_engine.c, app.c | T, H |
+| Undo/Redo (SEL + HOME): das laufende Pattern mit seinen Locks, Klang- und Effektwerte; Recall ins Herkunfts-Pattern, Tempo/Master bleiben; Auto-Snapshot beim Laden; Snapshot nur mit SEL | gebaut, auto | tb_engine.c, app.c | T, H |
 | PRESET wählt nur aus, OCT+ lädt (Machine, Kurven-Preset); PERFORM-Knöpfe = Master-Filter, R SND, TONE, THROW; HOME K4 = FLTR, SEQ K4 = SWING | gebaut, auto | app.c | H |
 | Knopf-Beschleunigung, quadratische Pegel-Kurven, TUNE in Halbtönen, Bass/Synth-SOUND-Reihen nach Klang geordnet; Kopfzeile FRZ/CUT/RM/Q; SAVE blinkt bei Änderungen; Kit-Wechsel im Browser fragt beim Spielen | gebaut | app.c, tb_params.c, app.js | H, B |
 | Runde 2: MORPH zum Snapshot (ARP + K1), Solo (ARP + SEL + Taste), Zufall im Sweetspot (SEL + REC), Autosave, Zufalls-Trigs 25/50/75 %, FX HP, SNARE und METAL, Pegel unabhängig von der Tonhöhe, Browser-MIDI wie FM-1 | gebaut, auto | tb_engine.c, tb_voice.c, tb_project.c, app.c, app.js | T `test_round2`, H, P |
@@ -81,21 +81,27 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | Punch-in-Quantisierung (SLICE/REPEAT 1/16, Release sofort/Eins), Priorität, Overrides | gebaut, auto | tb_engine.c | T (Zeitpunkte im Event-Log) |
 | Freeze + Slice, schnelle Wechsel, überlappende Tasten; Stop/Fokus/Pointer-Cancel räumen auf | auto | – | T (400 Zufallswechsel), B (blur), H (Stop) |
 | Snapshot + quantisierter Recall (Pattern, Locks, Mutes, Performance-Werte), Fahnen laufen durch | gebaut, auto | tb_engine.c C_SNAP/C_RECALL | T, B, H |
-| Pattern A/B quantisiert, Phase erhalten oder Reset pro Spur | gebaut, auto | tb_engine.c C_PATTERN, `TF_RESET_ON_SWITCH` | T |
+| 16 Patterns pro Projekt, quantisiert, Phase erhalten oder Reset pro Spur; kopieren (mit Locks), leeren, Undo; Locks in einer Projektliste (1024, 4 pro Step), Steps 8 Byte | gebaut, auto | tb_engine.c C_PATTERN/C_PAT_COPY/C_PAT_CLEAR, `tb_lock_*` | T `test_patterns`, B, H |
+| PATTERN-Ebene (ARP gehalten: weiße 1–16, SEL kopiert, REC leert, schwarze Mutes, OCT Snapshot/Recall); kein SONG-Modus | gebaut, auto | app.c | H |
+| Spurlänge per SEQ + weiße Taste (SEQ + OCT: bis 64) | gebaut, auto | app.c | H |
+| Projekt im Flash in bis zu 16 Objekten (61 KB), gestückelt geschrieben und gelesen, ungenutzte Patterns weggelassen | gebaut, auto; **am Gerät ungetestet** | app.c, tb_project.c `*_chunks` | T (Stücke, defektes Stück abgewiesen) |
+| Rumble-Hall: 8 Leitungen (int16), Hadamard, 4 Eingangs-Allpässe, 2 modulierte Leitungen (gegen metallisches Klingeln) | gebaut, auto | tb_rumble.c | T, G, P |
+| Rumble-Bedienung auf zwei Seiten (RUMBLE, SPACE); Rest im Projekt / Studio EXPERT | gebaut, auto | app.c, web/src/app.js | H, B |
+| Kurzbeschreibung jedes Parameters im Regler-Popup | gebaut, auto | firmware/technobox/help.h | H |
 | Temporäre Spur-Loops 2/4/8 mit Rückkehr zur Hintergrundposition | gebaut, auto | tb_engine.c C_LOOP | T, H |
 | Fill: Trigs + Overrides (Send, Shape) | gebaut, auto | tb_engine.c | T |
 | Übergangsmakro (Rumble dünner, Hats offen, Synth-Delay), gleitet zurück | gebaut, auto | tb_engine.c | T |
 | Demo-Kits: Dry Hypnotic (Scrape, Rim 15/16, Skin über 4 Takte), Industrial/FM, Freeze + Slice | gebaut, auto | kits/02–04 | G, P, T (Parse) |
 | 8-Takt-Demo (Doppelpuls jeden 2. Takt, Send Cut, Freeze + Slice im Break, Recall auf der Eins) | auto | kits/04, T `test_demo8` | T (Event-Script) |
 | FM-1: 8 Spuren, Noten, Slide, Micro, Bedingungen, 15 Seiten + HOME | gebaut, auto | firmware/technobox/app.c | H (60+ Checks), Device-Build |
-| FM-1-Bedienung nach JUNGLE OS / TONIC: Antippen = Seite, Halten = Ebene (FX: PERFORM, ARP: SONG; REC: GRID, REC+PLAY: LIVE REC), SEL-Kombinationen, Hilfestreifen, K-Felder | gebaut, auto | firmware/technobox/app.c | H (Ebenen, Tap gegen Halten, Loslassen lässt alles los) |
+| FM-1-Bedienung nach JUNGLE OS / TONIC: Antippen = Seite, Halten = Ebene (FX: PERFORM, ARP: PATTERN, EDIT: MACHINE; REC: GRID, REC+PLAY: LIVE REC), SEL-Kombinationen, Hilfestreifen, K-Felder | gebaut, auto | firmware/technobox/app.c | H (Ebenen, Tap gegen Halten, Loslassen lässt alles los) |
 | Bildschirm im TONIC-Stil (1-Bit-OLED-Bild, TONIC-Fonts, Kopf/Reiter/Meter/Wertkästen/Steps, Knob-Popup, Ebenen-Screens) | gebaut, auto | firmware/technobox/oled.c, app.c `o_*` | H (Screenshots), Device-Build (Pool 298/344 KB) |
 | Spur-Effekte FLTR (DJ LP/HP), RESO, DRIVE, CRUSH auf Kick und Spuren 3–8, lockbar | gebaut, auto | core/tb_engine.c `tfx_*`, TP_FLT..TP_CRUSH | T `test_effects`, P (`tests/fx-parity.tbx`), H; neutral = Bypass (G unverändert) |
 | Master-Bus: DJ-Filter, Resonanz, LOW/HIGH-Shelf, DRIVE, GLUE-Kompressor | gebaut, auto | core/tb_engine.c, MS_* | T, P, H, B (Regler) |
 | Seitenknopf nochmal = nächste Reihe, dann nächste Seite (wie TONIC) | gebaut, auto | app.c `group_tap` | H |
 | Tastatur KEYS (chromatisch, Oktave, Gate), GRID (REC), LIVE REC (REC + PLAY) in den nächsten Sechzehntel ohne Doppel-Trig | gebaut, auto | tb_engine.c C_NOTE_ON/OFF, C_REC_NOTE; app.c `key_play` | T `test_live`, H |
 | FX/ARP: Antippen = Seite, Ebene erst nach 0,3 s Halten oder mit einer Taste | gebaut, auto | app.c `lay_pend` | H |
-| Audit 2026-11-26 (Bedienung): Locks nur wo sie wirken, LOCKS FULL, Step löschen (Step + REC), Pattern kopieren (ARP + SEL + 11/12), MUTE Q, Tempo in ganzen BPM, SAVE nur gestoppt, MIDI-Note-Off und MIDI im Hauptloop, Panik über die Queue, monophone Tastatur mit Rückkehr zur gehaltenen Taste | gebaut, auto | app.c, tb_engine.c C_PANIC/C_PAT_COPY | T, H |
+| Audit 2026-11-26 (Bedienung): Locks nur wo sie wirken, LOCKS FULL, Step löschen (Step + REC), Pattern kopieren (ARP + SEL + weiße Taste), MUTE Q, Tempo in ganzen BPM, SAVE nur gestoppt, MIDI-Note-Off und MIDI im Hauptloop, Panik über die Queue, monophone Tastatur mit Rückkehr zur gehaltenen Taste | gebaut, auto | app.c, tb_engine.c C_PANIC/C_PAT_COPY | T, H |
 | HOME: Spurübersicht (alle 8 Spuren: Art, Machine, Pegel, Steps, Playhead, Länge, Loop, Mute) | gebaut, auto | app.c `o_home` | H (Screenshot `home.png`/`playing.png`) |
 | SEQ-Seite: Spurlänge, Reset, Pattern-Wechselverhalten; Step-Werte inkl. Gate und Trig-Bedingung am Gerät | gebaut, auto | app.c `q_turn` | H |
 | FM-1-Emulator mit echtem Panel (fm1-base) | gebaut | `make serve-emu` | Playwright-Screenshot (manuell) |

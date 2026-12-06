@@ -81,8 +81,23 @@ EXPORT int tb_w_step(int t, int s, int field)
     default: return 0;
     }
 }
-EXPORT int tb_w_lock_id(int t, int s, int slot) { return T(t)->st[s & 63].lock_id[slot & 3]; }
-EXPORT float tb_w_lock_v(int t, int s, int slot) { return T(t)->st[s & 63].lock_v[slot & 3]; }
+/* a step's locks (the project's lock list): slot 0..3, 255 = none */
+EXPORT int tb_w_lock_id(int t, int s, int slot)
+{
+    uint8_t id[TB_NLOCK];
+    float v[TB_NLOCK];
+    int n = tb_step_locks(&E.prj, E.prj.cur_pat, t & 7, s & 63, id, v);
+    return (slot & 3) < n ? id[slot & 3] : 255;
+}
+EXPORT float tb_w_lock_v(int t, int s, int slot)
+{
+    uint8_t id[TB_NLOCK];
+    float v[TB_NLOCK];
+    int n = tb_step_locks(&E.prj, E.prj.cur_pat, t & 7, s & 63, id, v);
+    return (slot & 3) < n ? v[slot & 3] : 0.0f;
+}
+EXPORT int tb_w_pat_used(int k) { return tb_pattern_used(&E.prj, k & 15); }
+EXPORT int tb_w_pat_next(void) { return E.pat_next; }
 EXPORT int tb_w_curve_n(int c) { return E.prj.curve[c & 1].n; }
 EXPORT float tb_w_curve_t(int c, int p) { return E.prj.curve[c & 1].pt[p & 7].t; }
 EXPORT float tb_w_curve_l(int c, int p) { return E.prj.curve[c & 1].pt[p & 7].lvl; }

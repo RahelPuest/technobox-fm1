@@ -16,9 +16,19 @@
  *                                     c condition (f fill, nf not fill, eN.K the K-th of every N), L lock id:value
  *   end
  *
- * Parsing writes into the engine's staging copy only: a file with an error leaves the project as it was and the
- * parser returns the line number. Numbers are read without libc (no double on the FM-1). */
+ * Parsing reads the file twice: once only to check it (a file with an error leaves the project as it was and the
+ * parser returns the line number), then into the project. Numbers are read without libc (no double on the FM-1).
+ * A pattern without a "pat" section is the default pattern; the writer leaves those out. */
 #include "tb_engine.h"
+
+/* the parse: the project it writes (0 on the checking pass), the machines as they stand (the checking pass has no
+ * project to read them from), the locks counted */
+typedef struct {
+    tb_project_t *p;
+    uint8_t mach[TB_NPAT][TB_NTRK];
+    uint32_t nlock, line;
+    int pat, header, ended;
+} pc_t;
 
 typedef struct { const char *s; uint32_t n; } tok_t;
 
@@ -141,16 +151,17 @@ static int tparam_id(int machine, tok_t t)
     return -1;
 }
 
-static int parse_step(tb_project_t *p, int pat, tok_t *tk, int nt)
+static int parse_step(pc_t *c, int pat, tok_t *tk, int nt)
 {
     int32_t t, s;
-    int i, nl = 0;
-    tb_step_t *st;
-    tb_track_t *tr;
+    int i, nl = 0, machine;
+    tb_step_t dummy, *st;
     if (nt < 3 || !inum(tk[1], &t) || !inum(tk[2], &s) || t < 0 || t >= TB_NTRK || s < 0 || s >= TB_NSTEP)
         return 0;
-    tr = &p->pat[pat].trk[t];
-    st = &tr->st[s];
+    machine = c->mach[pat][t];
+    st = c->p ? &c->p->pat[pat].trk[t].st[s] : &dummy;
+    if (!c->p)
+        dummy.flags = 0;
     for (i = 3; i < nt; i++) {
         tok_t a = tk[i], v;
         int32_t iv;
@@ -227,20 +238,20 @@ static int parse_step(tb_project_t *p, int pat, tok_t *tk, int nt)
                 return 0;
             break;
         case 'L': {
-            uint32_t c = 0;
+            uint32_t cc = 0;
             tok_t id_t, val_t;
             int id;
             float fv;
             char nm[24];
-            while (c < v.n && v.s[c] != ':')
-                c++;
-            if (c >= v.n || nl >= TB_NLOCK)
+            while (cc < v.n && v.s[cc] != ':')
+                cc++;
+            if (cc >= v.n || nl >= TB_NLOCK)
                 return 0;
             id_t.s = v.s;
-            id_t.n = c;
-            val_t.s = v.s + c + 1;
-            val_t.n = v.n - c - 1;
-            id = tparam_id(tr->machine, id_t);
+            id_t.n = cc;
+            val_t.s = v.s + cc + 1;
+            val_t.n = v.n - cc - 1;
+            id = tparam_id(machine, id_t);
             if (id < 0) {
                 if (!name_of(id_t, nm, sizeof nm))
                     return 0;
@@ -248,8 +259,12 @@ static int parse_step(tb_project_t *p, int pat, tok_t *tk, int nt)
             }
             if (id < 0 || !tb_param_desc(id)->lockable || !pvalue(id, val_t, &fv))
                 return 0;
-            st->lock_id[nl] = (uint8_t)id;
-            st->lock_v[nl] = id < TP_COUNT ? tb_tparam_clamp(tr->machine, id, fv) : tb_param_clamp(id, fv);
+            if (c->p) {
+                if (!tb_lock_put(c->p, pat, t, s, id, id < TP_COUNT ? tb_tparam_clamp(machine, id, fv) : tb_param_clamp(id, fv)))
+                    return 0;
+            } else if (++c->nlock > TB_NLOCKS) {
+                return 0; /* more locks than the project holds */
+            }
             nl++;
             break;
         }
@@ -260,146 +275,247 @@ static int parse_step(tb_project_t *p, int pat, tok_t *tk, int nt)
     return 1;
 }
 
-int tb_project_parse(tb_engine_t *e, const char *text, uint32_t len)
+/* one line (without its newline): 0, or its number on an error */
+static int parse_line(pc_t *c, const char *text, uint32_t n)
 {
-    tb_project_t *p = e->stage;
-    uint32_t i = 0, line = 0;
-    int pat = 0, header = 0, ended = 0;
-    e->undo_ok = 0; /* the stage is the undo store too: a parse ends it */
-    tb_project_defaults(p);
-    while (i < len && !ended) {
-        uint32_t b = i;
-        tok_t tk[16];
-        int nt;
-        while (i < len && text[i] != '\n')
-            i++;
-        line++;
-        nt = split(text + b, i - b, tk, 16);
-        i++;
-        if (nt == 0)
-            continue;
-        if (!header) {
-            int32_t v;
-            if (nt != 2 || !tok_eq(tk[0], "TECHNOBOX-PROJECT") || !inum(tk[1], &v) || v < 1 || v > TB_PROJECT_VERSION)
-                return (int)line;
-            header = 1;
-            continue;
-        }
-        if (tok_eq(tk[0], "end")) {
-            ended = 1;
-        } else if (tok_eq(tk[0], "g")) {
-            char nm[24];
-            int id;
-            float v;
-            if (nt != 3 || !name_of(tk[1], nm, sizeof nm) || (id = tb_param_by_name(nm)) < TB_G0 || !pvalue(id, tk[2], &v))
-                return (int)line;
-            p->g[id - TB_G0] = tb_param_clamp(id, v);
-        } else if (tok_eq(tk[0], "pat") || tok_eq(tk[0], "cur")) {
-            int32_t k;
-            if (nt != 2 || !inum(tk[1], &k) || k < 0 || k >= TB_NPAT)
-                return (int)line;
-            if (tk[0].s[0] == 'p')
-                pat = (int)k;
-            else
-                p->cur_pat = (uint8_t)k;
-        } else if (tok_eq(tk[0], "mute")) {
-            int32_t t, v;
-            if (nt != 3 || !inum(tk[1], &t) || !inum(tk[2], &v) || t < 0 || t >= TB_NTRK || v < 0 || v > 1)
-                return (int)line;
-            p->mute[t] = (uint8_t)v;
-        } else if (tok_eq(tk[0], "trk")) {
-            int32_t t, ln, rb;
-            char nm[24];
-            int m, k;
-            tb_track_t *tr;
-            if ((nt != 5 && nt != 6) || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK || !name_of(tk[2], nm, sizeof nm) ||
-                (m = tb_machine_by_name(nm)) < 0 || !inum(tk[3], &ln) || ln < 1 || ln > TB_NSTEP || !inum(tk[4], &rb) ||
-                rb < 0 || rb > 16 || (nt == 6 && !tok_eq(tk[5], "r")))
-                return (int)line;
-            /* the kick takes a kick machine, the RUMBLE lane none, the machine tracks any other */
-            if ((t == TRK_KICK) != (tb_machine_desc(m)->kind == MK_KICK) || (t == TRK_RUMBLE && m != M_NONE))
-                return (int)line;
-            tr = &p->pat[pat].trk[t];
-            if (tr->machine != (uint8_t)m) {
-                float mn, mx, df;
-                uint8_t cv;
-                tr->machine = (uint8_t)m;
-                for (k = TP_M0; k <= TP_M7; k++) {
-                    tb_tparam_range(m, k, &mn, &mx, &df, &cv);
-                    tr->p[k] = df;
-                }
-            }
-            tr->len = (uint8_t)ln;
-            tr->reset_bars = (uint8_t)rb;
-            tr->flags = (uint8_t)(nt == 6 ? TF_RESET_ON_SWITCH : 0);
-        } else if (tok_eq(tk[0], "tp")) {
-            int32_t t;
-            int id;
-            float v;
-            if (nt != 4 || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK)
-                return (int)line;
-            id = tparam_id(p->pat[pat].trk[t].machine, tk[2]);
-            if (id < 0 || !num(tk[3], &v) || !(v == v))
-                return (int)line;
-            p->pat[pat].trk[t].p[id] = tb_tparam_clamp(p->pat[pat].trk[t].machine, id, v);
-        } else if (tok_eq(tk[0], "st")) {
-            if (!parse_step(p, pat, tk, nt))
-                return (int)line;
-        } else if (tok_eq(tk[0], "curve")) {
-            int32_t c, n;
-            int k;
-            tb_curve_t cu;
-            if (nt < 3 || !inum(tk[1], &c) || c < 0 || c > 1 || !inum(tk[2], &n) || n < 1 || n > TB_SH_NPT || nt != 3 + n)
-                return (int)line;
-            cu.n = (uint8_t)n;
-            for (k = 0; k < n; k++) {
-                tok_t a = tk[3 + k], x, y;
-                uint32_t c1 = 0, c2;
-                float fx, fy;
-                while (c1 < a.n && a.s[c1] != ':')
-                    c1++;
-                c2 = c1 + 1;
-                while (c2 < a.n && a.s[c2] != ':')
-                    c2++;
-                if (c2 + 2 != a.n)
-                    return (int)line;
-                x.s = a.s;
-                x.n = c1;
-                y.s = a.s + c1 + 1;
-                y.n = c2 - c1 - 1;
-                if (!num(x, &fx) || !num(y, &fy) || fx < 0.0f || fx > 1.0f || fy < 0.0f || fy > 1.0f)
-                    return (int)line;
-                cu.pt[k].t = fx;
-                cu.pt[k].lvl = fy;
-                switch (a.s[a.n - 1]) {
-                case 'L': cu.pt[k].seg = SEG_LIN; break;
-                case 'S': cu.pt[k].seg = SEG_SMOOTH; break;
-                case 'H': cu.pt[k].seg = SEG_HOLD; break;
-                default: return (int)line;
-                }
-            }
-            tb_curve_fix(&cu);
-            p->curve[c] = cu;
-        } else {
-            return (int)line;
-        }
+    tb_project_t *p = c->p;
+    tok_t tk[16];
+    int nt;
+    c->line++;
+    if (c->ended)
+        return 0;
+    nt = split(text, n, tk, 16);
+    if (nt == 0)
+        return 0;
+    if (!c->header) {
+        int32_t v;
+        if (nt != 2 || !tok_eq(tk[0], "TECHNOBOX-PROJECT") || !inum(tk[1], &v) || v < 1 || v > TB_PROJECT_VERSION)
+            return (int)c->line;
+        c->header = 1;
+        return 0;
     }
-    if (!header)
-        return (int)(line ? line : 1);
-    p->version = TB_PROJECT_VERSION;
+    if (tok_eq(tk[0], "end")) {
+        c->ended = 1;
+    } else if (tok_eq(tk[0], "g")) {
+        char nm[24];
+        int id;
+        float v;
+        if (nt != 3 || !name_of(tk[1], nm, sizeof nm) || (id = tb_param_by_name(nm)) < TB_G0 || !pvalue(id, tk[2], &v))
+            return (int)c->line;
+        if (p)
+            p->g[id - TB_G0] = tb_param_clamp(id, v);
+    } else if (tok_eq(tk[0], "pat") || tok_eq(tk[0], "cur")) {
+        int32_t k;
+        if (nt != 2 || !inum(tk[1], &k) || k < 0 || k >= TB_NPAT)
+            return (int)c->line;
+        if (tk[0].s[0] == 'p')
+            c->pat = (int)k;
+        else if (p)
+            p->cur_pat = (uint8_t)k;
+    } else if (tok_eq(tk[0], "mute")) {
+        int32_t t, v;
+        if (nt != 3 || !inum(tk[1], &t) || !inum(tk[2], &v) || t < 0 || t >= TB_NTRK || v < 0 || v > 1)
+            return (int)c->line;
+        if (p)
+            p->mute[t] = (uint8_t)v;
+    } else if (tok_eq(tk[0], "trk")) {
+        int32_t t, ln, rb;
+        char nm[24];
+        int m, k;
+        tb_track_t *tr;
+        if ((nt != 5 && nt != 6) || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK || !name_of(tk[2], nm, sizeof nm) ||
+            (m = tb_machine_by_name(nm)) < 0 || !inum(tk[3], &ln) || ln < 1 || ln > TB_NSTEP || !inum(tk[4], &rb) ||
+            rb < 0 || rb > 16 || (nt == 6 && !tok_eq(tk[5], "r")))
+            return (int)c->line;
+        /* the kick takes a kick machine, the RUMBLE lane none, the machine tracks any other */
+        if ((t == TRK_KICK) != (tb_machine_desc(m)->kind == MK_KICK) || (t == TRK_RUMBLE && m != M_NONE))
+            return (int)c->line;
+        c->mach[c->pat][t] = (uint8_t)m;
+        if (!p)
+            return 0;
+        tr = &p->pat[c->pat].trk[t];
+        if (tr->machine != (uint8_t)m) {
+            float mn, mx, df;
+            uint8_t cv;
+            tr->machine = (uint8_t)m;
+            for (k = TP_M0; k <= TP_M7; k++) {
+                tb_tparam_range(m, k, &mn, &mx, &df, &cv);
+                tr->p[k] = df;
+            }
+        }
+        tr->len = (uint8_t)ln;
+        tr->reset_bars = (uint8_t)rb;
+        tr->flags = (uint8_t)(nt == 6 ? TF_RESET_ON_SWITCH : 0);
+    } else if (tok_eq(tk[0], "tp")) {
+        int32_t t;
+        int id;
+        float v;
+        if (nt != 4 || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK)
+            return (int)c->line;
+        id = tparam_id(c->mach[c->pat][t], tk[2]);
+        if (id < 0 || !num(tk[3], &v) || !(v == v))
+            return (int)c->line;
+        if (p)
+            p->pat[c->pat].trk[t].p[id] = tb_tparam_clamp(c->mach[c->pat][t], id, v);
+    } else if (tok_eq(tk[0], "st")) {
+        if (!parse_step(c, c->pat, tk, nt))
+            return (int)c->line;
+    } else if (tok_eq(tk[0], "curve")) {
+        int32_t ci, n;
+        int k;
+        tb_curve_t cu;
+        if (nt < 3 || !inum(tk[1], &ci) || ci < 0 || ci > 1 || !inum(tk[2], &n) || n < 1 || n > TB_SH_NPT || nt != 3 + n)
+            return (int)c->line;
+        cu.n = (uint8_t)n;
+        for (k = 0; k < n; k++) {
+            tok_t a = tk[3 + k], x, y;
+            uint32_t c1 = 0, c2;
+            float fx, fy;
+            while (c1 < a.n && a.s[c1] != ':')
+                c1++;
+            c2 = c1 + 1;
+            while (c2 < a.n && a.s[c2] != ':')
+                c2++;
+            if (c2 + 2 != a.n)
+                return (int)c->line;
+            x.s = a.s;
+            x.n = c1;
+            y.s = a.s + c1 + 1;
+            y.n = c2 - c1 - 1;
+            if (!num(x, &fx) || !num(y, &fy) || fx < 0.0f || fx > 1.0f || fy < 0.0f || fy > 1.0f)
+                return (int)c->line;
+            cu.pt[k].t = fx;
+            cu.pt[k].lvl = fy;
+            switch (a.s[a.n - 1]) {
+            case 'L': cu.pt[k].seg = SEG_LIN; break;
+            case 'S': cu.pt[k].seg = SEG_SMOOTH; break;
+            case 'H': cu.pt[k].seg = SEG_HOLD; break;
+            default: return (int)c->line;
+            }
+        }
+        tb_curve_fix(&cu);
+        if (p)
+            p->curve[ci] = cu;
+    } else {
+        return (int)c->line;
+    }
     return 0;
 }
 
+static int parse_end(pc_t *c)
+{
+    if (!c->header)
+        return (int)(c->line ? c->line : 1);
+    if (c->p)
+        c->p->version = TB_PROJECT_VERSION;
+    return 0;
+}
+
+static int parse_pass(pc_t *c, const char *text, uint32_t len)
+{
+    uint32_t i = 0;
+    int err;
+    while (i < len && !c->ended) {
+        uint32_t b = i;
+        while (i < len && text[i] != '\n')
+            i++;
+        if ((err = parse_line(c, text + b, i - b)) != 0)
+            return err;
+        i++;
+    }
+    return parse_end(c);
+}
+
+static void pc_init(pc_t *c, tb_project_t *p)
+{
+    int k, t;
+    c->p = p;
+    c->nlock = c->line = 0;
+    c->pat = c->header = c->ended = 0;
+    for (k = 0; k < TB_NPAT; k++)
+        for (t = 0; t < TB_NTRK; t++)
+            c->mach[k][t] = tb_default_machine(t);
+}
+
+/* the same from chunks (the FM-1's store objects): a line may run across two; buf holds a chunk and a line's start */
+static int chunk_pass(pc_t *c, tb_chunk_fn get, void *ctx, char *buf, uint32_t chunk)
+{
+    uint32_t have = 0, k = 0;
+    int err, done = 0;
+    while (!done && !c->ended) {
+        int r = get(ctx, k++, buf + have, chunk);
+        uint32_t i = 0, b = 0;
+        if (r < 0)
+            r = 0;
+        have += (uint32_t)r;
+        done = (uint32_t)r < chunk;
+        for (; i < have && !c->ended; i++)
+            if (buf[i] == '\n') {
+                if ((err = parse_line(c, buf + b, i - b)) != 0)
+                    return err;
+                b = i + 1;
+            }
+        if (done && b < have && !c->ended) { /* the last line, without its newline */
+            if ((err = parse_line(c, buf + b, have - b)) != 0)
+                return err;
+            b = have;
+        }
+        if (have - b > TB_LINE_MAX)
+            return (int)c->line + 1; /* a line longer than any the writer makes */
+        for (i = 0; b + i < have; i++)
+            buf[i] = buf[b + i];
+        have -= b;
+    }
+    return parse_end(c);
+}
+
+int tb_project_parse_chunks(tb_engine_t *e, tb_chunk_fn get, void *ctx, char *buf, uint32_t chunk)
+{
+    pc_t c;
+    int err;
+    pc_init(&c, 0);
+    err = chunk_pass(&c, get, ctx, buf, chunk);
+    if (err)
+        return err;
+    e->undo_ok = 0;
+    tb_project_defaults(&e->prj);
+    pc_init(&c, &e->prj);
+    return chunk_pass(&c, get, ctx, buf, chunk);
+}
+
+int tb_project_parse(tb_engine_t *e, const char *text, uint32_t len)
+{
+    pc_t c;
+    int err;
+    pc_init(&c, 0);
+    err = parse_pass(&c, text, len); /* checked whole first: an error changes nothing */
+    if (err)
+        return err;
+    e->undo_ok = 0;
+    tb_project_defaults(&e->prj);
+    pc_init(&c, &e->prj);
+    return parse_pass(&c, text, len);
+}
+
+
+
 /* ------------------------------------------------------------------ write --- */
-typedef struct { char *b; uint32_t n, cap; int over; } wr_t;
+typedef struct { char *b; uint32_t n, cap, total; int over; tb_flush_fn flush; void *ctx; } wr_t;
 static void w_s(wr_t *w, const char *s)
 {
-    while (*s) {
-        if (w->n + 1 >= w->cap) {
+    while (*s && !w->over) {
+        if (w->flush && w->n >= w->cap) { /* a full chunk out */
+            if (w->flush(w->ctx, w->b, w->n) != 0)
+                w->over = 1;
+            w->n = 0;
+            continue;
+        }
+        if (!w->flush && w->n + 1 >= w->cap) {
             w->over = 1;
             return;
         }
         w->b[w->n++] = *s++;
+        w->total++;
     }
 }
 static void w_i(wr_t *w, int32_t v)
@@ -468,23 +584,42 @@ static void w_pval(wr_t *w, int id, float v)
     }
     w_f(w, v);
 }
-static int step_plain(const tb_step_t *s)
+static int step_plain(const tb_project_t *p, int pat, int t, int st)
 {
-    int i;
+    const tb_step_t *s = &p->pat[pat].trk[t].st[st];
+    uint8_t id[TB_NLOCK];
+    float v[TB_NLOCK];
     if (s->flags || s->note != 36 || s->gate != 50 || s->ratchet != 1 || s->micro || s->cond)
         return 0;
-    for (i = 0; i < TB_NLOCK; i++)
-        if (s->lock_id[i] != 0xFF)
-            return 0;
-    return 1;
+    return tb_step_locks(p, pat, t, st, id, v) == 0;
 }
 
+static uint32_t write_all(wr_t *wr, const tb_project_t *p);
 uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap)
 {
-    wr_t w = {buf, 0, cap, 0};
-    int i, k, t, s;
+    wr_t w = {buf, 0, cap, 0, 0, 0, 0};
+    uint32_t n;
     if (!cap)
         return 0;
+    n = write_all(&w, p);
+    if (n)
+        buf[w.n] = 0;
+    return n;
+}
+uint32_t tb_project_write_chunks(const tb_project_t *p, char *buf, uint32_t chunk, tb_flush_fn flush, void *ctx)
+{
+    wr_t w = {buf, 0, chunk, 0, 0, flush, ctx};
+    uint32_t n = write_all(&w, p);
+    if (n && w.n && flush(ctx, buf, w.n) != 0)
+        return 0;
+    if (n && w.n == chunk && flush(ctx, "\n", 1) != 0) /* it ended on a chunk's end: one short chunk marks the end */
+        return 0;
+    return n;
+}
+static uint32_t write_all(wr_t *wr, const tb_project_t *p)
+{
+    wr_t w = *wr;
+    int i, k, t, s;
     w_s(&w, "TECHNOBOX-PROJECT ");
     w_i(&w, TB_PROJECT_VERSION);
     w_s(&w, "\n");
@@ -521,6 +656,8 @@ uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap)
             w_s(&w, " 1\n");
         }
     for (k = 0; k < TB_NPAT; k++) {
+        if (k && k != p->cur_pat && !tb_pattern_used(p, k))
+            continue; /* the default pattern: left out */
         w_s(&w, "pat ");
         w_i(&w, k);
         w_s(&w, "\n");
@@ -551,8 +688,12 @@ uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap)
             }
             for (s = 0; s < TB_NSTEP; s++) {
                 const tb_step_t *st = &tr->st[s];
-                if (step_plain(st))
+                uint8_t lid[TB_NLOCK];
+                float lv[TB_NLOCK];
+                int nl;
+                if (step_plain(p, k, t, s))
                     continue;
+                nl = tb_step_locks(p, k, t, s, lid, lv);
                 w_s(&w, "st ");
                 w_i(&w, t);
                 w_s(&w, " ");
@@ -592,22 +733,20 @@ uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap)
                     w_s(&w, ".");
                     w_i(&w, st->cond_k);
                 }
-                for (i = 0; i < TB_NLOCK; i++) {
-                    int id = st->lock_id[i];
-                    if (id == 0xFF || !tb_param_desc(id))
+                for (i = 0; i < nl; i++) {
+                    int id = lid[i];
+                    if (!tb_param_desc(id))
                         continue;
                     w_s(&w, " L=");
                     w_s(&w, tb_param_desc(id)->name);
                     w_s(&w, ":");
-                    w_pval(&w, id, st->lock_v[i]);
+                    w_pval(&w, id, lv[i]);
                 }
                 w_s(&w, "\n");
             }
         }
     }
     w_s(&w, "end\n");
-    if (w.over)
-        return 0;
-    buf[w.n] = 0;
-    return w.n;
+    *wr = w;
+    return w.over ? 0 : w.total;
 }

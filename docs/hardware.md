@@ -55,6 +55,8 @@ einer proprietären `libfm1_engine.a` (docs/references.md) und wird nicht verwen
 ## Gemessen an unserem Build (Device-Paket, nicht am Gerät)
 
 `firmware/technobox/build/technobox.fwsc`, 614 938 B, Identität **FM-1_8700**:
+Stand 0.3.0 (16 Patterns, Projekt in 16 Flash-Objekten ab 0x97000 je 0x2000, FX-Delay-Puffer in `.bss`): Image 223 448 B; RAM-Code 4 964 / 32 768 B; `.data+.bss` 81 980 / 98 304 B; **Pool 325 464 / 344 064 B**.
+
 Stand 0.2.0 (TONIC-Bildschirm): Image 180 092 B; RAM-Code 4 964 / 32 768 B; `.data+.bss` 86 224 / 98 304 B; **Pool 297 728 / 344 064 B** (Canvas auf 240 × 64 verkleinert wie bei TONIC; das 1-Bit-Bild belegt 7,2 KB Pool + 1,8 KB `.bss`).
 Stand nach dem Rumble-Audit (2026-11-27): Image 190 396 B; `.data+.bss` 86 816 / 98 304 B; **Pool 320 604 / 344 064 B**
 (+22 KB: das Rumble-Delay reicht jetzt 1 s statt 750 ms).

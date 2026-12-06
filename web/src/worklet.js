@@ -102,11 +102,16 @@ class TechnoboxProcessor extends AudioWorkletProcessor {
     for (let i = Math.max(this.lastLog, nlog - 32); i < nlog; i++)
       log.push([x.tb_w_log(i, 0), x.tb_w_log(i, 1), x.tb_w_log(i, 2), x.tb_w_log(i, 3), x.tb_w_log(i, 4), x.tb_w_log(i, 5)]);
     this.lastLog = nlog;
+    if (!this.usedTick || ++this.usedTick > 15) { // which patterns hold something (twice a second)
+      this.usedTick = 1;
+      this.patUsed = 0;
+      for (let k = 0; k < 16; k++) if (x.tb_w_pat_used(k)) this.patUsed |= 1 << k;
+    }
     return { type: 'state', playing: x.tb_w_playing(), step: x.tb_w_cur_step(), now: x.tb_w_now(), pos, mute, pend,
       ab: x.tb_w_ab(), abPend: x.tb_w_ab_pending(), loadPend: x.tb_w_load_pending(), peak: [x.tb_w_peak(0), x.tb_w_peak(1)],
       rIn: x.tb_w_rumble_in(), rOut: x.tb_w_rumble_out(), shGain: x.tb_w_shaper_gain(), shLevel: x.tb_w_shaper_level(),
       nan: x.tb_w_nan(), log, meter, loop, pi, piPend, snap: x.tb_w_snap_valid(), recallPend: x.tb_w_recall_pending(),
-      patPend: x.tb_w_pat_pending(), pat: x.tb_w_cur_pat(), macro: x.tb_w_macro(), fill: x.tb_w_fill() };
+      patPend: x.tb_w_pat_pending(), pat: x.tb_w_cur_pat(), patUsed: this.patUsed, macro: x.tb_w_macro(), fill: x.tb_w_fill() };
   }
 
   process(inputs, outputs) {

@@ -2,8 +2,8 @@
  * Copyright (C) 2026 TECHNOBOX contributors */
 #include "tb_engine.h"
 
-static tb_project_t g_stage; /* one engine per program: the staging copy and the snapshot (on the FM-1 in .bss) */
-static tb_snap_t g_snap;
+static tb_snap_t g_snap, g_undo; /* one engine per program: the snapshot, the undo and the FX delay's line */
+static int16_t g_fx[TB_FX_MAX];  /* (on the FM-1 in .bss) */
 
 static void e_zero(void *p, uint32_t n)
 {
@@ -22,15 +22,119 @@ static void e_copy(void *d, const void *s, uint32_t n)
 /* ---------------------------------------------------------------- project --- */
 static void step_clear(tb_step_t *s)
 {
-    int i;
     e_zero(s, sizeof *s);
     s->note = 36;
     s->gate = 50;
     s->ratchet = 1;
-    for (i = 0; i < TB_NLOCK; i++) {
-        s->lock_id[i] = 0xFF;
-        s->lock_v[i] = 0.0f;
+}
+
+/* ------------------------------------------------------------------ locks --- */
+/* the first lock at or after (key, id) */
+static int lk_lower(const tb_project_t *p, int key, int id)
+{
+    int lo = 0, hi = p->nlock;
+    int32_t k = key << 8 | id;
+    while (lo < hi) {
+        int mid = (lo + hi) >> 1;
+        if (((int32_t)p->lock[mid].key << 8 | p->lock[mid].id) < k)
+            lo = mid + 1;
+        else
+            hi = mid;
     }
+    return lo;
+}
+static void lk_remove(tb_project_t *p, int a, int b) /* [a, b) */
+{
+    int i, n = b - a;
+    if (n <= 0)
+        return;
+    for (i = a; i + n < p->nlock; i++)
+        p->lock[i] = p->lock[i + n];
+    p->nlock = (uint16_t)(p->nlock - n);
+}
+static int lk_open(tb_project_t *p, int at, int n) /* room for n at at; returns how many fit */
+{
+    int i;
+    if (n > TB_NLOCKS - p->nlock)
+        n = TB_NLOCKS - p->nlock;
+    if (n <= 0)
+        return 0;
+    for (i = p->nlock - 1; i >= at; i--)
+        p->lock[i + n] = p->lock[i];
+    p->nlock = (uint16_t)(p->nlock + n);
+    return n;
+}
+int tb_step_locks(const tb_project_t *p, int pat, int trk, int step, uint8_t *id, float *v)
+{
+    int key = tb_lock_key(pat, trk, step), i = lk_lower(p, key, 0), n = 0;
+    for (; i < p->nlock && p->lock[i].key == key && n < TB_NLOCK; i++, n++) {
+        id[n] = p->lock[i].id;
+        v[n] = p->lock[i].v;
+    }
+    return n;
+}
+int tb_lock_get(const tb_project_t *p, int pat, int trk, int step, int id, float *v)
+{
+    int key = tb_lock_key(pat, trk, step), i = lk_lower(p, key, id);
+    if (i < p->nlock && p->lock[i].key == key && p->lock[i].id == id) {
+        *v = p->lock[i].v;
+        return 1;
+    }
+    return 0;
+}
+int tb_lock_put(tb_project_t *p, int pat, int trk, int step, int id, float v)
+{
+    int key = tb_lock_key(pat, trk, step), i = lk_lower(p, key, id), a = lk_lower(p, key, 0), b = lk_lower(p, key + 1, 0);
+    if (i < p->nlock && p->lock[i].key == key && p->lock[i].id == id) {
+        p->lock[i].v = v;
+        return 1;
+    }
+    if (b - a >= TB_NLOCK || !lk_open(p, i, 1))
+        return 0;
+    p->lock[i].key = (uint16_t)key;
+    p->lock[i].id = (uint8_t)id;
+    p->lock[i].pad = 0;
+    p->lock[i].v = v;
+    return 1;
+}
+void tb_lock_del(tb_project_t *p, int pat, int trk, int step, int id)
+{
+    int key = tb_lock_key(pat, trk, step);
+    if (id < 0) {
+        lk_remove(p, lk_lower(p, key, 0), lk_lower(p, key + 1, 0));
+    } else {
+        int i = lk_lower(p, key, id);
+        if (i < p->nlock && p->lock[i].key == key && p->lock[i].id == id)
+            lk_remove(p, i, i + 1);
+    }
+}
+static void pat_range(const tb_project_t *p, int pat, int *a, int *b)
+{
+    *a = lk_lower(p, pat << 9, 0);
+    *b = lk_lower(p, (pat + 1) << 9, 0);
+}
+/* a pattern's locks replaced by a kept set (keys of pattern 0) */
+static void lk_restore(tb_project_t *p, int pat, const tb_lock_t *l, int n)
+{
+    int a, b, i;
+    pat_range(p, pat, &a, &b);
+    lk_remove(p, a, b);
+    n = lk_open(p, a, n);
+    for (i = 0; i < n; i++) {
+        p->lock[a + i] = l[i];
+        p->lock[a + i].key = (uint16_t)(l[i].key | pat << 9);
+    }
+}
+/* a pattern's locks into a kept set (as many as it holds) */
+static uint16_t lk_keep(const tb_project_t *p, int pat, tb_lock_t *l)
+{
+    int a, b, i;
+    pat_range(p, pat, &a, &b);
+    for (i = 0; i < b - a && i < TB_SNAP_LOCKS; i++) {
+        l[i] = p->lock[a + i];
+        l[i].key &= 0x1FF;
+    }
+    return (uint16_t)i;
 }
 
 static void track_machine_defaults(tb_track_t *t, int machine)
@@ -70,6 +174,7 @@ void tb_project_defaults(tb_project_t *p)
         p->g[i] = tb_param_desc(TB_G0 + i)->def;
     tb_curve_preset(&p->curve[0], SHP_DUCK, 1.0f, 0.04f, 0.55f);
     tb_curve_preset(&p->curve[1], SHP_DOUBLE, 0, 0, 0);
+    p->nlock = 0;
     for (k = 0; k < TB_NPAT; k++)
         for (i = 0; i < TB_NTRK; i++) {
             track_defaults(&p->pat[k].trk[i], KIT[i]);
@@ -77,6 +182,35 @@ void tb_project_defaults(tb_project_t *p)
                 p->pat[k].trk[i].p[TP_SEND] = 0.6f;
         }
 }
+
+/* a pattern in use: trigs, locks, or a track not as the default pattern has it */
+int tb_pattern_used(const tb_project_t *p, int pat)
+{
+    int t, i, a, b;
+    pat_range(p, pat, &a, &b);
+    if (b > a)
+        return 1;
+    for (t = 0; t < TB_NTRK; t++) {
+        const tb_track_t *tr = &p->pat[pat].trk[t];
+        tb_track_t d;
+        e_zero(&d, sizeof d); /* (the track FX parameters: 0, as tb_project_defaults leaves them) */
+        track_defaults(&d, KIT[t]);
+        if (t == TRK_KICK)
+            d.p[TP_SEND] = 0.6f;
+        if (tr->machine != d.machine || tr->len != d.len || tr->reset_bars != d.reset_bars || tr->flags != d.flags)
+            return 1;
+        for (i = 0; i < TP_COUNT; i++)
+            if (tr->p[i] != d.p[i])
+                return 1;
+        for (i = 0; i < TB_NSTEP; i++) {
+            const tb_step_t *s = &tr->st[i];
+            if (s->flags || s->note != 36 || s->gate != 50 || s->ratchet != 1 || s->micro || s->cond)
+                return 1;
+        }
+    }
+    return 0;
+}
+uint8_t tb_default_machine(int t) { return KIT[t & 7]; }
 
 /* ------------------------------------------------------------------ setup --- */
 static void rt_reset(tb_engine_t *e)
@@ -131,9 +265,11 @@ void tb_engine_init(tb_engine_t *e, float sr)
         sr = (float)TB_SR_MAX;
     e->sr = sr;
     e->inv_sr = 1.0f / sr;
-    e->stage = &g_stage;
+    e->fx = g_fx;
     e->snap = &g_snap;
     e->snap->valid = 0;
+    e->undo = &g_undo;
+    e->undo->valid = 0;
     e->undo_ok = 0;
     e->hum = 0x2545F491u;
     tb_project_defaults(&e->prj);
@@ -161,7 +297,7 @@ void tb_engine_panic(tb_engine_t *e)
     tb_rumble_clear(&e->rumble);
     for (t = 0; t < TB_NVOICE; t++)
         tb_voice_panic(&e->voice[t]);
-    e_zero(e->fx, sizeof e->fx);
+    e_zero(e->fx, sizeof g_fx);
     e->nev = 0;
 }
 
@@ -444,7 +580,6 @@ static void take_snap(tb_engine_t *e);
 static void apply_load(tb_engine_t *e)
 {
     int t, i;
-    e_copy(&e->prj, e->stage, sizeof e->prj);
     sync_machines(e);
     for (t = 0; t < TB_NTRK; t++)
         for (i = 0; i < TB_NLOCK; i++)
@@ -466,6 +601,7 @@ static void take_snap(tb_engine_t *e)
 {
     tb_snap_t *s = e->snap;
     e_copy(&s->pat, &e->prj.pat[e->prj.cur_pat], sizeof s->pat);
+    s->nlock = lk_keep(&e->prj, e->prj.cur_pat, s->lock);
     e_copy(s->g, e->prj.g, sizeof s->g);
     e_copy(s->curve, e->prj.curve, sizeof s->curve);
     e_copy(s->mute, e->prj.mute, sizeof s->mute);
@@ -484,6 +620,7 @@ static void apply_recall(tb_engine_t *e)
     for (i = 0; i < sizeof LIVE_G; i++)
         keep[i] = e->prj.g[LIVE_G[i]];
     e_copy(&e->prj.pat[s->pat_idx], &s->pat, sizeof s->pat); /* into the pattern it came from, which plays */
+    lk_restore(&e->prj, s->pat_idx, s->lock, s->nlock);
     e->prj.cur_pat = e->pat_next = s->pat_idx;
     e->pat_pend = 0;
     e_copy(e->prj.g, s->g, sizeof s->g);
@@ -604,46 +741,31 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         case SFLD_COND: st->cond = (uint8_t)(iv < 0 ? 0 : iv > CND_PROB ? CND_PROB : iv); break;
         case SFLD_COND_N: st->cond_n = (uint8_t)(iv < 1 ? 1 : iv > 16 ? 16 : iv); break;
         case SFLD_COND_K: st->cond_k = (uint8_t)(iv < 1 ? 1 : iv > 16 ? 16 : iv); break;
-        case SFLD_CLEAR: step_clear(st); break;
+        case SFLD_CLEAR:
+            step_clear(st);
+            tb_lock_del(&e->prj, e->prj.cur_pat, c->a, s, -1);
+            break;
         default: break;
         }
         break;
     }
     case C_LOCK: {
-        int s = c->b & 63, id = c->b >> 6, i, slot = -1;
-        tb_step_t *st;
+        int st = c->b & 63, id = c->b >> 6;
         const tb_param_desc_t *d = tb_param_desc(id);
         if (c->a >= TB_NTRK || !d || !d->lockable)
             break;
-        st = &trk(e, c->a)->st[s];
-        for (i = 0; i < TB_NLOCK; i++)
-            if (st->lock_id[i] == (uint8_t)id)
-                slot = i;
-        if (!(c->v == c->v)) { /* NaN: clear */
-            if (slot >= 0)
-                st->lock_id[slot] = 0xFF;
-            break;
-        }
-        for (i = 0; i < TB_NLOCK && slot < 0; i++)
-            if (st->lock_id[i] == 0xFF)
-                slot = i;
-        if (slot < 0)
-            break; /* all four in use */
-        st->lock_id[slot] = (uint8_t)id;
-        st->lock_v[slot] = id < TP_COUNT ? tb_tparam_clamp(trk(e, c->a)->machine, id, c->v) : tb_param_clamp(id, c->v);
+        if (!(c->v == c->v)) /* NaN: clear */
+            tb_lock_del(&e->prj, e->prj.cur_pat, c->a, st, id);
+        else /* (all four in use, or the list full: nothing) */
+            tb_lock_put(&e->prj, e->prj.cur_pat, c->a, st, id,
+                        id < TP_COUNT ? tb_tparam_clamp(trk(e, c->a)->machine, id, c->v) : tb_param_clamp(id, c->v));
         break;
     }
-    case C_LOCK_CLEAR: {
-        int i;
-        tb_step_t *st;
+    case C_LOCK_CLEAR:
         if (c->a >= TB_NTRK || c->b >= TB_NSTEP)
             break;
-        st = &trk(e, c->a)->st[c->b];
-        for (i = 0; i < TB_NLOCK; i++)
-            if (c->v < 0.0f || st->lock_id[i] == (uint8_t)tb_floori(c->v + 0.5f))
-                st->lock_id[i] = 0xFF;
+        tb_lock_del(&e->prj, e->prj.cur_pat, c->a, c->b, c->v < 0.0f ? -1 : tb_floori(c->v + 0.5f));
         break;
-    }
     case C_PLAY:
         if (!e->playing) {
             e->playing = 1;
@@ -767,9 +889,32 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
     case C_PANIC:
         tb_engine_panic(e);
         break;
-    case C_PAT_COPY: /* the pattern playing into pattern b (the other one: A to B, B to A) */
-        if (c->b < TB_NPAT && c->b != e->prj.cur_pat)
-            e_copy(&e->prj.pat[c->b], &e->prj.pat[e->prj.cur_pat], sizeof(tb_pattern_t));
+    case C_PAT_COPY: /* the pattern playing into pattern b, its locks too */
+        if (c->b < TB_NPAT && c->b != e->prj.cur_pat) {
+            int to = c->b, from = e->prj.cur_pat, a, b, d, n, i;
+            e_copy(&e->prj.pat[to], &e->prj.pat[from], sizeof(tb_pattern_t));
+            pat_range(&e->prj, to, &a, &b);
+            lk_remove(&e->prj, a, b);
+            d = a; /* where pattern b's locks go */
+            pat_range(&e->prj, from, &a, &b);
+            n = lk_open(&e->prj, d, b - a);
+            if (d <= a)
+                a += n;
+            for (i = 0; i < n; i++) {
+                e->prj.lock[d + i] = e->prj.lock[a + i];
+                e->prj.lock[d + i].key = (uint16_t)((e->prj.lock[a + i].key & 0x1FF) | to << 9);
+            }
+        }
+        break;
+    case C_PAT_CLEAR: /* a pattern's steps and locks (its sounds, lengths and settings stay) */
+        if (c->b < TB_NPAT) {
+            int t, i, a, b;
+            for (t = 0; t < TB_NTRK; t++)
+                for (i = 0; i < TB_NSTEP; i++)
+                    step_clear(&e->prj.pat[c->b].trk[t].st[i]);
+            pat_range(&e->prj, c->b, &a, &b);
+            lk_remove(&e->prj, a, b);
+        }
         break;
     case C_NOTE_OFF:
         if (c->a >= 2 && c->a < TB_NTRK && e->rt[c->a].live_note == (c->b & 127u))
@@ -805,37 +950,86 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         take_snap(e);
         log_ev(e, e->now, e->cur_step, LG_SNAP, 0, 0, 0);
         break;
-    case C_UNDO_MARK:
+    case C_UNDO_MARK: /* the playing pattern (with its locks), the globals and the curves kept */
         if (!e->load_pending) {
-            e_copy(e->stage, &e->prj, sizeof e->prj);
+            tb_snap_t *u = e->undo;
+            u->pat_idx = e->prj.cur_pat;
+            e_copy(&u->pat, &e->prj.pat[u->pat_idx], sizeof u->pat);
+            u->nlock = lk_keep(&e->prj, u->pat_idx, u->lock);
+            e_copy(u->g, e->prj.g, sizeof u->g);
+            e_copy(u->curve, e->prj.curve, sizeof u->curve);
+            u->valid = 1;
             e->undo_ok = 1;
         }
         break;
     case C_UNDO:
         if (e->undo_ok && !e->load_pending) {
-            /* swap the project and the kept one (so a second undo goes forward again) */
+            /* swap the kept state and the project's (so a second undo goes forward again) */
+            tb_snap_t *u = e->undo;
             float keep[sizeof LIVE_G];
-            uint8_t mute[TB_NTRK], cur = e->prj.cur_pat;
+            int pat = u->pat_idx, a, b, n1, n2, m, k;
             unsigned i;
-            char *a = (char *)&e->prj, *b = (char *)e->stage;
             for (i = 0; i < sizeof LIVE_G; i++)
                 keep[i] = e->prj.g[LIVE_G[i]];
-            e_copy(mute, e->prj.mute, sizeof mute);
-            for (i = 0; i < sizeof e->prj; i++) {
-                char x = a[i];
-                a[i] = b[i];
-                b[i] = x;
+            {
+                char *x = (char *)&e->prj.pat[pat], *y = (char *)&u->pat;
+                for (i = 0; i < sizeof u->pat; i++) {
+                    char z = x[i];
+                    x[i] = y[i];
+                    y[i] = z;
+                }
+                x = (char *)e->prj.g, y = (char *)u->g;
+                for (i = 0; i < sizeof u->g; i++) {
+                    char z = x[i];
+                    x[i] = y[i];
+                    y[i] = z;
+                }
+                x = (char *)e->prj.curve, y = (char *)u->curve;
+                for (i = 0; i < sizeof u->curve; i++) {
+                    char z = x[i];
+                    x[i] = y[i];
+                    y[i] = z;
+                }
+            }
+            /* the locks: swapped one by one, the longer set's rest moved across */
+            pat_range(&e->prj, pat, &a, &b);
+            n1 = b - a;
+            n2 = u->nlock;
+            m = n1 < n2 ? n1 : n2;
+            for (k = 0; k < m; k++) {
+                tb_lock_t z = e->prj.lock[a + k];
+                e->prj.lock[a + k] = u->lock[k];
+                e->prj.lock[a + k].key = (uint16_t)(u->lock[k].key | pat << 9);
+                u->lock[k] = z;
+                u->lock[k].key &= 0x1FF;
+            }
+            if (n1 > n2) {
+                int r = n1 - m;
+                if (m + r > TB_SNAP_LOCKS)
+                    r = TB_SNAP_LOCKS - m;
+                for (k = 0; k < r; k++) {
+                    u->lock[m + k] = e->prj.lock[a + m + k];
+                    u->lock[m + k].key &= 0x1FF;
+                }
+                lk_remove(&e->prj, a + m, b);
+                u->nlock = (uint16_t)(m + r);
+            } else {
+                int r = lk_open(&e->prj, a + m, n2 - m);
+                for (k = 0; k < r; k++) {
+                    e->prj.lock[a + m + k] = u->lock[m + k];
+                    e->prj.lock[a + m + k].key = (uint16_t)(u->lock[m + k].key | pat << 9);
+                }
+                u->nlock = (uint16_t)m;
             }
             for (i = 0; i < sizeof LIVE_G; i++)
                 e->prj.g[LIVE_G[i]] = keep[i];
-            e_copy(e->prj.mute, mute, sizeof mute);
-            e->prj.cur_pat = cur;
             sync_machines(e);
             for (i = 0; i < TB_NTRK; i++) {
-                int k;
-                for (k = 0; k < TB_NLOCK; k++)
-                    e->rt[i].lk_id[k] = 0xFF;
+                int q;
+                for (q = 0; q < TB_NLOCK; q++)
+                    e->rt[i].lk_id[q] = 0xFF;
             }
+            update_tempo(e);
             e->ab_now = (uint8_t)(GB(e, SH_AB) > 0.5f);
         }
         break;
@@ -1023,8 +1217,8 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
     }
     if (v->type == EV_TRIG) {
         int t = v->trk, i, live = v->step >= 0xFE;
-        static const tb_step_t LIVE_ACC = {SF_TRIG | SF_ACCENT, 36, 50, 1, 0, 0, 0, 0, {0xFF, 0xFF, 0xFF, 0xFF}, {0, 0, 0, 0}};
-        static const tb_step_t LIVE = {SF_TRIG, 36, 50, 1, 0, 0, 0, 0, {0xFF, 0xFF, 0xFF, 0xFF}, {0, 0, 0, 0}};
+        static const tb_step_t LIVE_ACC = {SF_TRIG | SF_ACCENT, 36, 50, 1, 0, 0, 0, 0};
+        static const tb_step_t LIVE = {SF_TRIG, 36, 50, 1, 0, 0, 0, 0};
         tb_step_t ls;
         const tb_step_t *s = live ? (v->step == 0xFE ? &LIVE_ACC : &LIVE) : &trk(e, t)->st[v->step & 63];
         tb_trkrt_t *r = &e->rt[t];
@@ -1037,9 +1231,12 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
         if (t != TRK_KICK && e->prj.mute[t])
             return; /* the kick's mute is the dry level only: muted, it still feeds the Rumble */
         if (v->rat == 0) {
+            uint8_t ids[TB_NLOCK];
+            float vs[TB_NLOCK];
+            int nl = live ? 0 : tb_step_locks(&e->prj, e->prj.cur_pat, t, v->step & 63, ids, vs);
             for (i = 0; i < TB_NLOCK; i++) {
-                r->lk_id[i] = live ? 0xFF : s->lock_id[i];
-                r->lk_v[i] = s->lock_v[i];
+                r->lk_id[i] = i < nl ? ids[i] : 0xFF;
+                r->lk_v[i] = i < nl ? vs[i] : 0.0f;
             }
             r->acc = (uint8_t)acc;
         }

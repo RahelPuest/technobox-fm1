@@ -46,7 +46,7 @@ int main(int argc, char **argv)
     }
     tb_cmd(&E, C_LOAD, 0, 0, 0);
     tb_cmd(&E, C_PLAY, 0, 0, 0);
-    frames = (uint32_t)((float)bars * 16.0f * sr * 60.0f / (E.stage->g[G_TEMPO - TB_G0] * 4.0f));
+    frames = (uint32_t)((float)bars * 16.0f * sr * 60.0f / (E.prj.g[G_TEMPO - TB_G0] * 4.0f));
     f = fopen(argv[4], "wb");
     if (argc > 5)
         raw = fopen(argv[5], "wb");

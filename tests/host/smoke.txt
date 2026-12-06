@@ -159,26 +159,28 @@ wait 50
 tap FX
 wait 50
 expect perf 0
-# hold ARP: the SONG layer: snapshot, mutes on the next one
+# hold ARP: the PATTERN layer: SEL + OCT+ the snapshot, black keys the mutes (on the next one)
 press ARP
 wait 350
 expect layer 2
-tapkey w8
+press SEL
+tap OCT+
+release SEL
 wait 50
 expect snap 1
-tapkey w2
+tapkey b2
 wait 50
-shot song.png
+shot pattern.png
 release ARP
 wait 2200
 expect mute2 1
 press ARP
-tapkey w2
+tapkey b2
 release ARP
 wait 2200
 expect mute2 0
 expect page 10
-# a short tap on ARP: the SONG page, never the layer
+# a short tap on ARP: the LIVE page, never the layer
 tap ARP
 wait 50
 expect layer 0
@@ -192,6 +194,21 @@ wait 100
 expect len 15
 turn K1 1
 wait 100
+expect len 16
+# SEQ held + white 15: the track ends at 15; SEQ + OCT+ and white 3: 19 (the page after); back to 16
+press SEQ
+tapkey w14
+wait 50
+expect len 15
+shot length.png
+tap OCT+
+tapkey w2
+wait 50
+expect len 19
+tap OCT-
+tapkey w15
+release SEQ
+wait 50
 expect len 16
 key w5 down
 wait 30
@@ -239,18 +256,23 @@ tap ENV
 wait 50
 expect page 4
 shot rumble.png
+turn K2 2
+wait 50
+shot popup-help.png
 tap ENV
 wait 50
 expect page 4
 expect row 1
-tap ENV
-wait 50
-expect page 4
-expect row 2
-shot rumble3.png
+shot rumble2.png
 tap ENV
 wait 50
 expect page 5
+expect row 0
+shot rumble-space.png
+tap ENV
+wait 50
+expect page 5
+expect row 1
 # EDIT again and again: SOUND rows 1/2, 2/2, then TRACK FX (filter, reso, drive, crush / level, pan, send)
 tap EDIT
 wait 50
@@ -363,18 +385,42 @@ shot rumble-home.png
 turn SELECT 2
 wait 50
 expect track 3
-# ARP held + SEL + 12: pattern A copied into B
+# ARP held + SEL + white 12: the playing pattern copied into pattern 12; white 12: it plays (on the one);
+# REC in the layer clears it, SEL + HOME brings it back; white 1: back to pattern 1
+expect pat_trigs12 0
 press ARP
 press SEL
 tapkey w11
 release SEL
 release ARP
 wait 100
-expect patb_trigs >0
-# ARP held + SEL + white 3: solo track 3 (MUTE Q: on the next bar); again: all back
+expect pat_trigs12 >0
+press ARP
+tapkey w11
+wait 50
+shot pattern-queued.png
+release ARP
+wait 2200
+expect pattern 11
+press ARP
+tap REC
+release ARP
+wait 100
+expect pat_trigs12 0
+press SEL
+tap HOME
+release SEL
+wait 100
+expect pat_trigs12 >0
+press ARP
+tapkey w0
+release ARP
+wait 2200
+expect pattern 0
+# ARP held + SEL + black 3: solo track 3 (MUTE Q: on the next bar); again: all back
 press ARP
 press SEL
-tapkey w2
+tapkey b2
 release SEL
 release ARP
 wait 2000
@@ -382,7 +428,7 @@ expect mute0 1
 expect mute2 0
 press ARP
 press SEL
-tapkey w2
+tapkey b2
 release SEL
 release ARP
 wait 2000

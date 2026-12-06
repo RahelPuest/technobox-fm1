@@ -89,7 +89,7 @@ export const K = {
   TB_NTRK: 8,
   TB_NSTEP: 64,
   TB_NLOCK: 4,
-  TB_NPAT: 2,
+  TB_NPAT: 16,
   TB_SH_NPT: 8,
   SHP_COUNT: 7,
   EV_TRIG: 1,
@@ -144,6 +144,7 @@ export const K = {
   C_PAT_COPY: 30,
   C_UNDO_MARK: 31,
   C_UNDO: 32,
+  C_PAT_CLEAR: 33,
   MUTE_Q: 134,
   PI_CUT: 0,
   PI_SLICE: 1,
@@ -170,5 +171,5 @@ export const K = {
   M_HATS: 10,
   TF_RESET_ON_SWITCH: 1,
 };
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export const SHAPER_PRESETS = ['DUCK', 'SWELL', 'DOUBLE', 'GATE', 'GAPS', 'SLICE', 'FLAT'];

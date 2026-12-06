@@ -1,8 +1,8 @@
-01-first-cut 48000 8acc6765
-01-first-cut 44118 4aa285f7
-02-dry-hypnotic 48000 c78b57f3
-02-dry-hypnotic 44118 8547e1f0
-03-industrial-fm 48000 1f5cadc8
-03-industrial-fm 44118 442cb9a5
-04-freeze-slice 48000 f9bfb4e1
-04-freeze-slice 44118 fcad9f67
+01-first-cut 48000 aaf93bbb
+01-first-cut 44118 c46eed95
+02-dry-hypnotic 48000 82827dd5
+02-dry-hypnotic 44118 cabd9965
+03-industrial-fm 48000 38b44cc9
+03-industrial-fm 44118 f89b181c
+04-freeze-slice 48000 65c295b9
+04-freeze-slice 44118 5af9692b

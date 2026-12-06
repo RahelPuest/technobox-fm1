@@ -12,22 +12,24 @@
  *              note, + ALGO the trig condition, + REC clears its locks (none: the step), + SEQ the step's rows;
  *              SEL + white: accent; black 1..8 the track, 9 SEND CUT, 10 RETURN MUTE, 11 FREEZE
  *            LIVE REC (REC held + PLAY): as KEYS, the notes written into the nearest sixteenth; REC or stop ends it
- *   encoders SELECT the track, ALGO the row, PRESET the machine (SHAPER: the curve, SONG: the pattern), K1..K4 the row
+ *   encoders SELECT the track, ALGO the row, PRESET the machine (SHAPER: the curve, LIVE: the pattern), K1..K4 the row
  *   tap      HOME tracks · SEQ track/step · EDIT sound, track FX · ENV Rumble pages · LFO shaper · FX delay, master,
  *            punch, accent · ARP song · GLO global · SAVE (stopped) · PLAY start/stop
  *   hold     FX (300 ms or with a key) PERFORM: white 1..6 CUT SLICE THROW BAND REPEAT FREEZE, 7 fill, 8 macro,
  *              9..11 loop 2/4/8; K1..K4 the punch targets; SEL + FX latches it (FX ends it)
  *            EDIT (300 ms or with a key) MACHINE: each machine on a key (white 1..9 percussion, 10..14 bass, black
  *              1..6 synth, 11 none; the kick: white 1..4), loaded at once (SEL + HOME undoes it); K1..K4 its sound
- *            ARP SONG: white 1..8 mutes (MUTE Q), 9 snapshot, 10 recall, 11/12 pattern A/B (SEL: copy into)
+ *            ARP PATTERN: white 1..16 the 16 patterns (PAT Q; SEL: the playing one copied there), black 1..8 mutes
+ *              (MUTE Q; SEL: solo), REC clears the playing pattern (undoable), OCT- recall, SEL + OCT+ snapshot
  *   SEL      + PLAY panic, + LFO shape A/B, + SELECT tempo, + K fine; alone: the next row / page
  * A stop or the end of the PERFORM layer lets every held punch-in go. */
 #define TB_SR_MAX 44118 /* as dsp_o2.c: one layout of the engine in both units */
 #include "../../core/tb_engine.h"
+#include "help.h"
 
 static tb_engine_t eng PLAT_POOL;
 static float buf_l[APP_BLOCK], buf_r[APP_BLOCK];
-static char text_buf[4 * PLAT_STORE_MAX + 1];
+static char text_buf[PLAT_STORE_MAX + TB_LINE_MAX]; /* one store object and a line's start (the project goes in chunks) */
 #define SR_FM1 44117.647f /* 24 MHz / 544 (felucca-bsp fm1_audio.h) */
 
 /* ------------------------------------------------------------------- audio --- */
@@ -47,33 +49,32 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 void app_panic(void) { tb_engine_panic(&eng); }
 
 /* ------------------------------------------------------------------- store --- */
+static int store_flush(void *ctx, const char *b, uint32_t n)
+{
+    uint32_t *k = (uint32_t *)ctx;
+    if (*k >= APP_NPROJ || plat_store_save(OBJ_P0 + *k, b, n) != 0)
+        return -1;
+    (*k)++;
+    return 0;
+}
+static int store_get(void *ctx, uint32_t k, char *dst, uint32_t max)
+{
+    (void)ctx;
+    return k < APP_NPROJ ? plat_store_load(OBJ_P0 + k, dst, max) : -1;
+}
+/* the project as text, object by object; the loader stops at the first one shorter than a full object */
 static int project_save(void)
 {
-    uint32_t n = tb_project_write(&eng.prj, text_buf, sizeof text_buf), k;
-    if (!n)
-        return -1; /* larger than the four objects */
-    for (k = 0; k < 4u; k++) {
-        uint32_t off = k * PLAT_STORE_MAX, len = n > off ? n - off : 0u;
-        if (len > PLAT_STORE_MAX)
-            len = PLAT_STORE_MAX;
-        if (plat_store_save(OBJ_P0 + k, text_buf + off, len ? len : 1u) != 0)
-            return -2;
-    }
+    uint32_t k = 0;
+    if (!tb_project_write_chunks(&eng.prj, text_buf, PLAT_STORE_MAX, store_flush, &k))
+        return k >= APP_NPROJ ? -1 : -2; /* larger than the objects, or a write failed */
     return 0;
 }
 static int project_load(void)
 {
-    uint32_t n = 0, k;
-    for (k = 0; k < 4u; k++) {
-        int r = plat_store_load(OBJ_P0 + k, text_buf + n, PLAT_STORE_MAX);
-        if (r <= 0)
-            break;
-        n += (uint32_t)r;
-        if ((uint32_t)r < PLAT_STORE_MAX)
-            break;
-    }
-    text_buf[n] = 0;
-    return n ? tb_project_parse(&eng, text_buf, n) : -1;
+    if (plat_store_size(OBJ_P0) <= 0)
+        return -1;
+    return tb_project_parse_chunks(&eng, store_get, 0, text_buf, PLAT_STORE_MAX);
 }
 
 /* the built-in demo (kits/02-dry-hypnotic.tbx, the same text): the first start plays it */
@@ -90,7 +91,7 @@ void app_init(void)
 
 /* --------------------------------------------------------------------- UI --- */
 enum { PG_HOME, PG_SEQ, PG_SOUND, PG_TFX, PG_RUMBLE, PG_ROUTE, PG_TIME, PG_DRIVE, PG_FILTER, PG_SHAPER, PG_FX, PG_MASTER, PG_PUNCH, PG_ACCENT, PG_SONG, PG_GLOBAL, PG_N };
-static const char *const PAGE_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRACK FX", "RUMBLE", "ROUTING", "R DELAY", "DRIVE", "FILTER", "SHAPER", "FX DELAY", "MASTER", "PUNCH", "ACCENT", "SONG", "GLOBAL"};
+static const char *const PAGE_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRACK FX", "RUMBLE", "SPACE", "R DELAY", "DRIVE", "FILTER", "SHAPER", "FX DELAY", "MASTER", "PUNCH", "ACCENT", "LIVE", "GLOBAL"};
 /* the page buttons and their groups: a tap opens the first page, another tap the next, SEL + the button the one
  * before */
 #define GRP_MAX 5
@@ -98,7 +99,7 @@ static const struct { uint8_t btn, n, pg[GRP_MAX]; } GROUP[] = {
     {B_HOME, 1, {PG_HOME}},
     {B_SEQ, 1, {PG_SEQ}},
     {B_EDIT, 2, {PG_SOUND, PG_TFX}},
-    {B_ENV, 5, {PG_RUMBLE, PG_ROUTE, PG_TIME, PG_DRIVE, PG_FILTER}},
+    {B_ENV, 2, {PG_RUMBLE, PG_ROUTE}}, /* the Rumble in two pages (the rest: the project file, the browser) */
     {B_LFO, 1, {PG_SHAPER}},
     {B_FX, 4, {PG_FX, PG_MASTER, PG_PUNCH, PG_ACCENT}},
     {B_ARP, 1, {PG_SONG}},
@@ -117,8 +118,8 @@ static const int16_t PAGE[PG_N][ROWS][4] = {
     {{Q_LEN, Q_RESET, Q_SWITCH, G_SWING}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {NONE, NONE, NONE, NONE}},
     {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_SEND, NONE}, {NONE, NONE, NONE, NONE}},
-    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_HP, R_RES}, {R_GHOST, SH_SHIFT, SH_AB, SH_LSYNC}},
-    {{R_TAP, R_TAP_POST, R_ROUTE, R_PREDELAY}, {R_DECAY, R_SIZE, R_DAMP, NONE}, {NONE, NONE, NONE, NONE}},
+    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_IN_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
+    {{R_ROUTE, R_DSYNC, R_FB, R_PREDELAY}, {R_HP, R_RES, R_GHOST, R_RET_DRIVE}, {NONE, NONE, NONE, NONE}},
     {{R_DSYNC, R_DTIME, R_FB, R_FBLP}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{R_IN_TYPE, R_IN_DRIVE, R_IN_TRIM, NONE}, {R_FB_TYPE, R_FB_DRIVE, R_FB_TRIM, NONE}, {R_RET_TYPE, R_RET_DRIVE, R_RET_TRIM, NONE}},
     {{R_HP, R_LP, R_RES, R_POSTLP}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
@@ -138,7 +139,7 @@ static const int16_t HOME_R[4] = {TP_SEND, R_LEVEL, R_LP, R_DECAY};
 static const int16_t TONAL[2][4] = {{TP_M1, TP_M2, TP_M3, TP_M4}, {TP_M5, TP_M6, TP_M0, TP_M7}};
 /* K1..K4 while a layer is held: what its screen shows */
 static const int16_t PERF_K[4] = {MS_FLT, TP_SEND, R_LP, PI_THROW_AMT}; /* the master filter, the kick's send into the Rumble, its tone, THROW */
-static const int16_t SONG_K[4] = {G_MORPH, MS_FLT, G_SWING, MUTE_Q}; /* MORPH to the snapshot, the master filter, swing; MUTE Q */
+static const int16_t SONG_K[4] = {G_MORPH, PAT_Q, MUTE_Q, G_SWING}; /* MORPH to the snapshot; when patterns and mutes change; swing */
 /* the SEQ page with a step held */
 static const int16_t STEPROWS[ROWS][4] = {{Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE}, {Q_ACC, Q_SLIDE, Q_COND, NONE}, {NONE, NONE, NONE, NONE}};
 /* the trig conditions in the order Q_COND steps through: cond, n, k */
@@ -158,6 +159,8 @@ static struct {
     uint8_t rec_used;      /* REC was part of REC + PLAY: no grid toggle on release */
     uint16_t rec_n;        /* notes sent to be recorded (the host's check) */
     uint8_t pop_lock;      /* the knob's popup: the value went into a lock */
+    const char *pop_help;  /* the knob's popup: one line on what the parameter does (help.h) */
+    uint16_t pat_used;     /* bit k: pattern k has something in it (refreshed by the frame) */
     uint8_t preset_on;     /* SHAPER: PRESET's first turn applies the preset shown, later turns step */
     uint8_t loop_trk[3];   /* the track each held loop key looped */
     uint16_t key_seq[NKEYS], seq_n;   /* the order the keys went down in (a released key returns to the last one) */
@@ -246,6 +249,7 @@ static void app_pop(const char *a, const char *b)
     app_say(a, b);
     ui.msg_pop = 1;
     ui.pop_lock = 0;
+    ui.pop_help = 0;
 }
 
 static const tb_track_t *trk_of(int t) { return &eng.prj.pat[eng.prj.cur_pat].trk[t]; }
@@ -253,6 +257,12 @@ static const tb_track_t *cur_trk(void) { return trk_of(ui.trk); }
 static int len_of(int t) { return trk_of(t)->len ? trk_of(t)->len : 16; }
 static int trk_len(void) { return len_of(ui.trk); }
 static int cur_machine(void) { return cur_trk()->machine; }
+static int step_nlocks(int t, int st)
+{
+    uint8_t id[TB_NLOCK];
+    float v[TB_NLOCK];
+    return tb_step_locks(&eng.prj, eng.prj.cur_pat, t, st, id, v);
+}
 static const char *trk_label(int t)
 {
     if (t == TRK_RUMBLE)
@@ -308,6 +318,7 @@ static int cond_index(const tb_step_t *s)
 }
 
 /* the SEQ page's values (Q_*): label, value as 0..1 for the bar, text */
+static const char *param_help(int id);
 static const char *q_label(int id)
 {
     static const char *const L[] = {"LENGTH", "RESET", "PAT SW", "NOTE", "MICRO", "RATCHET", "GATE", "ACCENT", "SLIDE", "COND"};
@@ -410,6 +421,7 @@ static void q_turn(int id, int32_t det)
         ui.held_used = 1;
     q_fmt(id, len, reset, flags, &s, t);
     app_pop(q_label(id), t);
+    ui.pop_help = param_help(id);
 }
 
 static const char *param_label(int id)
@@ -424,6 +436,21 @@ static const char *param_label(int id)
         return "LEVEL";
     return tb_param_desc(id) ? tb_param_desc(id)->label : "";
 }
+/* what a parameter does, for the popup (help.h) */
+static const char *param_help(int id)
+{
+    static const char *const Q_HELP[] = {"steps until the track repeats (1-64)", "restarts the track every N bars",
+                                         "restart on a pattern change, or run on", "the step's pitch", "nudges the step early or late",
+                                         "repeats within the step", "how long the note is held", "the step's accent",
+                                         "slides into the next note", "when the step plays: chance, every N.."};
+    if (id >= Q_LEN)
+        return Q_HELP[id - Q_LEN];
+    if (id >= TP_M0 && id <= TP_M7)
+        return help_find(HELP_MACH, tb_machine_desc(cur_machine())->p[id - TP_M0].label);
+    if (id == TP_SEND && ptrk(id) == TRK_KICK)
+        return "how much of the kick feeds the Rumble";
+    return tb_param_desc(id) ? help_find(HELP_PARAM, tb_param_desc(id)->name) : "";
+}
 /* the value shown: a lock on the held step, else the base */
 static float param_value(int id, int *locked)
 {
@@ -431,13 +458,11 @@ static float param_value(int id, int *locked)
     if (ptrk(id) != ui.trk)
         return tb_param_get(&eng, ptrk(id), id);
     if (ui.held >= 0) {
-        const tb_step_t *s = &cur_trk()->st[ui.held];
-        int i;
-        for (i = 0; i < TB_NLOCK; i++)
-            if (s->lock_id[i] == (uint8_t)id) {
-                *locked = 1;
-                return s->lock_v[i];
-            }
+        float v;
+        if (tb_lock_get(&eng.prj, eng.prj.cur_pat, ui.trk, ui.held, id, &v)) {
+            *locked = 1;
+            return v;
+        }
     }
     return tb_param_get(&eng, ui.trk, id);
 }
@@ -472,12 +497,9 @@ static void turn_param(int id, int32_t det, int fine)
     /* a lock where it acts: the track's own parameters; the Rumble's (globals) on the kick and the Rumble lane only */
     lockable = d->lockable && ui.held >= 0 && (id < TB_G0 ? ptrk(id) == ui.trk : ui.trk <= TRK_RUMBLE);
     if (lockable && !locked) {
-        const tb_step_t *st = &cur_trk()->st[ui.held];
-        int i, used = 0;
-        for (i = 0; i < TB_NLOCK; i++)
-            used += st->lock_id[i] != 0xFF;
-        if (used >= TB_NLOCK) {
-            app_say("LOCKS FULL", "4 A STEP: REC CLEARS");
+        int used = step_nlocks(ui.trk, ui.held);
+        if (used >= TB_NLOCK || eng.prj.nlock >= TB_NLOCKS) {
+            app_say("LOCKS FULL", used >= TB_NLOCK ? "4 A STEP: REC CLEARS" : "THE PROJECT'S 1024");
             ui.held_used = 1;
             return;
         }
@@ -500,6 +522,8 @@ static void turn_param(int id, int32_t det, int fine)
         k = tb_tparam_to_knob(m, id, v) + (float)det * (fine ? 0.002f : 0.01f);
         nv = tb_tparam_from_knob(m, id, k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k));
     }
+    if ((id == R_IN_DRIVE || id == R_RET_DRIVE) && tb_param_get(&eng, 0, id - 1) < 0.5f)
+        tb_set_param(&eng, -1, id - 1, 1.0f); /* DRIVE / GRIT on a slot that is off: SOFT, so the knob is heard */
     if (lockable) {
         tb_set_lock(&eng, ui.trk, ui.held, id, nv);
         ui.held_used = 1;
@@ -511,6 +535,7 @@ static void turn_param(int id, int32_t det, int fine)
     tb_param_text(id, nv, t, m);
     app_pop(param_label(id), t);
     ui.pop_lock = (uint8_t)lockable;
+    ui.pop_help = param_help(id);
 }
 
 static void toggle_global(int id, const char *name)
@@ -738,16 +763,16 @@ static void white_perf(int k, int down)
         app_note(k < PI_N ? "PUNCH" : "HOLD", PERF_KEY[k]);
 }
 
-/* the SONG layer's white keys */
 /* "NOW" or when a quantized change lands (Q: NOW, BEAT, BAR) */
 static const char *when_text(int id)
 {
     int q = (int)(tb_param_get(&eng, 0, id) + 0.5f);
     return !eng.playing || q == 0 ? "NOW" : (q == 1 ? "NEXT BEAT" : "NEXT ONE");
 }
-static void white_song(int k, int sel)
+/* the PATTERN layer (ARP held): black 1..8 a track's mute (SEL: solo) */
+static void pat_mute(int k, int sel)
 {
-    if (k < TB_NTRK && sel) { /* SEL + a mute key: solo it (all others muted, by MUTE Q); again: all back */
+    if (sel) { /* SEL + a track: solo it (all others muted, by MUTE Q); again: all back */
         int j, q = (int)(tb_param_get(&eng, 0, MUTE_Q) + 0.5f), solo = !eng.prj.mute[k];
         uint16_t qq = (uint16_t)(q == 0 ? Q_NOW : (q == 1 ? Q_BEAT : Q_BAR));
         ui.sel_used = 1;
@@ -757,37 +782,46 @@ static void white_song(int k, int sel)
         for (j = 0; j < TB_NTRK; j++)
             tb_cmd(&eng, C_MUTE, (uint8_t)j, qq, solo ? 0.0f : (j == k ? 0.0f : 1.0f));
         app_say(solo ? "SOLO OFF" : "SOLO", solo ? "ALL BACK" : trk_label(k));
-    } else if (k < TB_NTRK) { /* a mute; again before it lands: called off */
+    } else { /* a mute; again before it lands: called off */
         const tb_trkrt_t *r = &eng.rt[k];
         int m = r->pend_mute != 0xFF ? !r->pend_mute : !eng.prj.mute[k];
         int q = (int)(tb_param_get(&eng, 0, MUTE_Q) + 0.5f);
         tb_cmd(&eng, C_MUTE, (uint8_t)k, (uint16_t)(q == 0 ? Q_NOW : (q == 1 ? Q_BEAT : Q_BAR)), (float)m);
         app_note(m ? "MUTE" : "UNMUTE", trk_label(k));
-    } else if (k == 8) { /* storing needs SEL: next to RECALL, a slip must not overwrite the way home */
-        if (!sel) {
-            app_say("SNAPSHOT", "SEL + 9 STORES");
-        } else {
-            ui.sel_used = 1;
-            tb_cmd(&eng, C_SNAP, 0, 0, 0);
-            app_say("SNAPSHOT", "STORED");
-        }
-    } else if (k == 9) {
-        undo_mark();
-        tb_cmd(&eng, C_RECALL, 0, 0, 0);
-        app_say("RECALL", eng.snap->valid ? when_text(SN_Q) : "NO SNAPSHOT");
-    } else if ((k == 10 || k == 11) && sel) { /* SEL + 11 / 12: the playing pattern copied into A / B */
-        ui.sel_used = 1;
-        if (k - 10 == eng.prj.cur_pat)
-            app_say("COPY", "PLAYS ALREADY");
-        else {
-            undo_mark();
-            tb_cmd(&eng, C_PAT_COPY, 0, (uint16_t)(k - 10), 0);
-            app_say("COPY", k == 10 ? "B > A" : "A > B");
-        }
-    } else if (k == 10 || k == 11) {
-        tb_cmd(&eng, C_PATTERN, 0, (uint16_t)(k - 10), 0);
-        app_say(k == 10 ? "PATTERN A" : "PATTERN B", when_text(PAT_Q));
     }
+}
+/* white 1..16: the pattern (by PAT Q); SEL + white: the playing one copied there */
+static void pat_text(char *t, int k)
+{
+    t[0] = 'P';
+    t[1] = (char)('0' + (k + 1) / 10);
+    t[2] = (char)('0' + (k + 1) % 10);
+    t[3] = 0;
+}
+static void white_pat(int k, int sel)
+{
+    char t[24], n[4];
+    if (k >= TB_NPAT)
+        return;
+    pat_text(n, k);
+    if (sel) {
+        ui.sel_used = 1;
+        if (k == eng.prj.cur_pat) {
+            app_say("COPY", "PLAYS ALREADY");
+            return;
+        }
+        tb_cmd(&eng, C_PAT_COPY, 0, (uint16_t)k, 0);
+        t[0] = 0;
+        text_cat(t, "PLAYING > ");
+        text_cat(t, n);
+        app_say("COPY", t);
+        return;
+    }
+    tb_cmd(&eng, C_PATTERN, 0, (uint16_t)k, 0);
+    t[0] = 0;
+    text_cat(t, "PATTERN ");
+    text_cat(t, n + 1);
+    app_say(t, k == eng.prj.cur_pat ? "PLAYS" : when_text(PAT_Q));
 }
 
 static void select_track(int k)
@@ -820,8 +854,8 @@ static int has_content(int t) { return t < 2 || trk_of(t)->machine != M_NONE; }
 static uint32_t prj_hash(void)
 {
     const uint8_t *b = (const uint8_t *)&eng.prj;
-    uint32_t h = 2166136261u, i;
-    for (i = 0; i < sizeof eng.prj; i++)
+    uint32_t h = 2166136261u, i, n = (uint32_t)((const uint8_t *)&eng.prj.lock[eng.prj.nlock] - b); /* the locks in use */
+    for (i = 0; i < n; i++)
         h = (h ^ b[i]) * 16777619u;
     return h;
 }
@@ -879,22 +913,17 @@ static void lights(uint32_t btn)
             else
                 dk |= 1u << WK[8 + k];
         lb |= 1u << B_FX;
-    } else if (ui.layer == LY_SONG) {
-        for (k = 0; k < TB_NTRK; k++)
-            if (!eng.prj.mute[k])
+    } else if (ui.layer == LY_SONG) { /* white: the playing pattern lit, the one queued blinking, the used ones dim */
+        for (k = 0; k < TB_NPAT; k++)
+            if (k == eng.prj.cur_pat || (eng.pat_pend && k == eng.pat_next && blink()))
                 lk |= 1u << WK[k];
-            else
+            else if (ui.pat_used >> k & 1u)
                 dk |= 1u << WK[k];
-        if (eng.snap->valid)
-            lk |= 1u << WK[8];
-        else
-            dk |= 1u << WK[8];
-        if (eng.recall_pend)
-            lk |= 1u << WK[9];
-        else if (eng.snap->valid)
-            dk |= 1u << WK[9];
-        lk |= 1u << WK[10 + eng.prj.cur_pat];
-        dk |= 1u << WK[10 + !eng.prj.cur_pat];
+        for (k = 0; k < TB_NTRK; k++) /* black: the tracks that sound */
+            if (!eng.prj.mute[k] && has_content((int)k))
+                lk |= 1u << BK[k];
+            else if (has_content((int)k))
+                dk |= 1u << BK[k];
         lb |= 1u << B_ARP;
     } else if (ui.grid) {
         for (k = 0; k < 16u; k++) {
@@ -905,8 +934,8 @@ static void lights(uint32_t btn)
                 dk |= 1u << WK[k];
         }
     }
-    if (ui.layer == LY_MACH) {
-        ; /* (the machine keys, above) */
+    if (ui.layer == LY_MACH || ui.layer == LY_SONG) {
+        ; /* (their keys, above) */
     } else if (ui.layer != LY_NONE || ui.grid) { /* black: the tracks, the Rumble's toggles */
         lk |= 1u << BK[ui.trk];
         for (k = 0; k < TB_NTRK; k++)
@@ -1016,7 +1045,8 @@ static void input(void)
         }
     }
     /* a held FX / ARP becomes its layer after 300 ms, or at once with a key (a latched PERFORM ends first) */
-    if (ui.lay_pend && (now - ui.lay_t0 >= 300u || (keys & ~ui.keys))) {
+    if (ui.lay_pend && (now - ui.lay_t0 >= 300u || (keys & ~ui.keys) ||
+                        (ui.lay_pend == LY_SONG && (btn & ~ui.btn & (1u << B_REC | 1u << B_OCTUP | 1u << B_OCTDN))))) {
         if (ui.layer != LY_NONE)
             layer_end();
         layer_begin(ui.lay_pend);
@@ -1033,6 +1063,17 @@ static void input(void)
             key_play((int)k, 0, 0);
             continue;
         }
+        if (ui.layer == LY_NONE && ui.held < 0 && w >= 0 && (btn >> B_SEQ & 1u)) { /* SEQ held + white: the track ends there */
+            if (down) {
+                char t[8];
+                int len = ui.spage * 16 + w + 1;
+                tb_cmd(&eng, C_LEN, ui.trk, (uint16_t)len, 0);
+                int_text(len, t);
+                app_pop("LENGTH", t);
+                ui.pop_help = "SEQ+OCT: STEPS 17-64. 16 AGAINST 15 = POLYRHYTHM";
+            }
+            continue;
+        }
         if (ui.layer == LY_MACH) { /* EDIT held: a key loads its machine */
             if (down)
                 mach_key(w, b);
@@ -1044,9 +1085,11 @@ static void input(void)
             if (w >= 0) {
                 if (ui.layer == LY_SONG) {
                     if (down)
-                        white_song(w, sel);
+                        white_pat(w, sel);
                 } else
                     white_edit(w, down, btn);
+            } else if (down && ui.layer == LY_SONG && b < TB_NTRK) {
+                pat_mute(b, sel);
             } else if (down) {
                 black(b);
                 if (sel)
@@ -1072,6 +1115,17 @@ static void input(void)
         }
         if (sel && down)
             ui.sel_used = 1;
+        if (k == B_REC && ui.layer == LY_SONG) { /* in the PATTERN layer: the playing pattern cleared (undoable) */
+            if (down) {
+                char n[4];
+                ui.lay_used = 1;
+                undo_mark();
+                tb_cmd(&eng, C_PAT_CLEAR, 0, eng.prj.cur_pat, 0);
+                pat_text(n, eng.prj.cur_pat);
+                app_say(n, "CLEARED  SEL+HOME UNDO");
+            }
+            continue;
+        }
         if (k == B_REC) { /* tap: GRID on / off (or live recording off); REC + PLAY: live recording */
             if (down && sel) { /* SEL + REC: a random sound inside the sweet spot */
                 ui.rec_used = 1;
@@ -1082,10 +1136,9 @@ static void input(void)
             if (down)
                 ui.rec_used = 0;
             else if (!ui.rec_used && ui.held >= 0) { /* a step held: its locks cleared; none: the whole step */
-                const tb_step_t *st = &cur_trk()->st[ui.held];
                 ui.held_used = 1;
                 undo_mark();
-                if (st->lock_id[0] != 0xFF || st->lock_id[1] != 0xFF || st->lock_id[2] != 0xFF || st->lock_id[3] != 0xFF) {
+                if (step_nlocks(ui.trk, ui.held)) {
                     tb_cmd(&eng, C_LOCK_CLEAR, ui.trk, (uint16_t)ui.held, -1.0f);
                     app_say("CLEAR", "THE STEP'S LOCKS");
                 } else {
@@ -1188,7 +1241,28 @@ static void input(void)
             break;
         case B_OCTDN:
         case B_OCTUP:
-            if (ui.browse && now < ui.browse_until) { /* a PRESET choice: OCT+ loads it, OCT- drops it */
+            if (btn >> B_SEQ & 1u) { /* SEQ held: the step page (1-16 .. 49-64), for a length past 16 */
+                char t[12];
+                ui.spage = (uint8_t)(k == B_OCTUP ? (ui.spage < 3 ? ui.spage + 1 : 3) : (ui.spage ? ui.spage - 1 : 0));
+                char e2[4];
+                int_text(ui.spage * 16 + 1, t);
+                text_cat(t, "-");
+                int_text(ui.spage * 16 + 16, e2);
+                text_cat(t, e2);
+                app_say("STEPS", t);
+            } else if (ui.layer == LY_SONG) { /* the PATTERN layer: OCT- recall, SEL + OCT+ the snapshot stored */
+                ui.lay_used = 1;
+                if (k == B_OCTDN) {
+                    undo_mark();
+                    tb_cmd(&eng, C_RECALL, 0, 0, 0);
+                    app_say("RECALL", eng.snap->valid ? when_text(SN_Q) : "NO SNAPSHOT");
+                } else if (!sel) { /* storing needs SEL: a slip must not overwrite the way home */
+                    app_say("SNAPSHOT", "SEL + OCT+ STORES");
+                } else {
+                    tb_cmd(&eng, C_SNAP, 0, 0, 0);
+                    app_say("SNAPSHOT", "STORED");
+                }
+            } else if (ui.browse && now < ui.browse_until) { /* a PRESET choice: OCT+ loads it, OCT- drops it */
                 if (k == B_OCTUP) {
                     undo_mark();
                     if (ui.browse == BR_MACH) {
@@ -1275,8 +1349,8 @@ static void input(void)
             app_say(tb_curve_preset_name(ui.browse_v), "OCT+ LOAD  OCT- KEEP");
             ui.msg_until = ui.browse_until;
         } else if (ui.page == PG_SONG) {
-            tb_cmd(&eng, C_PATTERN, 0, (uint16_t)(e > 0), 0);
-            app_say(e > 0 ? "PATTERN B" : "PATTERN A", when_text(PAT_Q));
+            int k = (eng.pat_pend ? eng.pat_next : eng.prj.cur_pat) + (e > 0 ? 1 : -1);
+            white_pat(k < 0 ? TB_NPAT - 1 : k % TB_NPAT, 0);
         } else if (ui.trk == TRK_RUMBLE) {
             app_say("RUMBLE LANE", "NO MACHINE");
         } else { /* a machine chosen, not yet loaded: one stray detent never replaces a sound */
@@ -1325,7 +1399,7 @@ void app_input_only(void) { input(); }
  * whole screen; a turned knob shows its value big. */
 #include "oled.c"
 
-static const char *const TAB_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRK FX", "RUMB", "ROUT", "DLY", "DRV", "FLTR", "SHAPER", "DELAY", "MASTER", "PUNCH", "ACCNT", "SONG", "GLOBAL"};
+static const char *const TAB_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRK FX", "RUMBLE", "SPACE", "DLY", "DRV", "FLTR", "SHAPER", "DELAY", "MASTER", "PUNCH", "ACCNT", "LIVE", "GLOBAL"};
 
 static float trk_level(int t)
 {
@@ -1338,7 +1412,7 @@ static int blink(void) { return (plat_ms() / 250u) & 1u; }
 /* the header: [A] and a bar in the track's colour with the name; the queued pattern blinks in the box */
 static void o_header(const char *name, const char *right0, uint8_t ink)
 {
-    char p[2] = {eng.prj.cur_pat ? 'B' : 'A', 0}, n[24], right[32];
+    char p[3] = {(char)('0' + (eng.prj.cur_pat + 1) / 10), (char)('0' + (eng.prj.cur_pat + 1) % 10), 0}, n[24], right[32];
     int x = 118, k, pend = eng.recall_pend;
     /* what is on that silences or waits: FREEZE, SEND CUT, RETURN MUTE, a queued mute or recall */
     right[0] = 0;
@@ -1354,11 +1428,13 @@ static void o_header(const char *name, const char *right0, uint8_t ink)
         text_cat(right, "Q ");
     if (right0)
         text_cat(right, right0);
-    if (eng.pat_pend && blink())
-        p[0] = p[0] == 'A' ? 'B' : 'A';
+    if (eng.pat_pend && blink()) { /* the queued pattern blinks in the box */
+        p[0] = (char)('0' + (eng.pat_next + 1) / 10);
+        p[1] = (char)('0' + (eng.pat_next + 1) % 10);
+    }
     o_ink = K_FG;
     o_frame(0, 0, 10, 9);
-    o_tm(2, 1, p, 1, 1);
+    o_ts(p[0] == '0' ? 4 : 2, 2, p[0] == '0' ? p + 1 : p, 1); /* the pattern 1..16 */
     o_ink = ink;
     o_box(12, 0, 108, 9);
     if (right[0])
@@ -1546,8 +1622,10 @@ static void o_steps(int y)
     for (s = 0; s < 16; s++) {
         int st = ui.spage * 16 + s, x = 1 + s * 7 + (s / 4), on;
         const tb_step_t *g = &cur_trk()->st[st];
+        int lk;
         if (st >= len)
             continue;
+        lk = step_nlocks(t, st) > 0;
         on = eng.playing && play == st;
         if (g->flags & SF_TRIG) {
             if (g->flags & SF_ACCENT)
@@ -1555,7 +1633,7 @@ static void o_steps(int y)
             else
                 o_rect(x, y, 6, 6, 1);
             if (on) o_rect(x + 2, y + 2, 2, 2, 0);
-        } else if (g->lock_id[0] != 0xFF) {
+        } else if (lk) {
             o_frame(x, y, 6, 6);
             o_rect(x + 2, y + 2, 2, 2, 1);
             if (on) o_rect(x + 1, y + 1, 4, 4, 1);
@@ -1563,7 +1641,7 @@ static void o_steps(int y)
             if (on) o_rect(x, y, 6, 6, 1);
             else o_rect(x + 2, y + 2, 2, 2, 1);
         }
-        if (g->lock_id[0] != 0xFF)
+        if (lk)
             o_px(x + 1, y - 3, 1);
         if (g->cond != CND_ALWAYS)
             o_px(x + 3, y - 3, 1);
@@ -1841,39 +1919,49 @@ static void o_mach(void)
     o_ink = K_FG;
     o_bottom();
 }
-static void o_song(void)                             /* ARP held */
+static void o_song(void)                             /* ARP held: the PATTERN layer */
 {
-    char t[24];
+    char t[24], n[4];
     int i;
     tb_param_text(PAT_Q, tb_param_get(&eng, 0, PAT_Q), t, 0);
-    o_header("SONG", t, K_ACC);
-    for (i = 0; i < TB_NTRK; i++) {
-        int x = (i % 4) * 30, y = 11 + (i / 4) * 22, mu = eng.prj.mute[i];
+    o_header("PATTERN", t, K_ACC);
+    for (i = 0; i < TB_NPAT; i++) { /* 16 boxes: the keys white 1..16 */
+        int x = (i % 8) * 15, y = 11 + (i / 8) * 16, cur = i == eng.prj.cur_pat;
+        int q = eng.pat_pend && i == eng.pat_next, full = cur || (q && blink());
+        o_ink = full || (ui.pat_used >> i & 1u) ? K_FG : K_DIM;
+        if (full)
+            o_box(x, y, 14, 14);
+        else
+            o_frame(x, y, 14, 14);
+        n[0] = (char)('0' + (i + 1) / 10);
+        n[1] = (char)('0' + (i + 1) % 10);
+        n[2] = 0;
+        o_ts(x + 3, y + 2, n[0] == '0' ? n + 1 : n, !full);
+        if ((ui.pat_used >> i & 1u) && !full)
+            o_box(x + 5, y + 10, 4, 2);
+    }
+    for (i = 0; i < TB_NTRK; i++) { /* the tracks: black 1..8 mute them */
+        int x = i * 15, y = 46, mu = eng.prj.mute[i];
         int pend = eng.rt[i].pend_mute != 0xFF && eng.rt[i].pend_mute != mu, full = !mu && !(pend && blink());
-        char n[10];
         o_ink = K_TRK(i);
         if (full)
-            o_box(x, y, 29, 20);
+            o_box(x, y, 14, 12);
         else
-            o_frame(x, y, 29, 20);
+            o_frame(x, y, 14, 12);
         n[0] = 'T';
         n[1] = (char)('1' + i);
         n[2] = 0;
-        o_ts(x + 2, y + 2, n, !full);
-        text_n(n, has_content(i) ? trk_label(i) : "-", 6);
-        o_ts(x + 2, y + 12, n, !full);
+        o_ts(x + 2, y + 2, i == TRK_RUMBLE ? "RM" : (i == 0 ? "KK" : n), !full);
     }
     o_ink = K_FG;
-    o_kbox(0, 57, 29, "SNAP", eng.snap->valid, 0);
-    o_kbox(30, 57, 29, "RECALL", eng.recall_pend && blink(), !eng.snap->valid);
-    o_kbox(60, 57, 29, "PAT A", eng.prj.cur_pat == 0, 0);
-    o_kbox(90, 57, 29, "PAT B", eng.prj.cur_pat == 1, 0);
+    o_kbox(0, 61, 59, "SNAP SEL+OCT+", eng.snap->valid, 0);
+    o_kbox(60, 61, 59, "RECALL OCT-", eng.recall_pend && blink(), !eng.snap->valid);
     o_ink = K_DIM;
-    o_info(70, "K1 MORPH", G_MORPH);
-    o_info(77, "K2 M FLTR", MS_FLT);
-    o_info(84, "K3 SWING", G_SWING);
-    o_info(91, "K4 MUTE Q", MUTE_Q);
-    o_ts(0, 101, "SEL+1-8 SOLO  SEL+9 SNAP  SEL+11/12 COPY", 1);
+    o_info(74, "K1 MORPH", G_MORPH);
+    o_info(81, "K2 PAT Q", PAT_Q);
+    o_info(88, "K3 MUTE Q", MUTE_Q);
+    o_ts(0, 95, "W1-16 PATTERN  SEL+W COPY TO", 1);
+    o_ts(0, 101, "B1-8 MUTE SEL+B SOLO REC CLEAR", 1);
     o_ink = K_FG;
     o_bottom();
 }
@@ -1917,6 +2005,29 @@ static void o_popup(void)
     char v[24];
     text_n(v, ui.msg[1], 23);
     o_ink = K_FG;
+    if (ui.pop_help && ui.pop_help[0]) { /* what it does: two lines above, wrapped at a space (28 characters a line) */
+        const char *h = ui.pop_help;
+        char ln[30];
+        int y = 61, n, cut;
+        o_rect(0, 58, OW, 15, 0);
+        o_frame(0, 58, OW, 15);
+        while (*h && y <= 67) {
+            for (n = 0; h[n] && n < 28; n++)
+                ;
+            cut = n;
+            if (h[n])
+                while (cut > 0 && h[cut] != ' ')
+                    cut--;
+            if (cut == 0)
+                cut = n;
+            text_n(ln, h, cut);
+            o_ts(4, y, ln, 1);
+            h += cut;
+            while (*h == ' ')
+                h++;
+            y += 6;
+        }
+    }
     o_rect(0, 72, OW, 33, 0);
     o_frame(0, 72, OW, 33);
     o_ts(4, 75, ui.msg[0], 1);
@@ -1935,6 +2046,13 @@ static void draw(void)
 {
     uint32_t now = plat_ms();
     o_clear();
+    if (ui.layer == LY_SONG) { /* which patterns hold something (the layer's screen and keys) */
+        int k;
+        ui.pat_used = 0;
+        for (k = 0; k < TB_NPAT; k++)
+            if (tb_pattern_used(&eng.prj, k))
+                ui.pat_used |= (uint16_t)(1u << k);
+    }
     if (ui.layer == LY_MACH)
         o_mach();
     else if (ui.layer == LY_PERF)
@@ -2005,11 +2123,11 @@ int app_expect(const char *what, int *got)
         for (i = 0; i < TB_NSTEP; i++)
             n += (cur_trk()->st[i].flags & SF_TRIG) != 0;
         *got = n;
-    } else if (!strcmp(what, "patb_trigs")) { /* pattern B's trigs, all tracks */
-        int t, i, n = 0;
+    } else if (!strncmp(what, "pat_trigs", 9)) { /* pat_trigsN: pattern N's trigs (1..16), all tracks */
+        int t, i, n = 0, k = (atoi(what + 9) - 1) & 15;
         for (t = 0; t < TB_NTRK; t++)
             for (i = 0; i < TB_NSTEP; i++)
-                n += (eng.prj.pat[1].trk[t].st[i].flags & SF_TRIG) != 0;
+                n += (eng.prj.pat[k].trk[t].st[i].flags & SF_TRIG) != 0;
         *got = n;
     } else if (!strncmp(what, "cond", 4)) {
         const tb_step_t *st = &cur_trk()->st[atoi(what + 4) & 63];
@@ -2051,10 +2169,7 @@ int app_expect(const char *what, int *got)
     else if (!strncmp(what, "note", 4))
         *got = cur_trk()->st[atoi(what + 4) & 63].note;
     else if (!strncmp(what, "locks", 5)) { /* locksN: how many locks on step N */
-        int i, n = 0;
-        for (i = 0; i < TB_NLOCK; i++)
-            n += cur_trk()->st[atoi(what + 5) & 63].lock_id[i] != 0xFF;
-        *got = n;
+        *got = step_nlocks(ui.trk, atoi(what + 5) & 63);
     } else if (!strncmp(what, "punch", 5)) /* punchN: punch-in N active */
         *got = eng.pi_on[atoi(what + 5) % PI_N];
     else if (!strcmp(what, "morph_milli"))

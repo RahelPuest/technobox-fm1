@@ -12,7 +12,7 @@ const LIVE_TRACKS = 8;
 const PUNCH = [['CUT', 'Rumble Cut'], ['SLICE', 'Rumble Slice'], ['THROW', 'Echo Throw'], ['BAND', 'Band Cut'], ['REPEAT', 'Repeat'], ['FREEZE', 'Freeze']];
 const LS_KEY = 'technobox.project.v1';
 
-const ui = { trk: 0, page: 0, step: -1, editCurve: 0, pt: -1, rtab: 'TAP', dump: null, st: null, fill: false };
+const ui = { trk: 0, page: 0, step: -1, editCurve: 0, pt: -1, rtab: 'SPACE', dump: null, st: null, fill: false };
 let ctx = null, node = null, wasmBytes = null, X = null, reqId = 1;
 const waiters = new Map();
 
@@ -349,8 +349,20 @@ function buildPerform() {
   document.querySelectorAll('button.loop').forEach((b) => holdButton(b, (on) => cmd(K.C_LOOP, ui.trk, on ? Number(b.dataset.n) : 0, 0)));
   $('snap').addEventListener('click', () => { cmd(K.C_SNAP, 0, 0, 0); say('Snapshot gespeichert.', 'ok'); });
   $('recall').addEventListener('click', () => cmd(K.C_RECALL, 0, 0, 0));
-  $('patA').addEventListener('click', () => cmd(K.C_PATTERN, 0, 0, 0));
-  $('patB').addEventListener('click', () => cmd(K.C_PATTERN, 0, 1, 0));
+  for (let i = 0; i < 16; i++) {
+    const b = document.createElement('button');
+    b.className = 'tog pat';
+    b.textContent = String(i + 1);
+    b.setAttribute('aria-pressed', String(i === 0));
+    b.title = `Pattern ${i + 1} (Umschalt: das laufende hierher kopieren)`;
+    b.addEventListener('click', (ev) => {
+      if (ev.shiftKey) { cmd(K.C_PAT_COPY, 0, i, 0); say(`Laufendes Pattern nach ${i + 1} kopiert.`, 'ok'); }
+      else cmd(K.C_PATTERN, 0, i, 0);
+    });
+    $('pats').appendChild(b);
+  }
+  $('patClear').addEventListener('click', () => { cmd(K.C_UNDO_MARK, 0, 0, 0); cmd(K.C_PAT_CLEAR, 0, ui.lastPat || 0, 0); say('Pattern geleert (Undo holt es zurück).', 'ok'); setTimeout(() => request({ type: 'dump' }).then((d) => { ui.dump = d; render(); }), 80); });
+  $('undo').addEventListener('click', () => { cmd(K.C_UNDO, 0, 0, 0); setTimeout(() => request({ type: 'dump' }).then((d) => { ui.dump = d; render(); }), 80); });
   const k = $('perfKnobs');
   [K.PI_THROW_T, K.PI_BAND_T, K.PI_REPEAT_T, K.PI_REPEAT_DIV, K.PI_SLICE_Q, K.PI_REPEAT_Q, K.PI_REL_Q, K.FILL_SHAPE, K.SN_Q, K.PAT_Q]
     .forEach((id) => pDrawers.push(choice(k, id, P[id].label)));
@@ -387,13 +399,13 @@ function releaseAll() {
   if (node) cmd(K.C_PERF_CLEAR, 0, 0, 0);
 }
 
+// the Rumble as on the FM-1: one page of eight, SPACE for the room and the repeats; the rest behind EXPERT
 const RTABS = {
-  TAP: [['c', K.R_TAP], ['c', K.R_TAP_POST]],
-  ROUTING: [['c', K.R_ROUTE], ['k', K.R_PREDELAY], ['k', K.R_DECAY], ['k', K.R_SIZE], ['k', K.R_DAMP]],
-  ZEIT: [['c', K.R_DSYNC], ['k', K.R_DTIME], ['k', K.R_FB], ['k', K.R_FBLP]],
-  DRIVE: [['c', K.R_IN_TYPE], ['k', K.R_IN_DRIVE], ['k', K.R_IN_TRIM], ['c', K.R_FB_TYPE], ['k', K.R_FB_DRIVE], ['k', K.R_FB_TRIM],
-    ['c', K.R_RET_TYPE], ['k', K.R_RET_DRIVE], ['k', K.R_RET_TRIM]],
-  FILTER: [['k', K.R_HP], ['k', K.R_LP], ['k', K.R_RES], ['k', K.R_POSTLP]],
+  SPACE: [['c', K.R_ROUTE], ['c', K.R_DSYNC], ['k', K.R_FB], ['k', K.R_PREDELAY], ['k', K.R_HP], ['k', K.R_RES], ['k', K.R_GHOST],
+    ['k', K.R_RET_DRIVE]],
+  EXPERT: [['c', K.R_TAP], ['c', K.R_TAP_POST], ['k', K.R_DAMP], ['k', K.R_DTIME], ['k', K.R_FBLP], ['c', K.R_IN_TYPE],
+    ['k', K.R_IN_TRIM], ['c', K.R_FB_TYPE], ['k', K.R_FB_DRIVE], ['k', K.R_FB_TRIM], ['c', K.R_RET_TYPE], ['k', K.R_RET_TRIM],
+    ['k', K.R_POSTLP]],
 };
 const rDrawers = [];
 function buildRumble() {
@@ -403,10 +415,7 @@ function buildRumble() {
   rDrawers.push(knob(main, { id: K.TP_SEND, label: 'SEND', machine: () => (tr(0) ? tr(0).machine : 1), get: () => (tr(0) ? tr(0).p[K.TP_SEND] : 0),
     set: (v) => { const s = lockTarget(); if (s >= 0 && ui.trk === 0) lock(0, s, K.TP_SEND, v); else setParam(0, K.TP_SEND, v); }, lockable: true,
     getLock: () => (lockTarget() >= 0 && ui.trk === 0 ? lockOf(0, lockTarget(), K.TP_SEND) : undefined) }));
-  rDrawers.push(globalKnob(main, K.R_DECAY, 'TAIL'));
-  rDrawers.push(globalKnob(main, K.R_LP, 'TONE'));
-  rDrawers.push(globalKnob(main, K.SH_DEPTH, 'DEPTH'));
-  rDrawers.push(globalKnob(main, K.R_LEVEL, 'LEVEL'));
+  [K.R_DECAY, K.R_LP, K.R_LEVEL, K.SH_DEPTH, K.SH_LEN, K.R_IN_DRIVE, K.R_SIZE].forEach((id) => rDrawers.push(globalKnob(main, id)));
   const tabs = $('rtabs');
   tabs.innerHTML = '';
   for (const name of Object.keys(RTABS)) {
@@ -688,15 +697,18 @@ function status() {
   if (s.abPend) p.push(`Shape ${s.abPend === 2 ? 'B' : 'A'}`);
   if (s.loadPend) p.push('Projekt-Wechsel');
   if (s.recallPend) p.push('Recall');
-  if (s.patPend) p.push(`Pattern ${s.patPend === 2 ? 'B' : 'A'}`);
+  if (s.patPend) p.push(`Pattern ${s.patPend}`);
   s.piPend.forEach((v, i) => { if (v) p.push(`${PUNCH[i][0]} ${v === 1 ? 'an' : 'aus'}`); });
   // the punch-in bank, the macro, loops, snapshot, pattern
   [...$('punches').children].forEach((b, i) => { b.setAttribute('aria-pressed', String(!!s.pi[i])); b.classList.toggle('pend', !!s.piPend[i]); });
   $('macro').setAttribute('aria-pressed', String(s.macro > 0.01));
   document.querySelectorAll('button.loop').forEach((b) => b.setAttribute('aria-pressed', String(s.loop[ui.trk] === Number(b.dataset.n))));
   $('recall').disabled = !s.snap;
-  $('patA').setAttribute('aria-pressed', String(s.pat === 0));
-  $('patB').setAttribute('aria-pressed', String(s.pat === 1));
+  [...$('pats').querySelectorAll('button.pat')].forEach((b, i) => {
+    b.setAttribute('aria-pressed', String(s.pat === i));
+    b.classList.toggle('pend', s.patPend === i + 1);
+    b.classList.toggle('used', !!(s.patUsed >> i & 1));
+  });
   if (ui.lastPat !== undefined && ui.lastPat !== s.pat) request({ type: 'dump' }).then((d) => { ui.dump = d; render(); });
   ui.lastPat = s.pat;
   if (ui.wasRecall && !s.recallPend) request({ type: 'dump' }).then((d) => { ui.dump = d; render(); });

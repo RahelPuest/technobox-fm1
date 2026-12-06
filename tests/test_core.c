@@ -402,7 +402,7 @@ static void test_project(const char *kit)
     CHECK(n > 0, "project writes");
     err = tb_project_parse(&E, buf, n);
     CHECK(err == 0, "written project parses (line %d)", err);
-    n2 = tb_project_write(E.stage, buf2, sizeof buf2);
+    n2 = tb_project_write(&E.prj, buf2, sizeof buf2);
     CHECK(n == n2 && memcmp(buf, buf2, n) == 0, "round trip is stable");
     /* invalid imports are refused and the project stays */
     tempo = E.prj.g[G_TEMPO - TB_G0];
@@ -1344,6 +1344,132 @@ static void test_demo8(void)
     free(txt);
 }
 
+
+/* 16 patterns (2026-12-06): each its own steps and locks; copy, clear, undo; the file and the store's chunks */
+typedef struct { char *b; uint32_t n, k; } chunks_t;
+static char chunk_store[16][3840];
+static uint32_t chunk_len[16], chunk_n;
+static int chunk_flush(void *ctx, const char *b, uint32_t n)
+{
+    (void)ctx;
+    if (chunk_n >= 16 || n > 3840)
+        return -1;
+    memcpy(chunk_store[chunk_n], b, n);
+    chunk_len[chunk_n++] = n;
+    return 0;
+}
+static int chunk_get(void *ctx, uint32_t k, char *dst, uint32_t max)
+{
+    (void)ctx;
+    if (k >= chunk_n)
+        return -1;
+    memcpy(dst, chunk_store[k], chunk_len[k] < max ? chunk_len[k] : max);
+    return (int)chunk_len[k];
+}
+static void test_patterns(void)
+{
+    static char buf[200000], buf2[200000], cb[3840 + TB_LINE_MAX];
+    uint32_t n, n2, g;
+    float v;
+    int k, err, t, s, any;
+    fresh();
+    CHECK(TB_NPAT == 16, "16 patterns");
+    /* pattern 10: its own trig and lock; pattern 1 keeps its own */
+    tb_set_step(&E, 3, 1, SFLD_TRIG, 1);
+    tb_set_lock(&E, 3, 1, TP_LEVEL, 0.3f);
+    tb_cmd(&E, C_PATTERN, 0, 9, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.cur_pat == 9, "stopped: a pattern switch at once");
+    tb_set_step(&E, 3, 5, SFLD_TRIG, 1);
+    tb_set_lock(&E, 3, 5, TP_LEVEL, 0.7f);
+    tb_set_lock(&E, 3, 5, TP_PAN, -0.5f);
+    run(0.01f, 0);
+    CHECK(tb_lock_get(&E.prj, 9, 3, 5, TP_LEVEL, &v) && v == 0.7f && !tb_lock_get(&E.prj, 9, 3, 1, TP_LEVEL, &v),
+          "pattern 10 has its own lock");
+    CHECK(tb_lock_get(&E.prj, 0, 3, 1, TP_LEVEL, &v) && v == 0.3f && !(E.prj.pat[0].trk[3].st[5].flags & SF_TRIG),
+          "pattern 1 keeps its own");
+    /* four locks a step at most */
+    tb_set_lock(&E, 3, 5, TP_SEND, 0.1f);
+    tb_set_lock(&E, 3, 5, TP_FLT, 0.2f);
+    tb_set_lock(&E, 3, 5, TP_RES, 0.2f);
+    run(0.01f, 0);
+    {
+        uint8_t id[TB_NLOCK];
+        float vv[TB_NLOCK];
+        CHECK(tb_step_locks(&E.prj, 9, 3, 5, id, vv) == 4 && !tb_lock_get(&E.prj, 9, 3, 5, TP_RES, &v), "four locks a step");
+    }
+    /* the locks play: the trig on step 6 takes LEVEL 0.7 */
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.8f, 0);
+    CHECK(fabsf(tb_eff(&E, 3, TP_LEVEL) - 0.7f) < 1e-6f, "pattern 10's lock plays (%g)", tb_eff(&E, 3, TP_LEVEL));
+    /* switching while playing: on the one */
+    tb_cmd(&E, C_PATTERN, 0, 15, 0);
+    run(0.05f, 0);
+    CHECK(E.prj.cur_pat == 9 && E.pat_pend, "playing: the switch waits");
+    run(2.5f, 0);
+    CHECK(E.prj.cur_pat == 15 && log_count(LG_PATTERN, -1, &g) >= 1, "pattern 16 on the one");
+    tb_cmd(&E, C_STOP, 0, 0, 0);
+    tb_cmd(&E, C_PATTERN, 0, 9, 0);
+    run(0.01f, 0);
+    /* copy 10 into 13 (the locks too), then clear 13, then undo the clear */
+    tb_cmd(&E, C_PAT_COPY, 0, 12, 0);
+    run(0.01f, 0);
+    CHECK((E.prj.pat[12].trk[3].st[5].flags & SF_TRIG) && tb_lock_get(&E.prj, 12, 3, 5, TP_PAN, &v) && v == -0.5f &&
+          tb_lock_get(&E.prj, 9, 3, 5, TP_PAN, &v), "copy: steps and locks, the source kept");
+    tb_cmd(&E, C_PATTERN, 0, 12, 0);
+    tb_cmd(&E, C_UNDO_MARK, 0, 0, 0);
+    tb_cmd(&E, C_PAT_CLEAR, 0, 12, 0);
+    run(0.01f, 0);
+    CHECK(!(E.prj.pat[12].trk[3].st[5].flags & SF_TRIG) && !tb_lock_get(&E.prj, 12, 3, 5, TP_PAN, &v) &&
+          tb_lock_get(&E.prj, 9, 3, 5, TP_PAN, &v) && E.prj.pat[12].trk[3].machine == E.prj.pat[9].trk[3].machine,
+          "clear: steps and locks gone, the sounds and the other patterns stay");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK((E.prj.pat[12].trk[3].st[5].flags & SF_TRIG) && tb_lock_get(&E.prj, 12, 3, 5, TP_PAN, &v) && v == -0.5f,
+          "undo brings the pattern and its locks back");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(!tb_lock_get(&E.prj, 12, 3, 5, TP_PAN, &v) && tb_lock_get(&E.prj, 9, 3, 5, TP_PAN, &v), "redo: cleared again");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    /* the file: written, read back, the same; the default patterns left out */
+    n = tb_project_write(&E.prj, buf, sizeof buf);
+    CHECK(n > 0 && strstr(buf, "pat 9\n") && strstr(buf, "pat 12\n") && !strstr(buf, "pat 4\n"), "unused patterns left out");
+    err = tb_project_parse(&E, buf, n);
+    n2 = tb_project_write(&E.prj, buf2, sizeof buf2);
+    CHECK(!err && n == n2 && !memcmp(buf, buf2, n), "16 patterns round trip (err %d)", err);
+    /* a full project: every pattern, every track, every step, many locks; in chunks of 3840 */
+    fresh();
+    any = 1;
+    for (k = 0; k < TB_NPAT && any; k++) {
+        tb_cmd(&E, C_PATTERN, 0, (uint16_t)k, 0);
+        for (t = 2; t < TB_NTRK; t++)
+            for (s = 0; s < 16; s++)
+                if ((s + t + k) % 3 == 0) {
+                    tb_set_step(&E, t, s, SFLD_TRIG, 1);
+                    if (s % 6 == 0)
+                        tb_set_lock(&E, t, s, TP_LEVEL, 0.25f + 0.01f * (float)k);
+                }
+        run(0.01f, 0);
+    }
+    chunk_n = 0;
+    n = tb_project_write_chunks(&E.prj, cb, 3840, chunk_flush, 0);
+    n2 = tb_project_write(&E.prj, buf, sizeof buf);
+    CHECK(n > 3840 && n == n2 && chunk_n == n / 3840 + 1, "written in chunks (%u bytes, %u chunks)", n, chunk_n);
+    err = tb_project_parse_chunks(&E, chunk_get, 0, cb, 3840);
+    n2 = tb_project_write(&E.prj, buf2, sizeof buf2);
+    CHECK(!err && n2 == n && !memcmp(buf, buf2, n), "read back from chunks, the same (err %d)", err);
+    CHECK(tb_lock_get(&E.prj, 15, 3, 12, TP_LEVEL, &v) && fabsf(v - 0.4f) < 1e-4f, "pattern 16's lock from the chunks");
+    /* a broken line in the last chunk: refused, the project as it was */
+    chunk_len[chunk_n - 1] -= 5;
+    memcpy(chunk_store[chunk_n - 1] + chunk_len[chunk_n - 1] - 4, "\nst X", 5);
+    chunk_len[chunk_n - 1] += 1;
+    err = tb_project_parse_chunks(&E, chunk_get, 0, cb, 3840);
+    n2 = tb_project_write(&E.prj, buf2, sizeof buf2);
+    CHECK(err > 0 && n2 == n && !memcmp(buf, buf2, n), "a broken chunk refused, nothing changed (line %d)", err);
+    printf("  full project: %u bytes of text, %u of the project's %d locks\n", n, E.prj.nlock, TB_NLOCKS);
+}
+
 int main(int argc, char **argv)
 {
     const char *kit = argc > 1 ? argv[1] : "kits/01-first-cut.tbx";
@@ -1366,6 +1492,7 @@ int main(int argc, char **argv)
     test_rumble_audit();
     test_live_audit();
     test_round2();
+    test_patterns();
     {
         int i;
         static const char *kits[] = {"kits/02-dry-hypnotic.tbx", "kits/03-industrial-fm.tbx", "kits/04-freeze-slice.tbx"};

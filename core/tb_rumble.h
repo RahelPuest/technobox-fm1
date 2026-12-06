@@ -17,10 +17,12 @@
 #define TB_SR_MAX 48000
 #endif
 #define TB_PRE_MAX (TB_SR_MAX / 5 + 64)          /* 200 ms (int16) */
-#define TB_FDN_N 4
-#define TB_FDN_MAX (2861 * TB_SR_MAX / 44100 + 8) /* the longest hall line at SIZE 1 */
-#define TB_AP1_MAX (241 * TB_SR_MAX / 44100 + 8)
-#define TB_AP2_MAX (587 * TB_SR_MAX / 44100 + 8)
+#define TB_FDN_N 8
+#define TB_FDN_SUM 15498                             /* the 8 hall lines' lengths at 44.1 kHz and SIZE 1, summed */
+#define TB_FDN_MOD 24                                /* the modulated lines' sway, samples at 44.1 kHz */
+#define TB_FDN_MAX ((TB_FDN_SUM + TB_FDN_N * (TB_FDN_MOD + 4)) * (TB_SR_MAX / 100) / 441 + TB_FDN_N * 8)
+#define TB_AP_N 4
+#define TB_AP_MAX ((210 + 159 + 562 + 410) * (TB_SR_MAX / 100) / 441 + TB_AP_N * 8)
 #define TB_DLY_MAX (TB_SR_MAX + 64)               /* 1 s (int16): D TIME's whole range, 1/2 down to 120 BPM */
 
 enum { RT_REVERB = 0, RT_DELAY, RT_DLY_REV, RT_REV_DLY };
@@ -31,11 +33,14 @@ typedef struct {
     int16_t pre[TB_PRE_MAX];     /* scale 1/8192 */
     int32_t pre_w;
     float pre_len;
-    /* the hall: input diffusion, a 4-line feedback delay network with a Householder mix */
-    float ap1[TB_AP1_MAX], ap2[TB_AP2_MAX];
-    int32_t ap1_w, ap2_w, ap1_len, ap2_len;
-    float fdn[TB_FDN_N][TB_FDN_MAX];
-    int32_t fdn_w, fdn_len[TB_FDN_N];
+    /* the hall: four input allpasses, an 8-line feedback delay network with a Hadamard mix, two of its lines swaying
+     * slowly (no fixed comb: the ringing of a small network is what sounds metallic); lines in int16, scale 1/8192 */
+    float ap[TB_AP_MAX];
+    int32_t ap_off[TB_AP_N], ap_len[TB_AP_N], ap_w[TB_AP_N];
+    int16_t fdn[TB_FDN_MAX];
+    int32_t fdn_off[TB_FDN_N], fdn_cap[TB_FDN_N], fdn_w[TB_FDN_N];
+    float fdn_len[TB_FDN_N];
+    float lfo_ph[2], lfo_inc[2], mod_depth;
     float fdn_g[TB_FDN_N], fdn_g_now[TB_FDN_N];
     float fdn_lp[TB_FDN_N], damp_c, damp_now;
     /* the delay (int16 storage, scale 1/8192: +-4 range) */

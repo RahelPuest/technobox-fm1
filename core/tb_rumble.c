@@ -2,11 +2,14 @@
  * Copyright (C) 2026 TECHNOBOX contributors */
 #include "tb_rumble.h"
 
-/* hall line lengths at 44.1 kHz and SIZE 1 (mutually prime-ish, 38..65 ms) */
-static const int32_t FDN_BASE[TB_FDN_N] = {1693, 1979, 2311, 2861};
-#define AP1_BASE 241
-#define AP2_BASE 587
+/* hall line lengths at 44.1 kHz and SIZE 1: primes, 23..65 ms, spread so that no two share a low common multiple
+ * (sum: TB_FDN_SUM) */
+static const int32_t FDN_BASE[TB_FDN_N] = {1031, 1327, 1523, 1801, 2053, 2311, 2591, 2861};
+/* the input diffusers (Dattorro's 142/107/379/277 at 29.8 kHz, here at 44.1 kHz) and their gains */
+static const int32_t AP_BASE[TB_AP_N] = {210, 159, 562, 410};
+static const float AP_G[TB_AP_N] = {0.75f, 0.75f, 0.625f, 0.625f};
 #define DLY_SCALE 8192.0f
+#define RV_OUT 0.77f /* the hall's return level (set against the 4-line hall it replaced: the same loudness) */
 
 static void r_zero(void *p, uint32_t n)
 {
@@ -18,8 +21,7 @@ static void r_zero(void *p, uint32_t n)
 void tb_rumble_clear(tb_rumble_t *r)
 {
     r_zero(r->pre, sizeof r->pre);
-    r_zero(r->ap1, sizeof r->ap1);
-    r_zero(r->ap2, sizeof r->ap2);
+    r_zero(r->ap, sizeof r->ap);
     r_zero(r->fdn, sizeof r->fdn);
     r_zero(r->dly, sizeof r->dly);
     r_zero(r->fdn_lp, sizeof r->fdn_lp);
@@ -39,12 +41,26 @@ void tb_rumble_init(tb_rumble_t *r, float sr)
         sr = (float)TB_SR_MAX;
     r->sr = sr;
     r->inv_sr = 1.0f / sr;
-    r->ap1_len = (int32_t)((float)AP1_BASE * sr / 44100.0f);
-    r->ap2_len = (int32_t)((float)AP2_BASE * sr / 44100.0f);
-    for (i = 0; i < TB_FDN_N; i++) {
-        r->fdn_len[i] = FDN_BASE[i];
-        r->fdn_g[i] = r->fdn_g_now[i] = 0.5f;
+    {
+        int32_t off = 0;
+        for (i = 0; i < TB_AP_N; i++) {
+            r->ap_off[i] = off;
+            r->ap_len[i] = (int32_t)((float)AP_BASE[i] * sr / 44100.0f);
+            off += r->ap_len[i] + 1;
+        }
+        off = 0;
+        for (i = 0; i < TB_FDN_N; i++) { /* each line's room: its longest (SIZE 1) plus the sway, at this rate */
+            r->fdn_off[i] = off;
+            r->fdn_cap[i] = (int32_t)((float)(FDN_BASE[i] + TB_FDN_MOD + 4) * sr / 44100.0f) + 4;
+            off += r->fdn_cap[i];
+            r->fdn_len[i] = (float)FDN_BASE[i];
+            r->fdn_g[i] = r->fdn_g_now[i] = 0.5f;
+        }
     }
+    /* the two swaying lines: 0.61 and 0.83 Hz, apart so that they never line up */
+    r->lfo_inc[0] = 0.61f / sr;
+    r->lfo_inc[1] = 0.83f / sr;
+    r->lfo_ph[1] = 0.25f;
     r->dc_r = 1.0f - 110.0f / sr; /* ~17 Hz */
     r->feed_a = tb_smooth_coef(3.0f, sr);
     r->ret_a = tb_smooth_coef(4.0f, sr);
@@ -80,15 +96,14 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
     r->frozen = (uint8_t)(p->freeze != 0);
     t60 = tb_clampf(p->decay_s, 0.1f, 30.0f);
     for (i = 0; i < TB_FDN_N; i++) {
-        int32_t len = (int32_t)((float)FDN_BASE[i] * scale);
-        if (len > TB_FDN_MAX - 1)
-            len = TB_FDN_MAX - 1;
-        if (len < 64)
-            len = 64;
+        float len = (float)FDN_BASE[i] * scale;
+        if (len < 64.0f)
+            len = 64.0f;
         r->fdn_len[i] = len;
         /* per-line gain for the T60: 10^(-3 len / (T60 sr)); Freeze holds it at 1 (lossless) */
-        r->fdn_g[i] = r->frozen ? 1.0f : tb_exp2f(-9.9657843f * (float)len / (t60 * sr));
+        r->fdn_g[i] = r->frozen ? 1.0f : tb_exp2f(-9.9657843f * len / (t60 * sr));
     }
+    r->mod_depth = (float)TB_FDN_MOD * 0.5f * sr / 44100.0f * (0.4f + 0.6f * size);
     r->damp_c = r->frozen ? 0.0f : tb_onepole_coef(tb_clampf(p->damp_hz, 200.0f, 0.45f * sr), sr);
     /* delay time: synced to the tempo or free, in samples; slewed in the tick */
     {
@@ -129,11 +144,27 @@ float tb_rumble_tap(tb_rumble_t *r, float pre, float post, float tailw, int tap,
     return x;
 }
 
+/* a line's read, d samples back (fractional, linear) */
+static float fdn_read(const tb_rumble_t *r, int i, float d)
+{
+    float rp = (float)r->fdn_w[i] - d, fr, a, b;
+    int32_t i0, i1, cap = r->fdn_cap[i];
+    if (rp < 0.0f)
+        rp += (float)cap;
+    i0 = (int32_t)rp;
+    fr = rp - (float)i0;
+    if (i0 >= cap)
+        i0 -= cap;
+    i1 = i0 + 1 >= cap ? 0 : i0 + 1;
+    a = (float)r->fdn[r->fdn_off[i] + i0];
+    b = (float)r->fdn[r->fdn_off[i] + i1];
+    return (a + (b - a) * fr) * (1.0f / DLY_SCALE);
+}
+
 static float reverb(tb_rumble_t *r, float x)
 {
-    float o[TB_FDN_N], s, y, d;
+    float o[TB_FDN_N], y, d;
     int i;
-    int32_t w = r->fdn_w;
     /* pre-delay (fractional read not needed: the length changes only between blocks) */
     {
         int32_t rd = r->pre_w - (int32_t)r->pre_len;
@@ -144,53 +175,61 @@ static float reverb(tb_rumble_t *r, float x)
         if (++r->pre_w >= TB_PRE_MAX)
             r->pre_w = 0;
     }
-    /* two input allpasses (g 0.6): the hit smeared before it enters the network */
-    {
-        int32_t rd = r->ap1_w - r->ap1_len;
-        float z;
+    /* four input allpasses: the hit smeared into a dense wash before it enters the network */
+    for (i = 0; i < TB_AP_N; i++) {
+        float *buf = r->ap + r->ap_off[i], z;
+        int32_t w = r->ap_w[i], rd = w - r->ap_len[i];
         if (rd < 0)
-            rd += TB_AP1_MAX;
-        z = r->ap1[rd];
-        y = -0.6f * x + z;
-        r->ap1[r->ap1_w] = x + 0.6f * y;
-        if (++r->ap1_w >= TB_AP1_MAX)
-            r->ap1_w = 0;
-        x = y;
-        rd = r->ap2_w - r->ap2_len;
-        if (rd < 0)
-            rd += TB_AP2_MAX;
-        z = r->ap2[rd];
-        y = -0.6f * x + z;
-        r->ap2[r->ap2_w] = x + 0.6f * y;
-        if (++r->ap2_w >= TB_AP2_MAX)
-            r->ap2_w = 0;
+            rd += r->ap_len[i] + 1;
+        z = buf[rd];
+        y = -AP_G[i] * x + z;
+        buf[w] = x + AP_G[i] * y;
+        if (++w > r->ap_len[i])
+            w = 0;
+        r->ap_w[i] = w;
         x = y;
     }
-    /* the network: read, damp, mix (Householder: o_i - 0.5 * sum), write back with the input */
+    /* the network: read (lines 2 and 5 sway), damp, apply the decay */
     r->damp_now += (r->damp_c - r->damp_now) * 0.002f;
-    s = 0.0f;
+    for (i = 0; i < 2; i++) {
+        r->lfo_ph[i] += r->lfo_inc[i];
+        if (r->lfo_ph[i] >= 1.0f)
+            r->lfo_ph[i] -= 1.0f;
+    }
     for (i = 0; i < TB_FDN_N; i++) {
-        int32_t rd = w - r->fdn_len[i];
-        if (rd < 0)
-            rd += TB_FDN_MAX;
+        float len = r->fdn_len[i];
+        if (i == 2)
+            len += r->mod_depth * (1.0f + tb_sin_turns(r->lfo_ph[0]));
+        else if (i == 5)
+            len += r->mod_depth * (1.0f + tb_sin_turns(r->lfo_ph[1]));
         r->fdn_g_now[i] += (r->fdn_g[i] - r->fdn_g_now[i]) * 0.002f;
-        d = r->fdn[i][rd];
+        d = fdn_read(r, i, len);
         r->fdn_lp[i] = d + (r->fdn_lp[i] - d) * r->damp_now;
         o[i] = r->fdn_lp[i] * r->fdn_g_now[i];
-        s += o[i];
     }
-    s *= 0.5f;
-    y = 0.0f;
+    /* the output: every line, signs alternating (taken before the mix: decorrelated) */
+    y = o[0] - o[1] + o[2] - o[3] + o[4] - o[5] + o[6] - o[7];
+    /* the mix: an 8-point Hadamard transform, scaled by 1/sqrt(8) (energy kept: lossless at gain 1) */
+    {
+        int h, j;
+        for (h = 1; h < TB_FDN_N; h <<= 1)
+            for (i = 0; i < TB_FDN_N; i += h << 1)
+                for (j = i; j < i + h; j++) {
+                    float a = o[j], b = o[j + h];
+                    o[j] = a + b;
+                    o[j + h] = a - b;
+                }
+    }
     for (i = 0; i < TB_FDN_N; i++) {
-        float v = o[i] - s + x * 0.5f;
-        /* a safety bound far above any musical level: never an unbounded rise */
-        r->fdn[i][w] = tb_clampf(v, -8.0f, 8.0f);
-        y += (i & 1) ? -o[i] : o[i];
+        /* the input into every line with its own sign; a safety bound far above any musical level */
+        float v = o[i] * 0.35355339f + ((0x96 >> i) & 1 ? -x : x) * 0.35f;
+        int16_t *buf = r->fdn + r->fdn_off[i];
+        v = tb_clampf(v, -3.99f, 3.99f) * DLY_SCALE;
+        buf[r->fdn_w[i]] = (int16_t)(v + (v < 0.0f ? -0.5f : 0.5f)); /* rounded: a cut toward 0 eats the tail */
+        if (++r->fdn_w[i] >= r->fdn_cap[i])
+            r->fdn_w[i] = 0;
     }
-    if (++w >= TB_FDN_MAX)
-        w = 0;
-    r->fdn_w = w;
-    return y * 0.7f;
+    return y * RV_OUT;
 }
 
 static float delay(tb_rumble_t *r, float x)
