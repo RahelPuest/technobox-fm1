@@ -10,7 +10,7 @@ Getestet auf macOS 14 (Apple Silicon), 2026-11-26.
 | Emscripten (emcc 6.0.13) | `technobox.wasm` | `~/emsdk` |
 | Node ≥ 20, `npm ci` | Paritätstest, Playwright 1.56.1 (gepinnt) | `npx playwright install chromium` |
 | Python 3.10+, Pillow, fontTools, libfribidi | fm1-bases Font-Generator (Host- und Device-Build) | siehe `../jungle_os/docs/development/setup.md` |
-| Docker, JieLi-Toolchain, AC79-SDK | Device-Paket `.fwsc` | `base/tools/get_toolchain.sh`; SDK `AC79NN_SDK_V1.2.1_2023-12-13` nach `~/fw-AC79_AIoT_SDK` |
+| Docker, JieLi-Toolchain, AC79-SDK | Device-Paket `.fwsc` | `base/tools/get_toolchain.sh`; SDK `AC79NN_SDK_V1.2.1_2023-12-13` nach `~/fw-AC79_AIoT_SDK` (gitee `Jieli-Tech/fw-AC79_AIoT_SDK`, Commit `d179b448` auf `release/AC79NN_SDK_V1.2.0`; kein Tag, der Branch-HEAD hat einen anderen `uboot.boot`); `JIELI_TOOLCHAIN=~/.jieli/toolchain` und `AC79_SDK=~/fw-AC79_AIoT_SDK` setzen. Auf Apple Silicon reicht Colima statt Docker Desktop: `brew install colima docker`, `colima start --vm-type vz --vz-rosetta` |
 
 ```sh
 git clone --recursive https://github.com/RahelPuest/technobox-fm1 technobox && cd technobox    # base/ = fm1-base b0976f2 (gepinnt)

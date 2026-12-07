@@ -13,7 +13,7 @@ Microtiming, Ratchets und freien Spurlängen. Dazu ein **Browser-Emulator** mit 
 |---|---|
 | Engine | 9 Kicks, 13 Percussion- und 15 Bass/Synth-Machines, Rumble als 5 Machines (HALL mit 6 Routings inkl. Mehrband, 3 Hall-Charaktere, 6 Presets, 3 Drive-Slots), Volume Shaper A/B, FX-Delay, Sequencer mit Locks, Micro, Ratchets, Slide, Bedingungen, freie Spurlängen; Punch-in-Bank, Snapshot/Recall, 4 Szenen mit MORPH, 16 Patterns, Spur-Loops, Fill, Makro |
 | Geprüft | 434 Engine-Checks, 10 Golden-Renders (5 Kits × 2 Raten), Host-Simulator der ganzen FM-1-App; nativ/WASM-Parität und Browser-Smoke zuletzt mit 0.4.0 (0.5.0 und 0.6.0 sind im Browser noch nicht gebaut) |
-| FM-1-Paket | `technobox.fwsc`, Identität FM-1_8700, Release `technobox-0.4.0.fwsc` (FM-1_87000400), Image 226 KB, Pool 329/344 KB, .bss 82/96 KB |
+| FM-1-Paket | `technobox.fwsc`, Identität FM-1_8700; Stand 0.6.0 (Dev-Build 09F8C58A, 2026-12-07): Image 281 KB, Pool 335/344 KB, .data+.bss 85/96 KB, RAM-Code 5/32 KB; letztes Release `technobox-0.4.0.fwsc` (FM-1_87000400) |
 | Offen | alles am Gerät (CPU, Installation), Hörprüfung – siehe [Feature-Matrix](docs/feature-matrix.md) |
 
 ## Online
