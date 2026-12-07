@@ -42,6 +42,17 @@ key w2 up
 wait 50
 expect locks2 1
 expect trig2 0
+# step held + REC held + the knob: just that lock off (REC's release then clears nothing, the grid stays)
+key w2 down
+wait 30
+press REC
+turn K1 1
+release REC
+key w2 up
+wait 50
+expect locks2 0
+expect trig2 0
+expect grid 1
 # the kick machine by PRESET: chosen, nothing changes until OCT+ loads it; SEL + HOME undoes the load
 turn PRESET 2
 wait 100
@@ -55,11 +66,14 @@ tap HOME
 release SEL
 wait 100
 expect machine 1
+expect redo_ok 1
+# SEL + OCT+: redo (forward again)
 press SEL
-tap HOME
+tap OCT+
 release SEL
 wait 100
 expect machine 3
+expect redo_ok 0
 # track 7 (bass): select, change the machine, set a note on a held step
 tapkey b6
 wait 50
@@ -68,6 +82,14 @@ expect machine 14
 turn PRESET 1
 wait 100
 tap OCT-
+wait 50
+expect machine 14
+# another control drops the choice: OCT+ after a knob is the octave again, nothing loads
+turn PRESET 1
+wait 100
+turn K1 1
+wait 50
+tap OCT+
 wait 50
 expect machine 14
 turn PRESET 1
@@ -107,6 +129,13 @@ tap LFO
 release SEL
 wait 50
 expect ab 0
+# FX down and a knob turned at once: the layer at once (the knob is PERFORM's, not the page's)
+press FX
+turn K1 1 20
+expect perf 1
+release FX
+wait 50
+expect perf 0
 # hold FX: the PERFORM layer; white keys are the punch-ins while held
 press FX
 wait 350
@@ -147,7 +176,7 @@ expect perf 0
 release FX
 wait 50
 expect perf 0
-expect page 10
+expect page 7
 # SEL + FX latches PERFORM; FX ends it
 press SEL
 tap FX
@@ -156,6 +185,21 @@ wait 50
 expect perf 1
 tapkey w3
 wait 50
+# GLO held over the latched PERFORM: a held punch-in goes on, PERFORM comes back on GLO's release
+key w3 down
+wait 50
+expect punch3 1
+press GLO
+wait 350
+expect layer 4
+expect punch3 1
+release GLO
+wait 50
+expect perf 1
+expect punch3 1
+key w3 up
+wait 50
+expect punch3 0
 tap FX
 wait 50
 expect perf 0
@@ -179,12 +223,24 @@ tapkey b2
 release ARP
 wait 2200
 expect mute2 0
-expect page 10
+expect page 7
 # a short tap on ARP: the LIVE page, never the layer
 tap ARP
 wait 50
 expect layer 0
-expect page 14
+expect page 11
+# PRESET on LIVE chooses a pattern, OCT+ switches to it (no switch on a stray detent)
+turn PRESET 1
+wait 50
+expect pattern 0
+tap OCT+
+wait 2200
+expect pattern 1
+turn PRESET -1
+wait 50
+tap OCT+
+wait 2200
+expect pattern 0
 # the SEQ page: the track's length; a held step: ratchet and accent with K3 / K1 on row 2
 tap SEQ
 wait 50
@@ -224,7 +280,17 @@ key w5 up
 wait 50
 expect ratchet5 3
 expect trig5 0
+# the edited step stays on the SEQ page a second after its key went up (a late turn still reaches it)
+expect row 1
+turn K3 1
+wait 100
+expect cond5 4
+wait 1200
 expect row 0
+turn K3 -1
+wait 100
+expect cond5 4
+expect len 16
 # a step held + REC: its locks cleared, again: the step
 key w5 down
 wait 30
@@ -240,6 +306,7 @@ tapkey w6
 release SEL
 wait 50
 expect accent6 1
+wait 2700
 shot seq.png
 # a stop lets held punch-ins go
 press FX
@@ -255,15 +322,24 @@ wait 50
 tap ENV
 wait 50
 expect page 4
+wait 2700
 shot rumble.png
 turn K2 2
-wait 50
+wait 100
+shot popup.png
+wait 700
 shot popup-help.png
+wait 2000
 tap ENV
 wait 50
 expect page 4
 expect row 1
 shot rumble2.png
+tap ENV
+wait 50
+expect page 4
+expect row 2
+shot rumble-machine.png
 tap ENV
 wait 50
 expect page 5
@@ -310,7 +386,7 @@ tap FX
 wait 50
 tap FX
 wait 50
-expect page 11
+expect page 8
 turn K2 10
 turn K3 5
 wait 200
@@ -318,7 +394,8 @@ shot master.png
 expect nan 0
 tap LFO
 wait 50
-expect page 9
+expect page 6
+wait 2700
 shot shaper.png
 tap HOME
 wait 50
@@ -372,7 +449,7 @@ wait 50
 turn SELECT -2
 wait 50
 expect track 1
-turn K1 5
+turn K1 5 200
 wait 50
 expect kick_send_milli 627
 key w0 down
@@ -406,12 +483,49 @@ press ARP
 tap REC
 release ARP
 wait 100
+expect pat_trigs12 >0
+press ARP
+press REC
+wait 1100
+release REC
+release ARP
+wait 100
 expect pat_trigs12 0
 press SEL
 tap HOME
 release SEL
 wait 100
 expect pat_trigs12 >0
+# copying onto a pattern with steps needs the key twice (pattern 12 emptied, then copied over pattern 1); undoable
+press ARP
+press REC
+wait 1100
+release REC
+release ARP
+wait 100
+expect pat_trigs12 0
+expect pat_trigs1 >0
+press ARP
+press SEL
+tapkey w0
+release SEL
+release ARP
+wait 100
+expect pat_trigs1 >0
+press ARP
+press SEL
+tapkey w0
+wait 50
+tapkey w0
+release SEL
+release ARP
+wait 100
+expect pat_trigs1 0
+press SEL
+tap HOME
+release SEL
+wait 100
+expect pat_trigs1 >0
 press ARP
 tapkey w0
 release ARP
@@ -468,6 +582,22 @@ shot rumble-preset.png
 tap OCT+
 wait 50
 expect rlp 180
+# a scene waiting for the one: its key again calls it off; SEL + HOME calls one off too
+press GLO
+tapkey w8
+wait 50
+tapkey w8
+release GLO
+wait 2200
+expect rlp 180
+press GLO
+tapkey w8
+release GLO
+press SEL
+tap HOME
+release SEL
+wait 2200
+expect rlp 180
 press GLO
 tapkey w8
 release GLO
@@ -481,7 +611,7 @@ expect rlp 600
 tap GLO
 wait 50
 expect layer 0
-expect page 15
+expect page 12
 # ARP held + K1: MORPH towards the snapshot
 press ARP
 turn K1 20
@@ -509,6 +639,7 @@ expect machine 6
 press EDIT
 wait 400
 expect layer 3
+wait 1300
 shot machines.png
 tapkey w6
 wait 100
@@ -544,14 +675,237 @@ tap HOME
 release SEL
 wait 50
 expect machine 25
-# save into the flash: refused while playing, then stopped
+# save into the flash: while playing it waits for the stop (the flash stops the sound), then it saves
 tap SAVE
 wait 300
 expect store_writes 0
 tap PLAY
 wait 100
-tap SAVE
-wait 300
 expect store_writes >0
+# 0.5: SEQ held + ALGO shifts the selected track's steps, + PRESET reverses it; SEL + HOME undoes a hold's shifts at once
+# (T4's steps 3, 7, 11, 15: tmask 0x4444)
+tap REC
+wait 50
+expect grid 1
+expect tmask 17476
+press SEQ
+wait 30
+turn ALGO 1
+wait 50
+turn ALGO 1
+wait 50
+release SEQ
+wait 50
+expect tmask 4369
+press SEQ
+wait 30
+turn PRESET 1
+wait 50
+release SEQ
+wait 50
+expect tmask 34952
+press SEQ
+wait 30
+turn ALGO -1
+wait 50
+release SEQ
+wait 50
+expect tmask 17476
+press SEL
+tap HOME
+release SEL
+wait 50
+expect tmask 34952
+press SEL
+tap HOME
+release SEL
+wait 50
+expect tmask 4369
+press SEL
+tap HOME
+release SEL
+wait 50
+expect tmask 17476
+tap REC
+wait 50
+expect grid 0
+# the pattern chain: ARP held, pattern 1 held, 3 tapped twice: 1 for 4 bars, 3 for 8
+press ARP
+wait 350
+key w0 down
+wait 30
+tapkey w2
+wait 30
+tapkey w2
+wait 30
+shot chain.png
+key w0 up
+release ARP
+wait 50
+expect chain_links 2
+expect chain_bars0 4
+expect chain_on 1
+# CHAIN off again: LIVE (ARP tapped), the third row, K2
+tap ARP
+wait 50
+turn ALGO 1
+turn ALGO 1
+wait 50
+turn K2 -1
+wait 50
+expect chain_on 0
+# LIVE REC: a knob's motion recorded (MASTER: the DJ filter); REC held + the knob: the lane off
+press REC
+tap PLAY
+release REC
+wait 50
+expect liverec 1
+expect playing 1
+tap FX
+wait 50
+tap FX
+wait 50
+turn K1 5
+wait 200
+turn K1 5
+wait 200
+expect motion_lanes 1
+shot motion.png
+press REC
+turn K1 1
+release REC
+wait 50
+expect motion_lanes 0
+expect liverec 1
+tap REC
+wait 50
+expect liverec 0
+# TAPE STOP: PERFORM, white 12
+press FX
+wait 350
+key w11 down
+wait 200
+expect tape 1
+shot tape.png
+key w11 up
+release FX
+wait 50
+expect tape 0
+expect nan 0
+tap PLAY
+wait 100
+expect playing 0
+# MIDI clock out (CLK OUT on by default): ticks go out
+expect clocks_out >20
+# MIDI clock in: GLOBAL, the third row, K1 CLK IN; a start and 125 BPM of ticks: it plays at their tempo
+tap GLO
+wait 50
+turn ALGO 1
+turn ALGO 1
+wait 50
+turn K1 1
+wait 50
+midi FA
+wait 50
+expect playing 0
+clock 192 20
+wait 100
+expect playing 1
+expect ext_run 1
+midi FC
+wait 50
+expect playing 0
+turn K1 -1
+wait 50
+# project slots: PRESET on GLOBAL chooses one, OCT+ switches (this one saved first); the slot comes back after a reboot
+expect slot 0
+turn PRESET 1
+wait 50
+tap OCT+
+wait 300
+expect slot 1
+expect machine 6
+reboot
+wait 600
+expect slot 1
+tap GLO
+wait 50
+turn PRESET -1
+wait 50
+tap OCT+
+wait 300
+expect slot 0
+expect machine 25
+# 0.6: EDIT held, OCT+: the machines' second page (white 1 CLAP, white 10 REESE, black 1 HOOVER), OCT- back
+press EDIT
+wait 350
+tap OCT+
+wait 50
+shot machines-p2.png
+tapkey w0
+release EDIT
+wait 50
+expect machine 32
+press EDIT
+wait 350
+expect mach_pg 1
+tapkey w9
+release EDIT
+wait 50
+expect machine 34
+press EDIT
+wait 350
+tapkey b0
+release EDIT
+wait 50
+expect machine 37
+press EDIT
+wait 350
+tap OCT-
+wait 50
+expect mach_pg 0
+tapkey w0
+release EDIT
+wait 50
+expect machine 5
+# the kick: white 1..9, BOOM on white 5
+tap REC
+wait 50
+press SEL
+tapkey b0
+release SEL
+wait 50
+tap REC
+wait 50
+expect track 0
+press EDIT
+wait 350
+tapkey w4
+release EDIT
+wait 50
+expect machine 27
+# the Rumble lane: white 1..5 its machine (ROLLER on white 2), its controls named after it
+tap REC
+wait 50
+press SEL
+tapkey b1
+release SEL
+wait 50
+tap REC
+wait 50
+expect track 1
+press EDIT
+wait 350
+tapkey w1
+wait 50
+shot rumble-machines.png
+release EDIT
+wait 50
+expect rmach 1
+tap PLAY
+wait 1500
+expect nan 0
+tap PLAY
+wait 50
 wavstop
 expect nan 0

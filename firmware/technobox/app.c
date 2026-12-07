@@ -15,16 +15,19 @@
  *   encoders SELECT the track, ALGO the row, PRESET the machine (SHAPER: the curve, RUMBLE / SPACE: the Rumble
  *              preset, LIVE: the pattern), K1..K4 the row
  *   tap      HOME tracks · SEQ track/step · EDIT sound, track FX · ENV Rumble pages · LFO shaper · FX delay, master,
- *            punch, accent · ARP song · GLO global · SAVE (stopped) · PLAY start/stop
- *   hold     FX (300 ms or with a key) PERFORM: white 1..6 CUT SLICE THROW BAND REPEAT FREEZE, 7 fill, 8 macro,
- *              9..11 loop 2/4/8; K1..K4 the punch targets; SEL + FX latches it (FX ends it)
+ *            punch, accent · ARP live · GLO global · SAVE (playing: at the stop) · PLAY start/stop
+ *   hold     FX (300 ms, or at once with a key or a knob) PERFORM: white 1..6 CUT SLICE THROW BAND REPEAT FREEZE,
+ *              7 fill, 8 macro, 9..11 loop 2/4/8; K1..K4 master filter, R SND, TONE, THROW; SEL + FX latches it
  *            EDIT (300 ms or with a key) MACHINE: each machine on a key (white 1..9 and black 7..8 percussion,
  *              white 10..14 bass, black 1..6 synth, 11 none; the kick: white 1..4), loaded at once (SEL + HOME undoes it); K1..K4 its sound
- *            ARP PATTERN: white 1..16 the 16 patterns (PAT Q; SEL: the playing one copied there), black 1..8 mutes
- *              (MUTE Q; SEL: solo), REC clears the playing pattern (undoable), OCT- recall, SEL + OCT+ snapshot
- *            GLO MUTE: white or black 1..8 a track's mute (MUTE Q; SEL: solo), white 16 all back in; white 9..12 the
- *              scenes 1..4 (a tap recalls, SN Q; SEL + it stores); K1 MUTE Q, K2 MORPH, K3 MORPH TO, K4 RECALL Q
- *   SEL      + PLAY panic, + LFO shape A/B, + SELECT tempo, + K fine; alone: the next row / page
+ *            ARP PATTERN: white 1..16 the 16 patterns (PAT Q; SEL: the playing one copied there, onto one with
+ *              content only on a second press), black 1..8 mutes (MUTE Q; SEL: solo), 9..11 the Rumble's toggles,
+ *              REC held 1 s clears the playing pattern (undoable), OCT- recall, SEL + OCT+ snapshot;
+ *              K1 MORPH, K2 MORPH TO, K3 PAT Q, K4 SWING
+ *            GLO MUTE: white or black 1..8 a track's mute (MUTE Q; SEL: solo), white 16 all back in, black 9..11 the
+ *              Rumble's toggles; white 9..12 the scenes 1..4 (a tap recalls, SN Q, again before it lands: called
+ *              off; SEL + it stores); K1 MORPH, K2 MORPH TO, K3 MUTE Q, K4 RECALL Q (the same order as ARP's)
+ *   SEL      + PLAY panic, + LFO shape A/B, + SELECT tempo (tenths), + K fine; alone: the next row / page
  * A stop or the end of the PERFORM layer lets every held punch-in go. */
 #define TB_SR_MAX 44118 /* as dsp_o2.c: one layout of the engine in both units */
 #include "../../core/tb_engine.h"
@@ -43,6 +46,19 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (n > APP_BLOCK)
         n = APP_BLOCK;
     tb_engine_render(&eng, buf_l, buf_r, n);
+    { /* MIDI out (USB): start and stop, and 24 clocks a beat (CLK OUT; not while following a clock in) */
+        static uint32_t sent;
+        static uint8_t was;
+        int out = eng.prj.g[CLK_OUT - TB_G0] > 0.5f && !(eng.prj.g[CLK_IN - TB_G0] > 0.5f && (eng.ext_run || eng.ext_wait));
+        if (out && eng.playing != was)
+            plat_midi_out(0x0Fu | (eng.playing ? 0xFAu : 0xFCu) << 8);
+        was = eng.playing;
+        while (out && sent != eng.clk_out && plat_midi_out_room(TO_USB)) {
+            plat_midi_out(0x0Fu | 0xF8u << 8);
+            sent++;
+        }
+        sent = eng.clk_out; /* (no room: dropped, never sent late in a burst) */
+    }
     for (i = 0; i < n; i++) {
         lr[2 * i] = (int32_t)(buf_l[i] * g);
         lr[2 * i + 1] = (int32_t)(buf_r[i] * g);
@@ -52,49 +68,81 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 void app_panic(void) { tb_engine_panic(&eng); }
 
 /* ------------------------------------------------------------------- store --- */
+/* four project slots (app.h): slot 0 in up to 16 objects, the others in 5 each; the settings object keeps the slot */
+static uint8_t slot_now;
+static uint32_t slot_objs(int sl) { return sl ? APP_SLOT_OBJS : APP_NPROJ; }
+static uint32_t slot_obj(int sl, uint32_t k) { return sl ? OBJ_S1 + (uint32_t)(sl - 1) * APP_SLOT_OBJS + k : OBJ_P0 + k; }
+typedef struct { uint32_t k; int sl; } st_ctx_t;
 static int store_flush(void *ctx, const char *b, uint32_t n)
 {
-    uint32_t *k = (uint32_t *)ctx;
-    if (*k >= APP_NPROJ || plat_store_save(OBJ_P0 + *k, b, n) != 0)
+    st_ctx_t *c = (st_ctx_t *)ctx;
+    if (c->k >= slot_objs(c->sl) || plat_store_save(slot_obj(c->sl, c->k), b, n) != 0)
         return -1;
-    (*k)++;
+    c->k++;
     return 0;
 }
 static int store_get(void *ctx, uint32_t k, char *dst, uint32_t max)
 {
-    (void)ctx;
-    return k < APP_NPROJ ? plat_store_load(OBJ_P0 + k, dst, max) : -1;
+    const st_ctx_t *c = (const st_ctx_t *)ctx;
+    return k < slot_objs(c->sl) ? plat_store_load(slot_obj(c->sl, k), dst, max) : -1;
 }
-/* the project as text, object by object; the loader stops at the first one shorter than a full object */
+/* the size first: the project's text counted object by object, nothing written */
+static int count_flush(void *ctx, const char *b, uint32_t n)
+{
+    st_ctx_t *c = (st_ctx_t *)ctx;
+    (void)b;
+    (void)n;
+    return ++c->k > slot_objs(c->sl) ? -1 : 0;
+}
+/* the project as text, object by object; the loader stops at the first one shorter than a full object. Too large:
+ * refused before the flash is touched (the project saved before stays whole) */
 static int project_save(void)
 {
-    uint32_t k = 0;
-    if (!tb_project_write_chunks(&eng.prj, text_buf, PLAT_STORE_MAX, store_flush, &k))
-        return k >= APP_NPROJ ? -1 : -2; /* larger than the objects, or a write failed */
+    st_ctx_t c = {0, slot_now};
+    if (!tb_project_write_chunks(&eng.prj, text_buf, PLAT_STORE_MAX, count_flush, &c))
+        return -1;
+    c.k = 0;
+    if (!tb_project_write_chunks(&eng.prj, text_buf, PLAT_STORE_MAX, store_flush, &c))
+        return -2; /* a write failed */
     return 0;
 }
-static int project_load(void)
+static int slot_used(int sl) { return plat_store_size(slot_obj(sl, 0)) > 0; }
+static int project_load(int sl)
 {
-    if (plat_store_size(OBJ_P0) <= 0)
+    st_ctx_t c = {0, sl};
+    if (!slot_used(sl))
         return -1;
-    return tb_project_parse_chunks(&eng, store_get, 0, text_buf, PLAT_STORE_MAX);
+    return tb_project_parse_chunks(&eng, store_get, &c, text_buf, PLAT_STORE_MAX);
+}
+static void slot_remember(void)
+{
+    uint8_t b[4] = {'T', 'B', 0, 0};
+    b[2] = slot_now;
+    plat_store_save(OBJ_SET, b, sizeof b);
 }
 
 /* the built-in demo (kits/02-dry-hypnotic.tbx, the same text): the first start plays it */
 #include "demo_kit.h"
 
+static const char EMPTY_PRJ[] = "TECHNOBOX-PROJECT 1\nend\n";
 void app_init(void)
 {
+    uint8_t set[4];
     tb_engine_init(&eng, SR_FM1);
     eng.log_on = 0;
-    if (project_load() != 0 && tb_project_parse(&eng, DEMO, sizeof DEMO - 1u) != 0)
-        return; /* (the demo always parses: tests/host checks it) */
+    if (plat_store_load(OBJ_SET, set, sizeof set) == (int)sizeof set && set[0] == 'T' && set[1] == 'B' && set[2] < APP_NSLOT)
+        slot_now = set[2];
+    if (project_load(slot_now) != 0) { /* nothing there: slot 1 the demo (the first start), another slot empty */
+        if (slot_now ? tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u) != 0
+                     : tb_project_parse(&eng, DEMO, sizeof DEMO - 1u) != 0)
+            return; /* (both always parse: tests/host checks it) */
+    }
     tb_cmd(&eng, C_LOAD, 0, 0, 0);
 }
 
 /* --------------------------------------------------------------------- UI --- */
-enum { PG_HOME, PG_SEQ, PG_SOUND, PG_TFX, PG_RUMBLE, PG_ROUTE, PG_TIME, PG_DRIVE, PG_FILTER, PG_SHAPER, PG_FX, PG_MASTER, PG_PUNCH, PG_ACCENT, PG_SONG, PG_GLOBAL, PG_N };
-static const char *const PAGE_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRACK FX", "RUMBLE", "SPACE", "R DELAY", "DRIVE", "FILTER", "SHAPER", "FX DELAY", "MASTER", "PUNCH", "ACCENT", "LIVE", "GLOBAL"};
+enum { PG_HOME, PG_SEQ, PG_SOUND, PG_TFX, PG_RUMBLE, PG_ROUTE, PG_SHAPER, PG_FX, PG_MASTER, PG_PUNCH, PG_ACCENT, PG_SONG, PG_GLOBAL, PG_N };
+static const char *const PAGE_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRACK FX", "RUMBLE", "SPACE", "SHAPER", "FX DELAY", "MASTER", "PUNCH", "ACCENT", "LIVE", "GLOBAL"};
 /* the page buttons and their groups: a tap opens the first page, another tap the next, SEL + the button the one
  * before */
 #define GRP_MAX 5
@@ -110,44 +158,47 @@ static const struct { uint8_t btn, n, pg[GRP_MAX]; } GROUP[] = {
 };
 #define NGROUP ((int)(sizeof GROUP / sizeof GROUP[0]))
 static const char *const TRK_NAME[TB_NTRK] = {"KICK", "RUMBLE", "T3", "T4", "T5", "T6", "T7", "T8"};
-static const char *const PI_NAME[PI_N] = {"CUT", "SLICE", "THROW", "BAND", "REPEAT", "FREEZE"};
+static const char *const PI_NAME[PI_N] = {"CUT", "SLICE", "THROW", "BAND", "REPEAT", "FREEZE", "TAPE"};
 #define NONE -1
 #define ROWS 3
 /* the sequencer's own values on the SEQ page: the track's and (a step held) the step's; not lockable */
-enum { Q_LEN = 200, Q_RESET, Q_SWITCH, Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE, Q_ACC, Q_SLIDE, Q_COND };
+enum { Q_LEN = 200, Q_RESET, Q_SWITCH, Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE, Q_ACC, Q_SLIDE, Q_COND, Q_RAMP };
 /* each page: up to three rows of four parameter ids; ids below TB_G0 are the selected track's */
 static const int16_t PAGE[PG_N][ROWS][4] = {
     {{TP_LEVEL, TP_PAN, TP_SEND, TP_FLT}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
-    {{Q_LEN, Q_RESET, Q_SWITCH, G_SWING}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
+    {{Q_LEN, Q_RESET, Q_SWITCH, NONE}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}}, /* (SWING: GLOBAL, ARP held) */
     {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {NONE, NONE, NONE, NONE}},
-    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_SEND, NONE}, {NONE, NONE, NONE, NONE}},
-    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
+    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_SEND, TP_DUCK}, {NONE, NONE, NONE, NONE}},
+    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {R_MACH, R_MA, R_MB, R_TUNE}},
     {{R_ROUTE, R_DSYNC, R_FB, R_WIDTH}, {R_HP, R_RES, R_GHOST, R_IN_DRIVE}, {R_HALL, R_PSYNC, R_PREDELAY, R_DAMP}},
-    {{R_DSYNC, R_DTIME, R_FB, R_FBLP}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
-    {{R_IN_TYPE, R_IN_DRIVE, R_IN_TRIM, NONE}, {R_FB_TYPE, R_FB_DRIVE, R_FB_TRIM, NONE}, {R_RET_TYPE, R_RET_DRIVE, R_RET_TRIM, NONE}},
-    {{R_HP, R_LP, R_RES, R_POSTLP}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{SH_MODE, SH_RATCH, SH_LOOP, SH_LEN}, {SH_DEPTH, SH_SHIFT, SH_QUANT, SH_AB}, {SH_SPLIT, SH_HIDEPTH, SH_LSYNC, NONE}},
-    {{FX_SYNC, FX_TIME, FX_FB, FX_LP}, {FX_LEVEL, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
-    {{MS_FLT, MS_RES, MS_LOW, MS_HIGH}, {MS_DRIVE, MS_GLUE, G_MASTER, NONE}, {NONE, NONE, NONE, NONE}},
-    {{PI_THROW_T, PI_BAND_T, PI_REPEAT_T, PI_REPEAT_DIV}, {PI_SLICE_Q, PI_REPEAT_Q, PI_REL_Q, PI_THROW_AMT}, {NONE, NONE, NONE, NONE}},
+    {{FX_SYNC, FX_TIME, FX_FB, FX_LP}, {FX_LEVEL, FX_DUCK, FX_HP, NONE}, {NONE, NONE, NONE, NONE}},
+    {{MS_FLT, MS_RES, MS_LOW, MS_HIGH}, {MS_DRIVE, MS_GLUE, G_MASTER, MS_DMIX}, {NONE, NONE, NONE, NONE}},
+    {{PI_THROW_T, PI_BAND_T, PI_REPEAT_T, PI_REPEAT_DIV}, {PI_SLICE_Q, PI_REPEAT_Q, PI_REL_Q, PI_THROW_AMT}, {PI_TAPE_LEN, NONE, NONE, NONE}},
     {{AC1_T, AC1_A, AC2_T, AC2_A}, {AC3_T, AC3_A, NONE, NONE}, {NONE, NONE, NONE, NONE}},
-    {{MUTE_Q, SN_Q, PAT_Q, FILL_SEND}, {FILL_SHAPE, MACRO_DEPTH, G_MORPH, G_MORPH_TO}, {NONE, NONE, NONE, NONE}},
-    {{G_TEMPO, G_SWING, G_LIFE, G_MASTER}, {R_LEVEL, FX_LEVEL, NONE, NONE}, {NONE, NONE, NONE, NONE}},
+    {{MUTE_Q, SN_Q, PAT_Q, FILL_SEND}, {FILL_SHAPE, MACRO_DEPTH, G_MORPH, G_MORPH_TO}, {G_TRANSPOSE, PAT_CHAIN, MACRO_RISE, NONE}},
+    /* the tempo not on the first row: a stray turn on arrival must not jump it */
+    {{G_SWING, G_LIFE, R_LEVEL, FX_LEVEL}, {G_TEMPO, G_MASTER, NONE, NONE}, {CLK_IN, CLK_OUT, NONE, NONE}},
 };
 /* the RUMBLE lane's SOUND page: the Rumble parameters its locks form */
 static const int16_t LANE[ROWS][4] = {{R_GHOST, SH_DEPTH, SH_SHIFT, SH_AB}, {R_DECAY, R_LP, R_RES, R_HP}, {R_IN_DRIVE, R_RET_DRIVE, SH_HIDEPTH, NONE}};
+/* SOUND on the kick: the third row its layer */
+static const int16_t KICK_LYR[4] = {K_LAYER, K_LYR_LVL, K_LYR_TUNE, NONE};
 /* HOME on the RUMBLE lane: the kick's send into it, its return, its tone, its tail */
 static const int16_t HOME_R[4] = {TP_SEND, R_LEVEL, R_LP, R_DECAY};
 /* SOUND on a bass / synth: the sound first, TUNE (semitones) and GLIDE in the second row */
 static const int16_t TONAL[2][4] = {{TP_M1, TP_M2, TP_M3, TP_M4}, {TP_M5, TP_M6, TP_M0, TP_M7}};
 /* K1..K4 while a layer is held: what its screen shows */
 static const int16_t PERF_K[4] = {MS_FLT, TP_SEND, R_LP, PI_THROW_AMT}; /* the master filter, the kick's send into the Rumble, its tone, THROW */
-static const int16_t MUTE_K[4] = {MUTE_Q, G_MORPH, G_MORPH_TO, SN_Q}; /* GLO held: mutes, scenes and MORPH */
-static const int16_t SONG_K[4] = {G_MORPH, PAT_Q, MUTE_Q, G_SWING}; /* MORPH to the snapshot; when patterns and mutes change; swing */
+/* ARP and GLO held: the same order: MORPH, where it goes, the layer's own quantization, then ARP's swing / GLO's
+ * scene recall quantization */
+static const int16_t MUTE_K[4] = {G_MORPH, G_MORPH_TO, MUTE_Q, SN_Q};
+static const int16_t SONG_K[4] = {G_MORPH, G_MORPH_TO, PAT_Q, G_SWING};
 /* the SEQ page with a step held */
-static const int16_t STEPROWS[ROWS][4] = {{Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE}, {Q_ACC, Q_SLIDE, Q_COND, NONE}, {NONE, NONE, NONE, NONE}};
-/* the trig conditions in the order Q_COND steps through: cond, n, k */
-static const uint8_t CONDS[][3] = {{CND_ALWAYS, 1, 1}, {CND_PROB, 12, 1}, {CND_PROB, 8, 1}, {CND_PROB, 4, 1},
+static const int16_t STEPROWS[ROWS][4] = {{Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE}, {Q_ACC, Q_SLIDE, Q_COND, Q_RAMP}, {NONE, NONE, NONE, NONE}};
+/* the trig conditions in the order Q_COND (ALGO with a step held) steps through: cond, n, k; the chances first */
+static const uint8_t CONDS[][3] = {{CND_ALWAYS, 1, 1}, {CND_PROB, 14, 1}, {CND_PROB, 12, 1}, {CND_PROB, 8, 1}, {CND_PROB, 4, 1},
+                                   {CND_PROB, 2, 1}, {CND_PRE, 1, 1}, {CND_NPRE, 1, 1},
                                    {CND_FILL, 1, 1}, {CND_NOTFILL, 1, 1}, {CND_EVERY, 2, 1}, {CND_EVERY, 2, 2},
                                    {CND_EVERY, 3, 1}, {CND_EVERY, 3, 2}, {CND_EVERY, 3, 3}, {CND_EVERY, 4, 1}, {CND_EVERY, 4, 2},
                                    {CND_EVERY, 4, 3}, {CND_EVERY, 4, 4}};
@@ -165,30 +216,48 @@ static struct {
     uint8_t pop_lock;      /* the knob's popup: the value went into a lock */
     const char *pop_help;  /* the knob's popup: one line on what the parameter does (help.h) */
     uint16_t pat_used;     /* bit k: pattern k has something in it (refreshed by the frame) */
-    uint8_t preset_on;     /* SHAPER: PRESET's first turn applies the preset shown, later turns step */
     uint8_t rpreset;       /* the Rumble preset loaded last (PRESET on RUMBLE / SPACE starts there) */
     uint8_t loop_trk[3];   /* the track each held loop key looped */
     uint16_t key_seq[NKEYS], seq_n;   /* the order the keys went down in (a released key returns to the last one) */
     int8_t oct;            /* the keyboard's octave (KEYS) */
     uint8_t key_note[NKEYS], key_trk[NKEYS];   /* each key's note and track while it sounds (0xFF: none) */
     uint8_t lay_used;      /* a key or a knob was used while the layer's button was down: no page on release */
+    uint8_t lay_busy;      /* keys sounded when the layer's button went down: a further key plays, it is no layer yet */
+    uint8_t under_perf;    /* a latched PERFORM under the ARP / GLO / EDIT layer held now: it comes back after */
     uint8_t sel_used;      /* SEL was part of a combination */
     uint32_t lay_t0, keys, btn;
     uint32_t perf_keys;    /* the white keys pressed in the PERFORM layer (their release ends what they started) */
     int32_t held;          /* the white key held (step index), -1 none */
     uint8_t held_used;     /* an encoder turned while it was held: no toggle on release */
+    int8_t linger;         /* SEQ page: the step edited last, still edited for a second after its key went up */
+    uint32_t linger_until;
+    int8_t copy_k;         /* ARP + SEL + white onto a pattern with content: the key pressed once (a second copies) */
+    uint32_t copy_t;
+    uint8_t rec_clear;     /* ARP + REC down: the playing pattern is cleared when REC is held 1 s */
+    uint32_t rec_t0;
+    uint8_t save_pend;     /* SAVE while playing: the save waits for the stop */
+    uint8_t save_fail;     /* the last save failed: no autosave until the project changes */
+    uint32_t fail_hash;
+    uint32_t pop_t;        /* the knob turned last: its help shows after it rests */
     char msg[2][24];
     uint32_t msg_until;
     uint8_t msg_pop;       /* the message is a turned knob's value: shown big at the bottom */
-    uint8_t browse;        /* PRESET turned: a machine / a curve preset chosen, OCT+ loads it, OCT- or time drops it */
+    uint8_t browse;        /* PRESET turned: a machine / curve / Rumble preset / pattern chosen, OCT+ loads it, OCT-,
+                            * time or any other control drops it */
     int16_t browse_v;
     uint32_t browse_until;
     int16_t acc_id;        /* the knob turned last and when: fast turns move further */
     uint32_t acc_t;
     uint32_t saved_hash;   /* the project as saved / loaded: SAVE lights while it differs */
     uint32_t act_t;        /* the last key, button or playing moment (autosave waits 3 s after it) */
+    int8_t pat_hold;       /* PATTERN layer: the pattern key held (another key tapped meanwhile: a chain), -1 none */
+    uint8_t chain_new;     /* the next key tapped starts a new chain (the held one its first link) */
+    uint8_t chain_n, chain_pat[TB_NCHAIN], chain_bars[TB_NCHAIN];
+    uint8_t seq_marked;    /* SEQ held: the shifts of this hold have their undo */
+    uint32_t eco_t;        /* the CPU guard's last change */
+    uint8_t mach_pg;       /* EDIT held: the machines' page (0: up to 0.5, 1: the 0.6 ones) */
 } ui;
-enum { BR_NONE = 0, BR_MACH, BR_SHAPE, BR_RUMBLE };
+enum { BR_NONE = 0, BR_MACH, BR_SHAPE, BR_RUMBLE, BR_PAT, BR_SLOT };
 
 static void text_cat(char *d, const char *s)
 {
@@ -255,6 +324,8 @@ static void app_pop(const char *a, const char *b)
     ui.msg_pop = 1;
     ui.pop_lock = 0;
     ui.pop_help = 0;
+    ui.pop_t = plat_ms();
+    ui.msg_until = ui.pop_t + 2600u; /* (the help comes when the knob rests 600 ms) */
 }
 
 static const tb_track_t *trk_of(int t) { return &eng.prj.pat[eng.prj.cur_pat].trk[t]; }
@@ -274,12 +345,21 @@ static const char *trk_label(int t)
         return "RUMBLE";
     return trk_of(t)->machine == M_NONE ? TRK_NAME[t] : tb_machine_desc(trk_of(t)->machine)->label;
 }
+/* the step the SEQ page edits: the one held, or for a second the one edited last */
+static int seq_step(void)
+{
+    if (ui.held >= 0)
+        return ui.held;
+    return ui.page == PG_SEQ && ui.linger >= 0 && plat_ms() < ui.linger_until ? ui.linger : -1;
+}
 static int page_id(int r, int k)
 {
-    if (ui.page == PG_SEQ && ui.held >= 0)
+    if (ui.page == PG_SEQ && seq_step() >= 0)
         return STEPROWS[r][k];
     if (ui.page == PG_SOUND && ui.trk == TRK_RUMBLE)
         return LANE[r][k];
+    if (ui.page == PG_SOUND && ui.trk == TRK_KICK && r == 2)
+        return KICK_LYR[k];
     if (ui.page == PG_HOME && ui.trk == TRK_RUMBLE)
         return r ? NONE : HOME_R[k];
     if (ui.page == PG_SOUND && r < 2 && (tb_machine_desc(cur_machine())->kind == MK_BASS || tb_machine_desc(cur_machine())->kind == MK_SYNTH))
@@ -326,7 +406,7 @@ static int cond_index(const tb_step_t *s)
 static const char *param_help(int id);
 static const char *q_label(int id)
 {
-    static const char *const L[] = {"LENGTH", "RESET", "PAT SW", "NOTE", "MICRO", "RATCHET", "GATE", "ACCENT", "SLIDE", "COND"};
+    static const char *const L[] = {"LENGTH", "RESET", "PAT SW", "NOTE", "MICRO", "RATCHET", "GATE", "ACCENT", "SLIDE", "COND", "RAMP"};
     return L[id - Q_LEN];
 }
 /* the text of a Q_* value: len, reset, flags the track's, s the step's (the values shown or about to be) */
@@ -354,6 +434,10 @@ static float q_fmt(int id, int len, int reset, int flags, const tb_step_t *s, ch
         int i = cond_index(s);
         if (CONDS[i][0] == CND_ALWAYS)
             text_cat(t, "ALWAYS");
+        else if (CONDS[i][0] == CND_PRE)
+            text_cat(t, "PRE");
+        else if (CONDS[i][0] == CND_NPRE)
+            text_cat(t, "NOT PRE");
         else if (CONDS[i][0] == CND_FILL)
             text_cat(t, "FILL");
         else if (CONDS[i][0] == CND_NOTFILL)
@@ -373,19 +457,26 @@ static float q_fmt(int id, int len, int reset, int flags, const tb_step_t *s, ch
         }
         return (float)i / (float)(NCONDS - 1);
     }
+    case Q_RAMP: {
+        static const char *const R[RAMP_N] = {"OFF", "VEL UP", "VEL DN", "PITCH UP", "PITCH DN"};
+        int r = (s->flags & SF_RAMP) >> SF_RAMP_SHIFT;
+        text_cat(t, R[r % RAMP_N]);
+        return (float)r / (float)(RAMP_N - 1);
+    }
     default: return 0.0f;
     }
 }
 static float q_value(int id, char *t)
 {
     const tb_track_t *tr = cur_trk();
-    return q_fmt(id, trk_len(), tr->reset_bars, tr->flags, &tr->st[ui.held >= 0 ? ui.held : 0], t);
+    int st = seq_step();
+    return q_fmt(id, trk_len(), tr->reset_bars, tr->flags, &tr->st[st >= 0 ? st : 0], t);
 }
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static void q_turn(int id, int32_t det)
 {
     const tb_track_t *tr = cur_trk();
-    int st = ui.held, len = trk_len(), reset = tr->reset_bars, flags = tr->flags, v;
+    int st = seq_step(), len = trk_len(), reset = tr->reset_bars, flags = tr->flags, v;
     tb_step_t s = tr->st[st >= 0 ? st : 0]; /* the step as it will be: the engine takes commands in the render */
     char t[24];
     if (id >= Q_NOTE && st < 0)
@@ -420,10 +511,17 @@ static void q_turn(int id, int32_t det)
         tb_set_step(&eng, ui.trk, st, SFLD_COND_N, s.cond_n);
         tb_set_step(&eng, ui.trk, st, SFLD_COND_K, s.cond_k);
         break;
+    case Q_RAMP:
+        v = clampi((int)((s.flags & SF_RAMP) >> SF_RAMP_SHIFT) + (det > 0 ? 1 : -1), 0, RAMP_N - 1);
+        s.flags = (uint8_t)((s.flags & ~SF_RAMP) | v << SF_RAMP_SHIFT);
+        tb_set_step(&eng, ui.trk, st, SFLD_RAMP, (float)v);
+        break;
     default: return;
     }
-    if (st >= 0)
+    if (st >= 0 && ui.held >= 0)
         ui.held_used = 1;
+    if (st >= 0 && ui.held < 0) /* the lingering step edited: it stays a second more */
+        ui.linger_until = plat_ms() + 1000u;
     q_fmt(id, len, reset, flags, &s, t);
     app_pop(q_label(id), t);
     ui.pop_help = param_help(id);
@@ -437,8 +535,17 @@ static const char *param_label(int id)
         return tb_machine_desc(cur_machine())->p[id - TP_M0].label;
     if (id == TP_SEND)
         return ptrk(id) == TRK_KICK ? "R SND" : "SEND";
+    /* one name, one meaning: the engine's labels where two of them meet on one page */
     if (id == G_MASTER)
-        return "LEVEL";
+        return "MASTER";
+    if (id == R_LEVEL)
+        return "R LEVEL";
+    if (id == SH_RATCH)
+        return "SH RATCH";
+    if (id == SH_LEN)
+        return "SH LEN";
+    if (id == R_MA || id == R_MB || id == R_TUNE) /* the Rumble machine's own names */
+        return tb_rumble_mlabel((int)tb_param_get(&eng, 0, R_MACH), id == R_MA ? 0 : (id == R_MB ? 1 : 2));
     return tb_param_desc(id) ? tb_param_desc(id)->label : "";
 }
 /* what a parameter does, for the popup (help.h) */
@@ -447,7 +554,8 @@ static const char *param_help(int id)
     static const char *const Q_HELP[] = {"steps until the track repeats (1-64)", "restarts the track every N bars",
                                          "restart on a pattern change, or run on", "the step's pitch", "nudges the step early or late",
                                          "repeats within the step", "how long the note is held", "the step's accent",
-                                         "slides into the next note", "when the step plays: chance, every N.."};
+                                         "slides into the next note", "when it plays: chance, PRE (as the last chance), every N",
+                                         "ratchets: louder, softer, or up / down a semitone a hit"};
     if (id >= Q_LEN)
         return Q_HELP[id - Q_LEN];
     if (id >= TP_M0 && id <= TP_M7)
@@ -485,9 +593,20 @@ static float id_show(int id, char *t, int *locked)
     return k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
 }
 
+/* a machine parameter in semitones (unit "st"), or one that counts (COUNT, VOICING): whole steps a detent */
+static int mp_semis(int m, int id)
+{
+    const char *u = tb_machine_desc(m)->p[id - TP_M0].unit;
+    return u && u[0] == 's' && u[1] == 't' && !u[2];
+}
+static int mp_steps(int m, int id)
+{
+    const char *l = tb_machine_desc(m)->p[id - TP_M0].label;
+    return (l[0] == 'C' && l[1] == 'O' && l[2] == 'U') || (l[0] == 'V' && l[1] == 'O' && l[2] == 'I');
+}
 static void turn_param(int id, int32_t det, int fine)
 {
-    int locked, m = cur_machine(), lockable;
+    int locked, m = cur_machine(), lockable, acc, motion;
     float v, k, nv;
     const tb_param_desc_t *d;
     char t[24];
@@ -499,6 +618,10 @@ static void turn_param(int id, int32_t det, int fine)
     if (!d || (id >= TP_M0 && id <= TP_M7 && tb_machine_desc(m)->p[id - TP_M0].label[0] == '-'))
         return;
     v = param_value(id, &locked);
+    /* LIVE REC: a continuous knob records its motion (from where it plays now; tempo and master are never recorded) */
+    motion = ui.liverec && eng.playing && ui.held < 0 && d->kind == PK_CONT && id != G_TEMPO && id != G_MASTER && id != G_MORPH;
+    if (motion)
+        v = tb_eff(&eng, id >= TB_G0 ? TRK_KICK : ptrk(id), id);
     /* a lock where it acts: the track's own parameters; the Rumble's (globals) on the kick and the Rumble lane only */
     lockable = d->lockable && ui.held >= 0 && (id < TB_G0 ? ptrk(id) == ui.trk : ui.trk <= TRK_RUMBLE);
     if (lockable && !locked) {
@@ -509,22 +632,29 @@ static void turn_param(int id, int32_t det, int fine)
             return;
         }
     }
-    { /* acceleration: the same knob again within 40 ms moves three times as far */
-        uint32_t now = plat_ms();
-        if (!fine && id == ui.acc_id && now - ui.acc_t < 40u)
-            det *= 3;
+    { /* acceleration by speed (detented knobs: a fast turn is 30..120 ms a detent): x6, x3, x2; never fine, never
+       * on the tempo, on choices or on steps (below) */
+        uint32_t now = plat_ms(), dt = now - ui.acc_t;
+        if (id != ui.acc_id || fine)
+            acc = 1;
+        else
+            acc = dt < 30u ? 6 : (dt < 70u ? 3 : (dt < 120u ? 2 : 1));
         ui.acc_id = (int16_t)id;
         ui.acc_t = now;
     }
-    if (id == TP_M0 && (tb_machine_desc(m)->kind == MK_BASS || tb_machine_desc(m)->kind == MK_SYNTH)) {
-        /* TUNE: whole semitones (stays in key), tenths with SEL */
+    if (id >= TP_M0 && id <= TP_M7 && (id == TP_M0 ? (tb_machine_desc(m)->kind == MK_BASS || tb_machine_desc(m)->kind == MK_SYNTH)
+                                                   : mp_semis(m, id))) {
+        /* TUNE (bass, synth) and the other semitone values (INTERVAL, SPREAD of RES DRONE, WAREHOUSE's GLIDE): whole
+         * semitones (stays in key), tenths with SEL */
         nv = tb_tparam_clamp(m, id, fine ? v + (float)det * 0.1f : (float)tb_floori(v + 0.5f) + (float)det);
-    } else if (id == G_TEMPO) { /* whole BPM a detent, a tenth with SEL */
+    } else if (id >= TP_M0 && id <= TP_M7 && mp_steps(m, id)) { /* COUNT, VOICING: one step a detent */
+        nv = tb_tparam_clamp(m, id, (float)tb_floori(v + 0.5f) + (float)(det > 0 ? 1 : -1));
+    } else if (id == G_TEMPO) { /* whole BPM a detent, a tenth with SEL; no acceleration (no jumps on the floor) */
         nv = tb_param_clamp(id, fine ? v + (float)det * 0.1f : (float)tb_floori(v + 0.5f) + (float)det);
     } else if (d->kind != PK_CONT && id >= TB_G0) {
-        nv = tb_param_clamp(id, v + (float)det);
+        nv = tb_param_clamp(id, v + (float)(det > 0 ? 1 : -1));
     } else {
-        k = tb_tparam_to_knob(m, id, v) + (float)det * (fine ? 0.002f : 0.01f);
+        k = tb_tparam_to_knob(m, id, v) + (float)(det * acc) * (fine ? 0.002f : 0.01f);
         nv = tb_tparam_from_knob(m, id, k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k));
     }
     if ((id == R_IN_DRIVE || id == R_RET_DRIVE) && tb_param_get(&eng, 0, id - 1) < 0.5f)
@@ -532,6 +662,8 @@ static void turn_param(int id, int32_t det, int fine)
     if (lockable) {
         tb_set_lock(&eng, ui.trk, ui.held, id, nv);
         ui.held_used = 1;
+    } else if (motion) {
+        tb_cmd(&eng, C_MOTION, id >= TB_G0 ? 0xFF : (uint8_t)ptrk(id), (uint16_t)id, nv);
     } else if (id == SH_AB) {
         tb_cmd(&eng, C_AB, 0, (uint16_t)(nv > 0.5f), 0);
     } else {
@@ -539,8 +671,8 @@ static void turn_param(int id, int32_t det, int fine)
     }
     tb_param_text(id, nv, t, m);
     app_pop(param_label(id), t);
-    ui.pop_lock = (uint8_t)lockable;
-    ui.pop_help = param_help(id);
+    ui.pop_lock = (uint8_t)(lockable || motion);
+    ui.pop_help = motion ? "MOTION RECORDED (4 BARS). REC HELD + KNOB: OFF" : param_help(id);
 }
 
 static void toggle_global(int id, const char *name)
@@ -575,6 +707,9 @@ static void scene_key(int k, int sel)
         app_say(SN[k], "STORED");
     } else if (!eng.prj.scene[k].valid) {
         app_say(SN[k], "EMPTY  SEL+KEY STORES");
+    } else if (eng.scene_pend == k + 1) { /* again before it lands: called off (the engine drops it) */
+        tb_cmd(&eng, C_SCENE_RECALL, 0, (uint16_t)k, 0);
+        app_say(SN[k], "CALLED OFF");
     } else {
         undo_mark();
         tb_cmd(&eng, C_SCENE_RECALL, 0, (uint16_t)k, 0);
@@ -589,8 +724,12 @@ static int mach_k(int k)
         return NONE;
     return (kind == MK_BASS || kind == MK_SYNTH) ? TONAL[0][k] : TP_M0 + k;
 }
-/* EDIT held: the machines on the keys. Tracks 3..8: white 1..9 the percussion, white 10..14 the basses, black 1..6
- * the synths, black 11 none; the kick: white 1..4. w / b: the white / black index (-1 not). -1: no machine there */
+/* EDIT held: the machines on the keys. Tracks 3..8, page 1 (the machines up to 0.5): white 1..9 the percussion,
+ * black 7-8 two more, white 10..14 the basses, black 1..6 the synths; page 2 (OCT+, the 0.6 ones) in the same
+ * places: white 1-2 CLAP, TOM, white 10-12 REESE, SUB BOOM, ACID, black 1 HOOVER; black 11 none on both. The kick:
+ * white 1..9, no pages. The Rumble lane: white 1..5 its machine (R_MACH). w / b: the white / black index (-1 not).
+ * -1: no machine there */
+static int mach_pg_of(int m) { return m >= M_KBOOM && tb_machine_desc(m)->kind != MK_KICK; }
 static int mach_of_key(int w, int b)
 {
     int i, n = 0, want, kind;
@@ -616,13 +755,26 @@ static int mach_of_key(int w, int b)
     if (want < 0)
         return -1;
     for (i = 1; i < M_COUNT; i++)
-        if (tb_machine_desc(i)->kind == kind && n++ == want)
+        if (tb_machine_desc(i)->kind == kind && (kind == MK_KICK || mach_pg_of(i) == ui.mach_pg) && n++ == want)
             return i;
     return -1;
 }
+/* the Rumble lane, EDIT held: white 1..5 its machine; -1 none there */
+static int rmach_of_key(int w) { return ui.trk == TRK_RUMBLE && w >= 0 && w < RM_N ? w : -1; }
 static void mach_key(int w, int b)
 {
-    int m = mach_of_key(w, b);
+    int m = mach_of_key(w, b), rm = rmach_of_key(w);
+    if (rm >= 0) {
+        static const char *const RM_NAME[RM_N] = {"HALL", "ROLLER", "RESONATOR", "DUB TAPE", "SMEAR"};
+        if (rm == (int)tb_param_get(&eng, 0, R_MACH)) {
+            app_say(RM_NAME[rm], "PLAYS ALREADY");
+            return;
+        }
+        undo_mark();
+        tb_set_param(&eng, -1, R_MACH, (float)rm);
+        app_say(RM_NAME[rm], "LOADED");
+        return;
+    }
     if (m < 0)
         return;
     ui.browse = BR_NONE;
@@ -662,13 +814,11 @@ static void randomize_sound(void)
 }
 static void set_page(int pg)
 {
-    ui.preset_on = 0;
     ui.browse = BR_NONE;
     ui.page = (uint8_t)pg;
     ui.row = 0;
     app_note("PAGE", PAGE_NAME[pg]);
 }
-/* a tap on a page button: the group's first page, or (on it already) the next; back = the one before */
 /* a tap on a page button (as TONIC): the group's first page; on it already, the page's next row of knobs, after its
  * last row the group's next page; back (SEL + the button) the other way */
 static void group_tap(int g, int back)
@@ -720,14 +870,33 @@ static void layer_end(void)
         perf_release_all();
     ui.layer = LY_NONE;
     ui.latch = 0;
+    if (ui.under_perf) { /* a latched PERFORM was under the layer let go: it is back, its punch-ins never stopped */
+        ui.under_perf = 0;
+        ui.layer = LY_PERF;
+        ui.latch = 1;
+    }
+}
+/* another layer over a latched PERFORM: PERFORM waits under it (its punch-ins go on), else the old layer ends */
+static void layer_leave(void)
+{
+    if (ui.layer == LY_PERF && ui.latch) {
+        ui.under_perf = 1;
+        ui.layer = LY_NONE;
+        ui.latch = 0;
+    } else if (ui.layer != LY_NONE)
+        layer_end();
 }
 static void held_end(void);
 static void layer_begin(int ly)
 {
+    ui.pat_hold = -1;
+    if (ly == LY_MACH) /* the page of the machine the track plays */
+        ui.mach_pg = (uint8_t)(cur_machine() > 0 && mach_pg_of(cur_machine()));
     ui.layer = (uint8_t)ly;
     ui.lay_used = 0;
     ui.lay_t0 = plat_ms();
     held_end();
+    ui.redraw = 1;
 }
 
 /* white keys: the steps */
@@ -755,15 +924,22 @@ static void white_edit(int k, int down, uint32_t btn)
     } else if (ui.held == step) {
         if (!ui.held_used)
             tb_set_step(&eng, ui.trk, step, SFLD_TRIG, (cur_trk()->st[step].flags & SF_TRIG) ? 0.0f : 1.0f);
+        else if (ui.page == PG_SEQ) { /* its values edited: the SEQ page keeps it a second longer (a late turn) */
+            ui.linger = (int8_t)step;
+            ui.linger_until = plat_ms() + 1000u;
+        }
         held_end();
     }
 }
 
 /* the PERFORM layer's white keys: all held (their release ends them) */
-static const char *const PERF_KEY[11] = {"CUT", "SLICE", "THROW", "BAND", "REPEAT", "FREEZE", "FILL", "MACRO", "LOOP 2", "LOOP 4", "LOOP 8"};
+#define PERF_N 12
+static const char *const PERF_KEY[PERF_N] = {"CUT", "SLICE", "THROW", "BAND", "REPEAT", "FREEZE", "FILL", "MACRO", "LOOP 2", "LOOP 4", "LOOP 8", "TAPE"};
+/* a PERFORM key's punch-in: white 1..6 the first six, white 12 TAPE STOP; -1 none */
+static int perf_pi(int k) { return k < 6 ? k : (k == 11 ? PI_TAPE : -1); }
 static void white_perf(int k, int down)
 {
-    if (k >= 11)
+    if (k >= PERF_N)
         return;
     if (down)
         ui.perf_keys |= 1u << k;
@@ -771,8 +947,8 @@ static void white_perf(int k, int down)
         return; /* pressed before the layer */
     else
         ui.perf_keys &= ~(1u << k);
-    if (k < PI_N)
-        tb_cmd(&eng, C_PUNCH, (uint8_t)k, 0, down ? 1.0f : 0.0f);
+    if (perf_pi(k) >= 0)
+        tb_cmd(&eng, C_PUNCH, (uint8_t)perf_pi(k), 0, down ? 1.0f : 0.0f);
     else if (k == 6)
         tb_cmd(&eng, C_FILL, 0, 0, down ? 1.0f : 0.0f);
     else if (k == 7)
@@ -784,7 +960,7 @@ static void white_perf(int k, int down)
         tb_cmd(&eng, C_LOOP, ui.loop_trk[k - 8], down ? LEN[k - 8] : 0u, 0);
     }
     if (down)
-        app_note(k < PI_N ? "PUNCH" : "HOLD", PERF_KEY[k]);
+        app_note(perf_pi(k) >= 0 ? "PUNCH" : "HOLD", PERF_KEY[k]);
 }
 
 /* "NOW" or when a quantized change lands (Q: NOW, BEAT, BAR) */
@@ -834,7 +1010,18 @@ static void white_pat(int k, int sel)
             app_say("COPY", "PLAYS ALREADY");
             return;
         }
-        tb_cmd(&eng, C_PAT_COPY, 0, (uint16_t)k, 0);
+        /* onto a pattern with something in it: only on a second press within 2 s (the key blinks meanwhile) */
+        if (tb_pattern_used(&eng.prj, k) && !(ui.copy_k == k && plat_ms() - ui.copy_t < 2000u)) {
+            ui.copy_k = (int8_t)k;
+            ui.copy_t = plat_ms();
+            t[0] = 0;
+            text_cat(t, n);
+            text_cat(t, " HAS STEPS");
+            app_say(t, "AGAIN: OVERWRITE");
+            return;
+        }
+        ui.copy_k = -1;
+        tb_cmd(&eng, C_PAT_COPY, 0, (uint16_t)k, 0); /* (the engine keeps the old one for SEL + HOME) */
         t[0] = 0;
         text_cat(t, "PLAYING > ");
         text_cat(t, n);
@@ -859,7 +1046,8 @@ static void select_track(int k)
     app_say("TRACK", trk_label(k));
 }
 
-/* black keys: 1..8 the track, 9..11 the Rumble's toggles; the same on every page and layer */
+/* black keys in GRID and PERFORM: 1..8 the track, 9..11 the Rumble's toggles (ARP and GLO held: 1..8 mutes, 9..11
+ * the same toggles) */
 static void black(int k)
 {
     if (k < TB_NTRK)
@@ -899,6 +1087,19 @@ static int prj_dirty(void)
     return h != ui.saved_hash;
 }
 static int blink(void);
+static int fast_blink(void) { return (plat_ms() / 100u) & 1u; }
+/* black 9..11: SEND CUT, RETURN MUTE, FREEZE lit when on, dim when off (in every layer that has them) */
+static void rumble_toggles(uint32_t *lk, uint32_t *dk)
+{
+    static const uint8_t BK[11] = PLAT_BLACK_KEYS;
+    static const int16_t ID[3] = {R_SENDCUT, R_MUTE, R_FREEZE};
+    int i;
+    for (i = 0; i < 3; i++)
+        if (tb_param_get(&eng, 0, ID[i]) > 0.5f)
+            *lk |= 1u << BK[8 + i];
+        else
+            *dk |= 1u << BK[8 + i];
+}
 static void lights(uint32_t btn)
 {
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
@@ -906,7 +1107,14 @@ static void lights(uint32_t btn)
     int pos = tb_track_pos(&eng, ui.trk), g;
     if (ui.layer == LY_MACH) {
         for (k = 0; k < 16u; k++) {
-            int m = mach_of_key((int)k, -1);
+            int m = mach_of_key((int)k, -1), rm = rmach_of_key((int)k);
+            if (rm >= 0) {
+                if (rm == (int)tb_param_get(&eng, 0, R_MACH))
+                    lk |= 1u << WK[k];
+                else
+                    dk |= 1u << WK[k];
+                continue;
+            }
             if (m >= 0 && m == cur_machine())
                 lk |= 1u << WK[k];
             else if (m >= 0)
@@ -921,11 +1129,15 @@ static void lights(uint32_t btn)
         }
         lb |= 1u << B_EDIT;
     } else if (ui.layer == LY_PERF) {
-        for (k = 0; k < PI_N; k++)
-            if (eng.pi_on[k])
+        for (k = 0; k < PERF_N; k++) { /* on lit; waiting for its sixteenth (or its release for the one) blinking */
+            int pi = perf_pi((int)k);
+            if (pi < 0)
+                continue;
+            if ((eng.pi_pend_on[pi] || eng.pi_pend_off[pi]) ? blink() : eng.pi_on[pi])
                 lk |= 1u << WK[k];
             else
                 dk |= 1u << WK[k];
+        }
         if (eng.fill)
             lk |= 1u << WK[6];
         else
@@ -960,26 +1172,29 @@ static void lights(uint32_t btn)
             else
                 dk |= 1u << WK[8 + k];
         dk |= 1u << WK[15];
+        rumble_toggles(&lk, &dk);
         lb |= 1u << B_GLO;
     } else if (ui.layer == LY_SONG) { /* white: the playing pattern lit, the one queued blinking, the used ones dim */
         for (k = 0; k < TB_NPAT; k++)
-            if (k == eng.prj.cur_pat || (eng.pat_pend && k == eng.pat_next && blink()))
+            if (k == eng.prj.cur_pat || (eng.pat_pend && k == eng.pat_next && blink()) ||
+                ((int)k == ui.copy_k && plat_ms() - ui.copy_t < 2000u && fast_blink()))
                 lk |= 1u << WK[k];
             else if (ui.pat_used >> k & 1u)
                 dk |= 1u << WK[k];
+        rumble_toggles(&lk, &dk);
         for (k = 0; k < TB_NTRK; k++) /* black: the tracks that sound */
             if (!eng.prj.mute[k] && has_content((int)k))
                 lk |= 1u << BK[k];
             else if (has_content((int)k))
                 dk |= 1u << BK[k];
         lb |= 1u << B_ARP;
-    } else if (ui.grid) {
+    } else if (ui.grid) { /* the trigs lit; the playhead dim on an empty step, dark on a trig */
         for (k = 0; k < 16u; k++) {
-            int s = ui.spage * 16 + (int)k;
-            if (s < trk_len() && (cur_trk()->st[s].flags & SF_TRIG))
-                lk |= 1u << WK[k];
+            int s = ui.spage * 16 + (int)k, trig = s < trk_len() && (cur_trk()->st[s].flags & SF_TRIG);
             if (eng.playing && s == pos)
-                dk |= 1u << WK[k];
+                dk |= trig ? 0u : 1u << WK[k];
+            else if (trig)
+                lk |= 1u << WK[k];
         }
     }
     if (ui.layer == LY_MACH || ui.layer == LY_SONG || ui.layer == LY_MUTE) {
@@ -989,12 +1204,7 @@ static void lights(uint32_t btn)
         for (k = 0; k < TB_NTRK; k++)
             if (k != ui.trk && !eng.prj.mute[k] && has_content((int)k))
                 dk |= 1u << BK[k];
-        if (tb_param_get(&eng, 0, R_SENDCUT) > 0.5f)
-            lk |= 1u << BK[8];
-        if (tb_param_get(&eng, 0, R_MUTE) > 0.5f)
-            lk |= 1u << BK[9];
-        if (tb_param_get(&eng, 0, R_FREEZE) > 0.5f)
-            lk |= 1u << BK[10];
+        rumble_toggles(&lk, &dk);
     } else { /* KEYS: the Cs dim, the keys that sound lit */
         for (k = 0; k < NKEYS; k++) {
             if ((53 + (int)k) % 12 == 0)
@@ -1009,12 +1219,17 @@ static void lights(uint32_t btn)
         lb |= 1u << GROUP[g].btn;
     for (g = 0; g < NGROUP; g++)
         db |= 1u << GROUP[g].btn;
-    if (ui.grid || (ui.liverec && ((plat_ms() / 250u) & 1u)))
-        lb |= 1u << B_REC;                           /* lit: GRID; blinking: live recording */
+    if (ui.liverec || ui.rec_clear) { /* blinking: live recording, or REC held to clear a pattern */
+        if (blink())
+            lb |= 1u << B_REC;
+    } else if (ui.grid) /* dim: GRID (an edit mode, not a recording) */
+        db |= 1u << B_REC;
     if (eng.playing)
         lb |= 1u << B_PLAY;
-    if (prj_dirty() && blink()) /* unsaved changes: SAVE blinks */
+    if (ui.save_pend ? fast_blink() : (prj_dirty() && blink())) /* unsaved: SAVE blinks; waiting for the stop: fast */
         lb |= 1u << B_SAVE;
+    if (ui.browse && plat_ms() < ui.browse_until && blink()) /* a PRESET choice armed: OCT+ loads, OCT- keeps */
+        lb |= 1u << B_OCTUP | 1u << B_OCTDN;
     plat_lights(lb | btn, lk & ~dk, db & ~(lb | btn), dk, 1);
 }
 
@@ -1071,17 +1286,180 @@ static int black_index(int bit)
     return -1;
 }
 
+/* PRESET's choice dropped (any other control than OCT+ / OCT- / SEL / PRESET): its name goes with it */
+static void browse_cancel(void)
+{
+    if (!ui.browse)
+        return;
+    ui.browse = BR_NONE;
+    if (ui.msg_until == ui.browse_until)
+        ui.msg_until = plat_ms();
+}
+/* the PRESET choice armed: the name stays in the header until OCT+ loads it, OCT- keeps the old or 4 s pass */
+static void browse_arm(int kind, int v, const char *name)
+{
+    ui.browse = (uint8_t)kind;
+    ui.browse_v = (int16_t)v;
+    ui.browse_until = plat_ms() + 4000u;
+    app_say(name, "OCT+ LOAD  OCT- KEEP");
+    ui.msg_until = ui.browse_until;
+}
+static int mute_q(void)
+{
+    int q = (int)(tb_param_get(&eng, 0, MUTE_Q) + 0.5f);
+    return q == 0 ? Q_NOW : (q == 1 ? Q_BEAT : Q_BAR);
+}
+static void do_save(int autosave)
+{
+    int r = project_save();
+    ui.save_pend = 0;
+    if (r == 0) {
+        ui.saved_hash = prj_hash();
+        ui.save_fail = 0;
+        app_say(autosave ? "SAVED" : "SAVE", autosave ? "AUTOSAVE" : "DONE");
+    } else { /* no autosave again until the project changes (each try stops the sound) */
+        ui.save_fail = 1;
+        ui.fail_hash = prj_hash();
+        app_say(autosave ? "AUTOSAVE FAILED" : "SAVE FAILED", r == -1 ? "TOO BIG: CLEAR PATTERNS" : "FLASH WRITE");
+    }
+}
+
+/* the motion lane of a knob's parameter (where it acts), -1 none */
+static int mot_lane(int id)
+{
+    int k, t = id >= TB_G0 ? 0xFF : ptrk(id);
+    for (k = 0; k < TB_NMOT; k++)
+        if (eng.prj.mot[k].used && eng.prj.mot[k].trk == (uint8_t)t && eng.prj.mot[k].id == (uint8_t)id)
+            return k;
+    return -1;
+}
+
+static int slen(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+/* the pattern chain as text: "1x4 3x8 .." (the project's) */
+static void chain_text(char *t, int max)
+{
+    int k;
+    t[0] = 0;
+    for (k = 0; k < TB_NCHAIN && eng.prj.chain[k].bars && slen(t) + 7 < max; k++) {
+        char n[8];
+        int_text(eng.prj.chain[k].pat + 1, n);
+        text_cat(t, k ? " " : "");
+        text_cat(t, n);
+        text_cat(t, "x");
+        int_text(eng.prj.chain[k].bars, n);
+        text_cat(t, n);
+    }
+}
+/* one more link: the same pattern again lengthens the last link by 4 bars, another adds a link of 4 */
+static void chain_put(int p)
+{
+    int n = ui.chain_n;
+    if (n && ui.chain_pat[n - 1] == p) {
+        ui.chain_bars[n - 1] = (uint8_t)(ui.chain_bars[n - 1] + 4 > 64 ? 64 : ui.chain_bars[n - 1] + 4);
+        tb_cmd(&eng, C_CHAIN, (uint8_t)(n - 1), (uint16_t)(p | ui.chain_bars[n - 1] << 8), 0);
+        return;
+    }
+    if (n >= TB_NCHAIN)
+        return;
+    ui.chain_pat[n] = (uint8_t)p;
+    ui.chain_bars[n] = 4;
+    tb_cmd(&eng, C_CHAIN, (uint8_t)n, (uint16_t)(p | 4 << 8), 0);
+    ui.chain_n = (uint8_t)(n + 1);
+    if (n + 1 < TB_NCHAIN)
+        tb_cmd(&eng, C_CHAIN, (uint8_t)(n + 1), 0, 0); /* the links after it cleared */
+}
+static void chain_add(int w)
+{
+    char t[24], b[24];
+    int k;
+    if (ui.chain_new) { /* a new chain: the held pattern its first link */
+        ui.chain_new = 0;
+        ui.chain_n = 0;
+        chain_put(ui.pat_hold);
+    }
+    chain_put(w);
+    tb_set_param(&eng, -1, PAT_CHAIN, 1.0f);
+    t[0] = 0; /* (the engine has the links only after the render: the text from the UI's copy) */
+    for (k = 0; k < ui.chain_n && slen(t) + 7 < 23; k++) {
+        int_text(ui.chain_pat[k] + 1, b);
+        text_cat(t, k ? " " : "");
+        text_cat(t, b);
+        text_cat(t, "x");
+        int_text(ui.chain_bars[k], b);
+        text_cat(t, b);
+    }
+    app_say("CHAIN", t);
+    ui.lay_used = 1;
+}
+
+/* another project slot: stopped only (the flash stops the sound); this one saved first if it changed */
+static void slot_switch(int v)
+{
+    char t[8] = {'S', 'L', 'O', 'T', ' ', 0, 0, 0};
+    int used = slot_used(v);
+    t[5] = (char)('1' + v);
+    if (v == slot_now) {
+        app_say(t, "PLAYS ALREADY");
+        return;
+    }
+    if (eng.playing) {
+        app_say(t, "STOP FIRST");
+        return;
+    }
+    if (prj_dirty()) {
+        int r = project_save();
+        if (r != 0) {
+            app_say("SLOT", r == -1 ? "THIS ONE TOO BIG: NOT SAVED" : "SAVE FAILED: STAYED");
+            return;
+        }
+    }
+    tb_cmd(&eng, C_PANIC, 0, 0, 0);
+    if (used ? project_load(v) != 0 : tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u) != 0) {
+        app_say(t, "DAMAGED: NOT LOADED");
+        return;
+    }
+    tb_cmd(&eng, C_LOAD, 0, 0, 0);
+    slot_now = (uint8_t)v;
+    slot_remember();
+    ui.saved_hash = 0; /* (the project as it came up is clean) */
+    ui.save_fail = 0;
+    ui.chain_n = 0;
+    app_say(t, used ? "LOADED" : "EMPTY: A NEW PROJECT");
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k, now = plat_ms(), pkt;
-    int32_t e;
-    int sel = (btn >> B_SEL) & 1u, port;
+    int32_t e, enc[7];
+    int sel = (btn >> B_SEL) & 1u, port, any_enc = 0, j;
+    static int was_playing;
     /* MIDI (USB, TRS), here in the main loop: the command queue has one producer. Start / stop; notes 36..43 play
      * tracks 1..8 (the note's own pitch: 36), velocity over 100 accented; their note-offs close the gate */
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24;
-        if (st == 0xFAu)
-            tb_cmd(&eng, C_PLAY, 0, 0, 0);
+        int ext = tb_param_get(&eng, 0, CLK_IN) > 0.5f;
+        if (st == 0xF8u) { /* a clock tick (CLK IN): its spacing and how long ago it landed (a clock never stops an autosave) */
+            static uint32_t last;
+            static uint8_t have;
+            uint32_t t = plat_midi_in_t24(), age = (plat_ticks24() - t) / PLAT_TICKS_PER_US / 10u;
+            float iv = have ? (float)(t - last) / (float)PLAT_TICKS_PER_US * 1e-6f : 0.0f;
+            last = t;
+            have = 1;
+            if (ext)
+                tb_cmd(&eng, C_CLOCK, 0, (uint16_t)(age > 65535u ? 65535u : age), iv > 0.25f ? 0.0f : iv);
+            continue;
+        }
+        ui.act_t = now; /* playing from outside is playing: no autosave under it */
+        if (st == 0xFAu || st == 0xFBu) /* start, continue: with CLK IN on the next tick (continue: at the song position) */
+            tb_cmd(&eng, ext ? C_EXT_START : C_PLAY, 0, (uint16_t)(st == 0xFBu), 0);
+        else if (st == 0xF2u)
+            tb_cmd(&eng, C_SPP, 0, (uint16_t)(d1 | (d2 & 0x7Fu) << 7), 0);
         else if (st == 0xFCu) {
             ui.liverec = 0;
             tb_cmd(&eng, C_STOP, 0, 0, 0);
@@ -1092,14 +1470,34 @@ static void input(void)
                 tb_cmd(&eng, C_NOTE_OFF, (uint8_t)(d1 - 36u), 36, 0);
         }
     }
-    /* a held FX / ARP becomes its layer after 300 ms, or at once with a key (a latched PERFORM ends first) */
-    if (ui.lay_pend && (now - ui.lay_t0 >= 300u || (keys & ~ui.keys) ||
+    /* the encoders first: a knob turned while FX / ARP / EDIT / GLO is down makes it the layer at once */
+    for (j = 0; j < 7; j++)
+        any_enc |= (enc[j] = plat_enc(EN_SELECT + j)) != 0;
+    /* a held FX / ARP / EDIT / GLO becomes its layer after 300 ms, or at once with a key (unless keys were sounding
+     * when it went down: then the next key still plays) or a knob (a latched PERFORM waits under it) */
+    if (ui.lay_pend && (now - ui.lay_t0 >= 300u || ((keys & ~ui.keys) && !ui.lay_busy) || any_enc ||
                         (ui.lay_pend == LY_SONG && (btn & ~ui.btn & (1u << B_REC | 1u << B_OCTUP | 1u << B_OCTDN))))) {
-        if (ui.layer != LY_NONE)
-            layer_end();
+        layer_leave();
         layer_begin(ui.lay_pend);
         ui.lay_pend = 0;
         keys_release_all();
+    }
+    if (ui.linger >= 0 && ui.held < 0 && (now >= ui.linger_until || ui.page != PG_SEQ)) { /* the lingering step gone */
+        ui.linger = -1;
+        if (ui.held < 0 && ui.row >= nrows())
+            ui.row = 0;
+        ui.redraw = 1;
+    }
+    if (ui.rec_clear && (ui.layer != LY_SONG || !(btn >> B_REC & 1u))) { /* ARP + REC let go before the second */
+        ui.rec_clear = 0;
+        app_say("CLEAR", "HOLD REC 1 S");
+    } else if (ui.rec_clear && now - ui.rec_t0 >= 1000u) { /* held 1 s: the playing pattern cleared (undoable) */
+        char n[4];
+        ui.rec_clear = 0;
+        undo_mark();
+        tb_cmd(&eng, C_PAT_CLEAR, 0, eng.prj.cur_pat, 0);
+        pat_text(n, eng.prj.cur_pat);
+        app_say(n, "CLEARED  SEL+HOME UNDO");
     }
     for (k = 0; k < NKEYS; k++) {
         uint32_t bit = 1u << k;
@@ -1107,6 +1505,8 @@ static void input(void)
         int w = white_index((int)k), b = black_index((int)k);
         if (!down && !up)
             continue;
+        if (down)
+            browse_cancel();
         if (up && ui.key_trk[k] != 0xFF) { /* a sounding key: its note ends, whatever the mode is now */
             key_play((int)k, 0, 0);
             continue;
@@ -1130,10 +1530,12 @@ static void input(void)
                 } else if (w >= 8 && w < 8 + TB_NSCENE) { /* white 9..12: the scenes (SEL: store) */
                     scene_key(w - 8, sel);
                 } else if (w == 15) {
-                    int j, q = (int)(tb_param_get(&eng, 0, MUTE_Q) + 0.5f);
+                    int q = mute_q();
                     for (j = 0; j < TB_NTRK; j++)
-                        tb_cmd(&eng, C_MUTE, (uint8_t)j, (uint16_t)(q == 0 ? Q_NOW : (q == 1 ? Q_BEAT : Q_BAR)), 0.0f);
+                        tb_cmd(&eng, C_MUTE, (uint8_t)j, (uint16_t)q, 0.0f);
                     app_say("ALL TRACKS", "BACK IN");
+                } else if (b >= TB_NTRK) { /* black 9..11: the Rumble's toggles, as everywhere */
+                    black(b);
                 }
             }
             ui.lay_used = 1;
@@ -1149,8 +1551,17 @@ static void input(void)
         } else if (ui.layer != LY_NONE || ui.grid) {
             if (w >= 0) {
                 if (ui.layer == LY_SONG) {
-                    if (down)
+                    if (down && !sel && ui.pat_hold >= 0 && w != ui.pat_hold && w < TB_NPAT) {
+                        chain_add(w); /* a pattern key held, another tapped: the chain */
+                    } else if (down) {
                         white_pat(w, sel);
+                        if (!sel && w < TB_NPAT) {
+                            ui.pat_hold = (int8_t)w;
+                            ui.chain_new = 1;
+                        }
+                    } else if (w == ui.pat_hold) {
+                        ui.pat_hold = -1;
+                    }
                 } else
                     white_edit(w, down, btn);
             } else if (down && ui.layer == LY_SONG && b < TB_NTRK) {
@@ -1171,6 +1582,8 @@ static void input(void)
         if (!down && !up)
             continue;
         ui.redraw = 1;
+        if (down && k != B_OCTUP && k != B_OCTDN && k != B_SEL)
+            browse_cancel();
         if (k == B_SEL) {
             if (down)
                 ui.sel_used = 0;
@@ -1180,14 +1593,17 @@ static void input(void)
         }
         if (sel && down)
             ui.sel_used = 1;
-        if (k == B_REC && ui.layer == LY_SONG) { /* in the PATTERN layer: the playing pattern cleared (undoable) */
+        if (k == B_REC && ui.layer == LY_SONG) { /* in the PATTERN layer: REC held 1 s clears the playing pattern */
             if (down) {
-                char n[4];
+                char n[4], t[24];
                 ui.lay_used = 1;
-                undo_mark();
-                tb_cmd(&eng, C_PAT_CLEAR, 0, eng.prj.cur_pat, 0);
+                ui.rec_clear = 1;
+                ui.rec_t0 = now;
                 pat_text(n, eng.prj.cur_pat);
-                app_say(n, "CLEARED  SEL+HOME UNDO");
+                t[0] = 0;
+                text_cat(t, "HOLD 1 S: CLEAR ");
+                text_cat(t, n);
+                app_say("REC", t);
             }
             continue;
         }
@@ -1240,6 +1656,9 @@ static void input(void)
                     ui.lay_pend = (uint8_t)ly;
                     ui.lay_t0 = now;
                     ui.lay_used = 0;
+                    ui.lay_busy = 0;
+                    for (j = 0; j < NKEYS; j++) /* keys sounding (KEYS): a key now plays on, it makes no layer */
+                        ui.lay_busy |= ui.key_trk[j] != 0xFF;
                 }
             } else if (ui.lay_pend == ly) { /* let go before it became a layer: a tap, the page (not after a knob) */
                 ui.lay_pend = 0;
@@ -1255,9 +1674,12 @@ static void input(void)
         }
         if (!down)
             continue;
-        if (k == B_HOME && sel) { /* SEL + HOME: undo (again: redo) */
+        if (k == B_HOME && sel) { /* SEL + HOME: a waiting scene / recall called off, else undo (again: redo) */
             ui.sel_used = 1;
-            app_say("UNDO", eng.undo_ok ? "AGAIN: REDO" : "NOTHING TO UNDO");
+            if (eng.scene_pend || eng.recall_pend)
+                app_say("CALLED OFF", eng.scene_pend ? "THE SCENE" : "THE RECALL");
+            else
+                app_say("UNDO", eng.undo_ok ? "AGAIN: FURTHER BACK" : "NOTHING TO UNDO");
             tb_cmd(&eng, C_UNDO, 0, 0, 0);
             continue;
         }
@@ -1266,6 +1688,8 @@ static void input(void)
             app_say(eng.ab_now ? "SHAPE A" : "SHAPE B", (int)(tb_param_get(&eng, 0, SH_QUANT) + 0.5f) && eng.playing ? "QUEUED" : "NOW");
             continue;
         }
+        if (k == B_SEQ)
+            ui.seq_marked = 0; /* a new SEQ hold: its shifts one undo */
         if ((g = group_of_btn((int)k)) >= 0) {
             if (k == B_SEQ && ui.held >= 0) /* SEQ with a step held: the step's rows (NOTE.. / ACCENT..) */
                 ui.held_used = 1;
@@ -1307,9 +1731,8 @@ static void input(void)
         case B_OCTDN:
         case B_OCTUP:
             if (btn >> B_SEQ & 1u) { /* SEQ held: the step page (1-16 .. 49-64), for a length past 16 */
-                char t[12];
+                char t[12], e2[4];
                 ui.spage = (uint8_t)(k == B_OCTUP ? (ui.spage < 3 ? ui.spage + 1 : 3) : (ui.spage ? ui.spage - 1 : 0));
-                char e2[4];
                 int_text(ui.spage * 16 + 1, t);
                 text_cat(t, "-");
                 int_text(ui.spage * 16 + 16, e2);
@@ -1318,29 +1741,45 @@ static void input(void)
             } else if (ui.layer == LY_SONG) { /* the PATTERN layer: OCT- recall, SEL + OCT+ the snapshot stored */
                 ui.lay_used = 1;
                 if (k == B_OCTDN) {
-                    undo_mark();
-                    tb_cmd(&eng, C_RECALL, 0, 0, 0);
-                    app_say("RECALL", eng.snap->valid ? when_text(SN_Q) : "NO SNAPSHOT");
+                    int was = eng.recall_pend;
+                    if (!was)
+                        undo_mark();
+                    tb_cmd(&eng, C_RECALL, 0, 0, 0); /* (again before it lands: called off) */
+                    app_say("RECALL", !eng.snap->valid ? "NO SNAPSHOT" : (was ? "CALLED OFF" : when_text(SN_Q)));
                 } else if (!sel) { /* storing needs SEL: a slip must not overwrite the way home */
                     app_say("SNAPSHOT", "SEL + OCT+ STORES");
                 } else {
                     tb_cmd(&eng, C_SNAP, 0, 0, 0);
                     app_say("SNAPSHOT", "STORED");
                 }
+            } else if (ui.layer == LY_MACH) { /* EDIT held: OCT+ / OCT- the machines' second / first page */
+                ui.lay_used = 1;
+                ui.mach_pg = (uint8_t)(k == B_OCTUP);
+                ui.redraw = 1;
+            } else if (sel && k == B_OCTUP && ui.held < 0) { /* SEL + OCT+: redo (forward again after undos) */
+                ui.sel_used = 1;
+                app_say("REDO", eng.redo_ok ? "SEL+HOME: BACK AGAIN" : "NOTHING TO REDO");
+                tb_cmd(&eng, C_REDO, 0, 0, 0);
             } else if (ui.browse && now < ui.browse_until) { /* a PRESET choice: OCT+ loads it, OCT- drops it */
                 if (k == B_OCTUP) {
-                    undo_mark();
-                    if (ui.browse == BR_MACH) {
-                        tb_cmd(&eng, C_MACHINE, ui.trk, (uint16_t)ui.browse_v, 0);
-                        app_say(tb_machine_desc(ui.browse_v)->label, "LOADED  SEL+HOME UNDO");
-                    } else if (ui.browse == BR_RUMBLE) {
-                        ui.rpreset = (uint8_t)ui.browse_v;
-                        tb_cmd(&eng, C_RUMBLE_PRESET, 0, ui.rpreset, 0);
-                        app_say(tb_rumble_preset_name(ui.rpreset), "LOADED  SEL+HOME UNDO");
+                    if (ui.browse == BR_SLOT) {
+                        slot_switch(ui.browse_v);
+                    } else if (ui.browse == BR_PAT) {
+                        white_pat(ui.browse_v, 0);
                     } else {
-                        ui.preset = (uint8_t)ui.browse_v;
-                        tb_cmd(&eng, C_CURVE_PRESET, eng.ab_now, ui.preset, 1.0f);
-                        app_say(tb_curve_preset_name(ui.preset), "LOADED  SEL+HOME UNDO");
+                        undo_mark();
+                        if (ui.browse == BR_MACH) {
+                            tb_cmd(&eng, C_MACHINE, ui.trk, (uint16_t)ui.browse_v, 0);
+                            app_say(tb_machine_desc(ui.browse_v)->label, "LOADED  SEL+HOME UNDO");
+                        } else if (ui.browse == BR_RUMBLE) {
+                            ui.rpreset = (uint8_t)ui.browse_v;
+                            tb_cmd(&eng, C_RUMBLE_PRESET, 0, ui.rpreset, 0);
+                            app_say(tb_rumble_preset_name(ui.rpreset), "LOADED  SEL+HOME UNDO");
+                        } else {
+                            ui.preset = (uint8_t)ui.browse_v;
+                            tb_cmd(&eng, C_CURVE_PRESET, eng.ab_now, ui.preset, 1.0f);
+                            app_say(tb_curve_preset_name(ui.preset), "LOADED  SEL+HOME UNDO");
+                        }
                     }
                 } else {
                     app_say("PRESET", "KEPT AS IT WAS");
@@ -1362,36 +1801,47 @@ static void input(void)
                 app_say("OCTAVE", t);
             }
             break;
-        case B_SAVE: {
-            int r;
-            if (eng.playing) { /* the flash stops the sound while it writes */
-                app_say("SAVE", "STOP FIRST");
+        case B_SAVE:
+            if (eng.playing) { /* the flash stops the sound while it writes: at the stop (SAVE blinks fast till then) */
+                ui.save_pend = (uint8_t)!ui.save_pend;
+                app_say("SAVE", ui.save_pend ? "AT THE STOP" : "CALLED OFF");
                 break;
             }
-            r = project_save();
-            if (r == 0)
-                ui.saved_hash = prj_hash();
-            app_say("SAVE", r == 0 ? "DONE" : (r == -1 ? "TOO BIG" : "FAILED"));
+            do_save(0);
             break;
-        }
         default: break;
         }
     }
-    if ((e = plat_enc(EN_SELECT)) != 0) {
-        if (sel) { /* SEL + SELECT: the tempo */
+    if (was_playing && !eng.playing && ui.save_pend) /* stopped: the save that waited */
+        do_save(0);
+    was_playing = eng.playing;
+    if ((e = enc[EN_SELECT - EN_SELECT]) != 0) {
+        browse_cancel();
+        if (sel) { /* SEL + SELECT: the tempo in tenths (GLOBAL row 2: whole BPM) */
             ui.sel_used = 1;
-            turn_param(G_TEMPO, e, 0);
+            turn_param(G_TEMPO, e, 1);
         } else {
             int t = ((int)ui.trk + (e > 0 ? 1 : TB_NTRK - 1)) % TB_NTRK;
             select_track(t);
         }
         ui.lay_used = 1;
     }
-    if ((e = plat_enc(EN_ALGO)) != 0) {
+    if ((e = enc[EN_ALGO - EN_SELECT]) != 0) {
+        browse_cancel();
         if (sel)
             ui.sel_used = 1;
         if (ui.held >= 0) { /* a held step: its trig condition (as JUNGLE OS) */
             q_turn(Q_COND, e);
+        } else if ((btn >> B_SEQ & 1u) && ui.layer == LY_NONE) { /* SEQ held + ALGO: the track's steps shifted */
+            int n = e > 0 ? (int)e : -(int)e;
+            if (!ui.seq_marked) {
+                undo_mark();
+                ui.seq_marked = 1;
+            }
+            while (n--)
+                tb_cmd(&eng, C_TRK_SHIFT, ui.trk, e > 0 ? TS_RIGHT : TS_LEFT, 0);
+            app_pop("SHIFT", e > 0 ? "RIGHT" : "LEFT");
+            ui.pop_help = "SEQ HELD: ALGO SHIFTS, PRESET REVERSES (SEL+HOME UNDO)";
         } else if (ui.layer != LY_NONE) {
             ;
         } else {
@@ -1401,67 +1851,93 @@ static void input(void)
         ui.lay_used = 1;
         ui.redraw = 1;
     }
-    if ((e = plat_enc(EN_PRESET)) != 0) {
+    if ((e = enc[EN_PRESET - EN_SELECT]) != 0) {
+        int dir = e > 0 ? 1 : -1;
         if (sel)
             ui.sel_used = 1;
         if (ui.held >= 0) { /* a held step: its note */
             q_turn(Q_NOTE, e);
+        } else if ((btn >> B_SEQ & 1u) && ui.layer == LY_NONE) { /* SEQ held + PRESET: the track reversed */
+            if (!ui.seq_marked) {
+                undo_mark();
+                ui.seq_marked = 1;
+            }
+            tb_cmd(&eng, C_TRK_SHIFT, ui.trk, TS_REVERSE, 0);
+            app_pop("REVERSE", "THE TRACK BACKWARDS");
+            ui.pop_help = "SEQ HELD: ALGO SHIFTS, PRESET REVERSES (SEL+HOME UNDO)";
         } else if (ui.layer != LY_NONE) {
             ; /* (the machine is not changed under a layer's screen) */
         } else if (ui.page == PG_SHAPER) { /* a curve preset chosen, not yet loaded */
-            if (ui.browse == BR_SHAPE)
-                ui.browse_v = (int16_t)((ui.browse_v + SHP_COUNT + (e > 0 ? 1 : -1)) % SHP_COUNT);
-            else
-                ui.browse_v = ui.preset;
-            ui.browse = BR_SHAPE;
-            ui.browse_until = plat_ms() + 4000u;
-            app_say(tb_curve_preset_name(ui.browse_v), "OCT+ LOAD  OCT- KEEP");
-            ui.msg_until = ui.browse_until;
+            int v = ui.browse == BR_SHAPE ? (ui.browse_v + SHP_COUNT + dir) % SHP_COUNT : ui.preset;
+            browse_arm(BR_SHAPE, v, tb_curve_preset_name(v));
         } else if (ui.page == PG_RUMBLE || ui.page == PG_ROUTE) { /* a Rumble preset chosen, not yet loaded */
-            if (ui.browse == BR_RUMBLE)
-                ui.browse_v = (int16_t)((ui.browse_v + TB_RPRESETS + (e > 0 ? 1 : -1)) % TB_RPRESETS);
-            else
-                ui.browse_v = ui.rpreset;
-            ui.browse = BR_RUMBLE;
-            ui.browse_until = plat_ms() + 4000u;
-            app_say(tb_rumble_preset_name(ui.browse_v), "OCT+ LOAD  OCT- KEEP");
-            ui.msg_until = ui.browse_until;
-        } else if (ui.page == PG_SONG) {
-            int k = (eng.pat_pend ? eng.pat_next : eng.prj.cur_pat) + (e > 0 ? 1 : -1);
-            white_pat(k < 0 ? TB_NPAT - 1 : k % TB_NPAT, 0);
+            int v = ui.browse == BR_RUMBLE ? (ui.browse_v + TB_RPRESETS + dir) % TB_RPRESETS : ui.rpreset;
+            browse_arm(BR_RUMBLE, v, tb_rumble_preset_name(v));
+        } else if (ui.page == PG_SONG) { /* a pattern chosen, not yet switched to: OCT+ switches (by PAT Q) */
+            char t[12], n[4];
+            int v = (ui.browse == BR_PAT ? ui.browse_v : (eng.pat_pend ? eng.pat_next : eng.prj.cur_pat)) + dir;
+            v = v < 0 ? TB_NPAT - 1 : v % TB_NPAT;
+            pat_text(n, v);
+            t[0] = 0;
+            text_cat(t, "PATTERN ");
+            text_cat(t, n + 1);
+            browse_arm(BR_PAT, v, t);
+        } else if (ui.page == PG_GLOBAL) { /* a project slot chosen: OCT+ switches to it (stopped; this one saved first) */
+            char t[16];
+            int v = ((ui.browse == BR_SLOT ? ui.browse_v : slot_now) + dir + APP_NSLOT) % APP_NSLOT;
+            t[0] = 0;
+            text_cat(t, "SLOT ");
+            t[5] = (char)('1' + v);
+            t[6] = 0;
+            text_cat(t, v == slot_now ? " (THIS)" : (slot_used(v) ? "" : " (EMPTY)"));
+            browse_arm(BR_SLOT, v, t);
         } else if (ui.trk == TRK_RUMBLE) {
             app_say("RUMBLE LANE", "NO MACHINE");
         } else { /* a machine chosen, not yet loaded: one stray detent never replaces a sound */
-            ui.browse_v = (int16_t)next_machine(ui.browse == BR_MACH ? ui.browse_v : cur_machine(), (int)e, sel);
-            ui.browse = BR_MACH;
-            ui.browse_until = plat_ms() + 4000u;
-            app_say(tb_machine_desc(ui.browse_v)->label, "OCT+ LOAD  OCT- KEEP");
-            ui.msg_until = ui.browse_until;
+            int v = next_machine(ui.browse == BR_MACH ? ui.browse_v : cur_machine(), (int)e, sel);
+            browse_arm(BR_MACH, v, tb_machine_desc(v)->label);
         }
         ui.lay_used = 1;
     }
     for (k = 0; k < 4u; k++)
-        if ((e = plat_enc(EN_K1 + (int)k)) != 0) {
+        if ((e = enc[EN_K1 - EN_SELECT + (int)k]) != 0) {
             int id = ui.layer == LY_PERF ? PERF_K[k] : (ui.layer == LY_SONG ? SONG_K[k] : ui.layer == LY_MACH ? mach_k((int)k) :
                      ui.layer == LY_MUTE ? MUTE_K[k] : page_id(ui.row, (int)k));
-            if (id != NONE)
+            browse_cancel();
+            if (id != NONE && ui.held >= 0 && (btn >> B_REC & 1u) && id < Q_LEN) {
+                /* a step held + REC held + a knob: just that knob's lock off (REC's release then clears nothing) */
+                float v;
+                ui.rec_used = 1;
+                ui.held_used = 1;
+                if (tb_lock_get(&eng.prj, eng.prj.cur_pat, ui.trk, ui.held, id, &v)) {
+                    undo_mark();
+                    tb_cmd(&eng, C_LOCK_CLEAR, ui.trk, (uint16_t)ui.held, (float)id);
+                    app_say("LOCK OFF", param_label(id));
+                } else
+                    app_say(param_label(id), "NO LOCK HERE");
+            } else if (id != NONE && id < Q_LEN && ui.held < 0 && (btn >> B_REC & 1u) && mot_lane(id) >= 0) {
+                /* REC held + a knob with a motion lane: the lane cleared */
+                ui.rec_used = 1;
+                tb_cmd(&eng, C_MOTION_CLEAR, id >= TB_G0 ? 0xFF : (uint8_t)ptrk(id), (uint16_t)id, 0);
+                app_say("MOTION OFF", param_label(id));
+            } else if (id != NONE) {
                 turn_param(id, e, sel);
+            }
             if (sel)
                 ui.sel_used = 1;
             ui.lay_used = 1;
         }
-    if (keys != ui.keys || btn != ui.btn) {
+    if (keys != ui.keys || btn != ui.btn || any_enc) {
         ui.redraw = 1;
         ui.act_t = now;
     }
-    if (eng.playing)
-        ui.act_t = now;
-    /* autosave (as JUNGLE OS / TONIC): stopped, hands off and the tails silent for 3 s, the project changed */
-    if (!eng.playing && now - ui.act_t > 3000u && now - ui.acc_t > 3000u && eng.rumble.meter_out < 0.001f && prj_dirty()) {
-        if (project_save() == 0) {
-            ui.saved_hash = prj_hash();
-            app_say("SAVED", "AUTOSAVE");
-        }
+    if (eng.playing || keys)
+        ui.act_t = now; /* playing, or a key held (a drone, a ghost hit): no autosave under it */
+    /* autosave (as JUNGLE OS / TONIC): stopped, hands off and the whole output silent for 3 s, the project changed;
+     * after a failed save only once the project changed again */
+    if (!eng.playing && now - ui.act_t > 3000u && eng.peak_l + eng.peak_r < 0.001f && prj_dirty() &&
+        !(ui.save_fail && prj_hash() == ui.fail_hash)) {
+        do_save(1);
         ui.act_t = now;
     }
     ui.keys = keys;
@@ -1478,7 +1954,7 @@ void app_input_only(void) { input(); }
  * whole screen; a turned knob shows its value big. */
 #include "oled.c"
 
-static const char *const TAB_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRK FX", "RUMBLE", "SPACE", "DLY", "DRV", "FLTR", "SHAPER", "DELAY", "MASTER", "PUNCH", "ACCNT", "LIVE", "GLOBAL"};
+static const char *const TAB_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRK FX", "RUMBLE", "SPACE", "SHAPER", "DELAY", "MASTER", "PUNCH", "ACCNT", "LIVE", "GLOBAL"};
 
 static float trk_level(int t)
 {
@@ -1492,8 +1968,9 @@ static int blink(void) { return (plat_ms() / 250u) & 1u; }
 static void o_header(const char *name, const char *right0, uint8_t ink)
 {
     char p[3] = {(char)('0' + (eng.prj.cur_pat + 1) / 10), (char)('0' + (eng.prj.cur_pat + 1) % 10), 0}, n[24], right[32];
-    int x = 118, k, pend = eng.recall_pend;
-    /* what is on that silences or waits: FREEZE, SEND CUT, RETURN MUTE, a queued mute or recall */
+    int x = 118, k, pend = eng.recall_pend || eng.scene_pend;
+    /* what is on that silences or waits: FREEZE, SEND CUT, RETURN MUTE, a queued mute, recall or scene, a queued
+     * shape A/B */
     right[0] = 0;
     for (k = 0; k < TB_NTRK; k++)
         pend |= eng.rt[k].pend_mute != 0xFF;
@@ -1505,6 +1982,8 @@ static void o_header(const char *name, const char *right0, uint8_t ink)
         text_cat(right, "RM ");
     if (pend && blink())
         text_cat(right, "Q ");
+    if (eng.ab_pend_set && blink())
+        text_cat(right, eng.ab_pend ? ">B " : ">A ");
     if (right0)
         text_cat(right, right0);
     if (eng.pat_pend && blink()) { /* the queued pattern blinks in the box */
@@ -1648,6 +2127,8 @@ static void o_curve(int x, int y, int w, int h)
     o_ink = K_FG;
     o_dot((float)(x + w - 3), (float)(y + h - 2) - eng.shaper.g_lo * (float)(h - 4));
     o_ts(x + 2, y + 1, eng.ab_now ? "B" : "A", 1);
+    if (eng.ab_pend_set && blink()) /* the other shape queued (SH QUANT) */
+        o_ts(x + 8, y + 1, eng.ab_pend ? ">B" : ">A", 1);
     o_ink = K_FG;
 }
 
@@ -1689,7 +2170,7 @@ static void o_page(void)
         o_ink = K_DIM;
         o_ts(x0, 47, ui.grid ? "HOLD A STEP: K1-K4" : "REC: GRID, HOLD A STEP", 1);
         o_ts(x0, 53, "NOTE MICRO RATCH GATE", 1);
-        o_ts(x0, 59, "SEQ AGAIN: ACC SLIDE COND", 1);
+        o_ts(x0, 59, "+SEQ: ACC SLIDE COND", 1);
         o_ink = K_FG;
     }
 }
@@ -1777,6 +2258,24 @@ static void o_bottom(void)
             o_vline(x + i, 113 + i, 7 - 2 * i, 0);
     } else
         o_rect(x, 113, 5, 5, 1);
+    {                                                /* the CPU: shown when it is busy, ECO when the guard acts */
+        uint32_t pct = plat_cpu_pct();
+        if (eng.eco || pct >= 75u || plat_xruns()) {
+            char c[8];
+            c[0] = 0;
+            if (eng.eco) {
+                text_cat(c, "ECO");
+                c[3] = (char)('0' + eng.eco);
+                c[4] = 0;
+            } else {
+                int_text((int32_t)(pct > 99u ? 99u : pct), c);
+                text_cat(c, "%");
+            }
+            o_ink = K_ACC;
+            o_ts(52, 113, c, 1);
+            o_ink = K_FG;
+        }
+    }
     if (eng.playing) {                               /* bar.beat.step */
         uint32_t st = eng.cur_step;
         int_text((int32_t)((st / 16u) % 999u + 1u), b);
@@ -1830,6 +2329,17 @@ static void o_keys(void)
     o_bottom();
 }
 
+/* the machines' names short enough for a key's box (EDIT held) and HOME's rows */
+static const char *const MSHORT[M_COUNT] = {
+    [M_NONE] = "---", [M_K909] = "909", [M_KWARE] = "WAREHS", [M_KHAMMER] = "HAMMER", [M_KTAIL] = "TAIL",
+    [M_RIM] = "RIM", [M_SCRAPE] = "SCRAPE", [M_SKIN] = "SKIN", [M_WIRE] = "WIRE", [M_BURST] = "BURST", [M_HATS] = "HATS",
+    [M_RIDE] = "RIDE", [M_SNARE] = "SNARE", [M_METAL] = "METAL", [M_IMPULSE] = "IMPULS", [M_RESPAIR] = "PAIR",
+    [M_FILTVOICE] = "VOICE", [M_FBSTAB] = "FBSTAB", [M_PULSE] = "PULSE", [M_FMBASS] = "FMBASS", [M_RESBASS] = "RESBAS",
+    [M_CHORD] = "CHORD", [M_FMHOOK] = "FMHOOK", [M_SYNC] = "SYNC", [M_DRONE] = "DRONE", [M_MODAL] = "MODAL",
+    [M_COWBELL] = "COWBEL", [M_KBOOM] = "BOOM", [M_KDIST] = "DIST", [M_KFM] = "FMKICK", [M_KLOFI] = "LOFI",
+    [M_KDRIFT] = "DRIFT", [M_CLAP] = "CLAP", [M_TOM] = "TOM", [M_REESE] = "REESE", [M_SUBBOOM] = "SUBBOM",
+    [M_ACID] = "ACID", [M_HOOVER] = "HOOVER"};
+static const char *const RM_SHORT[RM_N] = {"HALL", "ROLLER", "RESON", "TAPE", "SMEAR"};
 /* HOME: every track as a row: its number in its colour, the machine, the level, its 16 steps with the playhead */
 static void o_home(void)
 {
@@ -1855,8 +2365,8 @@ static void o_home(void)
             o_ts(2, y, b, 0);
         } else
             o_ts(2, y, b, 1);
-        o_ink = mu ? K_DIM : (t == ui.trk ? K_FG : K_FG);
-        text_n(b, has_content(t) ? trk_label(t) : "-", 8);
+        o_ink = mu ? K_DIM : K_FG;
+        text_n(b, !has_content(t) ? "-" : (t == TRK_RUMBLE ? "RUMBLE" : MSHORT[tr->machine]), 8);
         o_ts(13, y, b, 1);
         if (mu) {
             o_ink = K_DIM;
@@ -1894,12 +2404,23 @@ static void o_home(void)
     }
     o_ink = K_DIM;
     o_hline(0, 95, OW, 1);
-    o_ts(1, 99, ui.trk == TRK_RUMBLE ? "K1-K4: R SND LEVEL TONE DECAY" : "K1-K4: LEVEL PAN SEND FLTR", 1);
-    o_ink = ui.liverec ? K_MHI : K_FG;
+    for (t = 0; t < 4; t++) { /* K1..K4 of the selected track: their names and values */
+        int id = page_id(0, t), lk;
+        char v[24], n[12];
+        text_n(n, param_label(id), 11);
+        o_fitw(n, 27);
+        id_show(id, v, &lk);
+        o_fitv(v, 27);
+        o_ink = K_DIM;
+        o_ts(t * 30 + 1, 97, n, 1);
+        o_ink = K_FG;
+        o_ts(t * 30 + 1, 103, v, 1);
+    }
     mode_text(b);
-    o_ts(120 - o_ws(b) - 1, 104, b, 1);
-    o_ink = K_FG;
     o_bottom();
+    o_ink = ui.liverec ? K_MHI : K_DIM;
+    o_ts(46, 113, b, 1);
+    o_ink = K_FG;
 }
 
 /* the held buttons' screens: what the keys do, drawn as the keys lie */
@@ -1930,23 +2451,22 @@ static void o_info(int y, const char *name, int id)
 }
 static void o_perf(void)                             /* FX held */
 {
-    static const char *const FN[11] = {"CUT", "SLICE", "THROW", "BAND", "REPEAT", "FREEZE", "FILL", "MACRO", "LOOP 2", "LOOP 4", "LOOP 8"};
     int i;
     o_header("PERFORM", ui.latch ? "LATCHED" : "HELD", K_ACC);
     o_ink = K_DIM;
     o_ts(0, 12, "WHITE KEYS HELD   BLACK: TRACK", 1);
-    for (i = 0; i < 11; i++) {
-        int on;
-        if (i < PI_N)
-            on = eng.pi_on[i] || ((eng.pi_pend_on[i] || eng.pi_pend_off[i]) && blink());
+    for (i = 0; i < PERF_N; i++) {
+        int on, pi = perf_pi(i);
+        if (pi >= 0)
+            on = eng.pi_on[pi] || ((eng.pi_pend_on[pi] || eng.pi_pend_off[pi]) && blink());
         else if (i == 6)
             on = eng.fill != 0;
         else if (i == 7)
             on = eng.macro > 0.01f;
         else
             on = eng.rt[ui.trk].loop_len == (2u << (i - 8));
-        o_ink = i < PI_N ? K_ACC : (i < 8 ? K_FG : K_TRK(ui.trk));
-        o_kbox((i % 4) * 30, 21 + (i / 4) * 11, 29, FN[i], on, 0);
+        o_ink = pi >= 0 ? K_ACC : (i < 8 ? K_FG : K_TRK(ui.trk));
+        o_kbox((i % 4) * 30, 21 + (i / 4) * 11, 29, PERF_KEY[i], on, 0);
     }
     o_info(57, "K1 M FLTR", MS_FLT); /* the knobs a live hand wants: the master's DJ filter, the Rumble, THROW */
     o_info(64, "K2 R SND", TP_SEND);   /* (track 0: the kick's send) */
@@ -1958,14 +2478,6 @@ static void o_perf(void)                             /* FX held */
     o_ink = K_FG;
     o_bottom();
 }
-/* EDIT held: the machines on the keys, the one playing filled; their names short enough for a key's box */
-static const char *const MSHORT[M_COUNT] = {
-    [M_NONE] = "---", [M_K909] = "909", [M_KWARE] = "WAREHS", [M_KHAMMER] = "HAMMER", [M_KTAIL] = "TAIL",
-    [M_RIM] = "RIM", [M_SCRAPE] = "SCRAPE", [M_SKIN] = "SKIN", [M_WIRE] = "WIRE", [M_BURST] = "BURST", [M_HATS] = "HATS",
-    [M_RIDE] = "RIDE", [M_SNARE] = "SNARE", [M_METAL] = "METAL", [M_IMPULSE] = "IMPULS", [M_RESPAIR] = "PAIR",
-    [M_FILTVOICE] = "VOICE", [M_FBSTAB] = "FBSTAB", [M_PULSE] = "PULSE", [M_FMBASS] = "FMBASS", [M_RESBASS] = "RESBAS",
-    [M_CHORD] = "CHORD", [M_FMHOOK] = "FMHOOK", [M_SYNC] = "SYNC", [M_DRONE] = "DRONE", [M_MODAL] = "MODAL",
-    [M_COWBELL] = "COWBEL"};
 /* a group of machine keys: n boxes, the first nw on white w0.., the rest on black b0.. (the synth group's 7th: none) */
 static void o_mach_group(int y, const char *cap, int w0, int nw, int b0, int n)
 {
@@ -1987,13 +2499,24 @@ static void o_mach(void)
 {
     o_header("MACHINE", trk_label(ui.trk), K_TRK(ui.trk));
     if (ui.trk == TRK_RUMBLE) {
+        int i, cur = (int)tb_param_get(&eng, 0, R_MACH);
         o_ink = K_DIM;
-        o_ts(0, 20, "THE RUMBLE LANE HAS NO MACHINE:", 1);
-        o_ts(0, 28, "ITS TRIGS PLAY GHOST HITS", 1);
+        o_ts(0, 11, "WHITE 1-5: THE RUMBLE MACHINE", 1);
+        for (i = 0; i < RM_N; i++) {
+            o_ink = K_TRK(TRK_RUMBLE);
+            o_kbox((i % 4) * 30, 18 + (i / 4) * 11, 29, RM_SHORT[i], i == cur, 0);
+        }
+        o_ink = K_DIM;
+        o_ts(0, 46, "CONTROLS: RUMBLE PAGE ROW 3", 1);
+        o_ts(0, 54, "LANE TRIGS: GHOST HITS", 1);
     } else if (ui.trk == TRK_KICK) {
-        o_mach_group(12, "WHITE 1-4: KICKS", 0, 4, -1, 4);
+        o_mach_group(12, "WHITE 1-9: KICKS", 0, 9, -1, 9);
+    } else if (ui.mach_pg) {
+        o_mach_group(11, "PAGE 2 (OCT-: 1)  W 1-2: PERC", 0, 2, -1, 2);
+        o_mach_group(33, "WHITE 10-12: BASS", 9, 3, -1, 3);
+        o_mach_group(55, "BLACK 1: SYNTH  11: EMPTY", -1, 0, 0, 7);
     } else {
-        o_mach_group(11, "W 1-9, B 7-8: PERCUSSION", 0, 9, 6, 11);
+        o_mach_group(11, "W 1-9, B 7-8: PERC  OCT+: PAGE 2", 0, 9, 6, 11);
         o_mach_group(51, "WHITE 10-14: BASS", 9, 5, -1, 5);
         o_mach_group(80, "BLACK 1-6: SYNTH  11: EMPTY", -1, 0, 0, 7);
     }
@@ -2008,7 +2531,8 @@ static void o_song(void)                             /* ARP held: the PATTERN la
     o_header("PATTERN", t, K_ACC);
     for (i = 0; i < TB_NPAT; i++) { /* 16 boxes: the keys white 1..16 */
         int x = (i % 8) * 15, y = 11 + (i / 8) * 16, cur = i == eng.prj.cur_pat;
-        int q = eng.pat_pend && i == eng.pat_next, full = cur || (q && blink());
+        int q = eng.pat_pend && i == eng.pat_next, full = cur || (q && blink()) ||
+                (i == ui.copy_k && plat_ms() - ui.copy_t < 2000u && fast_blink());
         o_ink = full || (ui.pat_used >> i & 1u) ? K_FG : K_DIM;
         if (full)
             o_box(x, y, 14, 14);
@@ -2037,12 +2561,23 @@ static void o_song(void)                             /* ARP held: the PATTERN la
     o_ink = K_FG;
     o_kbox(0, 61, 59, "SNAP SEL+OCT+", eng.snap->valid, 0);
     o_kbox(60, 61, 59, "RECALL OCT-", eng.recall_pend && blink(), !eng.snap->valid);
+    o_info(72, "K1 MORPH", G_MORPH);
+    o_info(78, "K2 MORPH>", G_MORPH_TO);
+    o_info(84, "K3 PAT Q", PAT_Q);
+    o_info(90, "K4 SWING", G_SWING);
+    if (eng.prj.chain[0].bars) { /* the chain: lit while it plays */
+        char c[32];
+        c[0] = 0;
+        text_cat(c, "CHAIN ");
+        chain_text(c + 6, 24);
+        o_ink = tb_param_get(&eng, 0, PAT_CHAIN) > 0.5f ? K_ACC : K_DIM;
+        o_ts(0, 97, c, 1);
+    } else {
+        o_ink = K_DIM;
+        o_ts(0, 97, "W PAT SEL+W COPY HOLD+W CHAIN", 1);
+    }
     o_ink = K_DIM;
-    o_info(74, "K1 MORPH", G_MORPH);
-    o_info(81, "K2 PAT Q", PAT_Q);
-    o_info(88, "K3 MUTE Q", MUTE_Q);
-    o_ts(0, 95, "W1-16 PATTERN  SEL+W COPY TO", 1);
-    o_ts(0, 101, "B1-8 MUTE SEL+B SOLO REC CLEAR", 1);
+    o_ts(0, 103, "B1-8 MUTE SEL SOLO  REC 1S CLR", 1);
     o_ink = K_FG;
     o_bottom();
 }
@@ -2065,7 +2600,7 @@ static void o_mute(void)                             /* GLO held: the MUTE layer
         n[0] = (char)('1' + i);
         n[1] = 0;
         o_tm(x + 2, y + 2, n, !full, 1);
-        text_n(n, has_content(i) ? trk_label(i) : "-", 6);
+        text_n(n, !has_content(i) ? "-" : (i == TRK_RUMBLE ? "RUMBLE" : MSHORT[trk_of(i)->machine]), 6);
         o_ts(x + 2, y + 16, n, !full);
     }
     for (i = 0; i < TB_NSCENE; i++) { /* the scenes on white 9..12: filled stored, blinking queued */
@@ -2073,62 +2608,91 @@ static void o_mute(void)                             /* GLO held: the MUTE layer
         o_ink = K_FG;
         o_kbox(i * 30, 64, 29, sc, eng.scene_pend == i + 1 ? blink() : eng.prj.scene[i].valid, !eng.prj.scene[i].valid);
     }
+    o_info(75, "K1 MORPH", G_MORPH);
+    o_info(81, "K2 MORPH>", G_MORPH_TO);
+    o_info(87, "K3 MUTE Q", MUTE_Q);
+    o_info(93, "K4 RECALL", SN_Q);
     o_ink = K_DIM;
-    o_info(76, "K1 MUTE Q", MUTE_Q);
-    o_info(83, "K2 MORPH", G_MORPH);
-    o_info(90, "K3 MORPH>", G_MORPH_TO);
-    o_info(97, "K4 RECALL", SN_Q);
-    o_ts(0, 104, "1-8 MUTE 9-12 SCENE SEL STORES", 1);
+    o_ts(0, 100, "1-8 MUTE 9-12 SCENE SEL STORES", 1);
+    o_ts(0, 106, "W16 ALL IN  B9-11 RUMBLE", 1);
     o_ink = K_FG;
     o_bottom();
 }
 static void o_sel(void)                              /* SEL held: its combinations */
 {
+    static const char *const L[] = {
+        "+ WHITE      ACCENT", "+ PLAY       PANIC", "+ FX         PERFORM LATCH", "+ LFO        SHAPE A / B",
+        "+ SELECT     TEMPO (TENTHS)", "+ K1-K4      FINE", "+ PAGE BTN   PAGE BEFORE", "+ HOME UNDO  + OCT+ REDO",
+        "+ REC        RANDOM SOUND (SAFE)", "+ PRESET     ALSO: EMPTY TRACK", "ARP: +W COPY  +OCT+ SNAPSHOT",
+        "ARP/GLO: +KEY SOLO  GLO: +W9-12", "  STORES THE SCENE"};
+    int i;
     o_header("SEL", "", K_DIM);
-    o_ink = K_FG;
-    o_ts(0, 14, "+ WHITE      ACCENT", 1);
-    o_ts(0, 22, "+ PLAY       PANIC", 1);
-    o_ts(0, 30, "+ FX         PERFORM LATCH", 1);
-    o_ts(0, 38, "+ LFO        SHAPE A / B", 1);
-    o_ts(0, 46, "+ SELECT     TEMPO", 1);
-    o_ts(0, 54, "+ K1-K4      FINE", 1);
-    o_ts(0, 62, "+ PAGE BTN   PAGE BEFORE", 1);
-    o_ts(0, 70, "+ HOME       UNDO / REDO", 1);
-    o_ts(0, 78, "+ REC        RANDOM SOUND (SAFE)", 1);
+    for (i = 0; i < (int)(sizeof L / sizeof L[0]); i++) {
+        o_ink = i < 10 ? K_FG : K_DIM;
+        o_ts(0, 12 + i * 7, L[i], 1);
+    }
     o_ink = K_DIM;
-    o_ts(0, 86, "+ ALGO/PRESET (STEP) COND/NOTE", 1);
-    o_ts(0, 95, "ALONE: THE NEXT ROW / PAGE", 1);
+    o_ts(0, 103, "ALONE: NEXT ROW  SEQ+ALGO SHIFT", 1);
     o_ink = K_FG;
     o_bottom();
 }
 
-/* a message in a box over the page; a turned knob: its name and value big at the bottom */
+/* a message as a toast over the header and the tabs (the rows the knobs edit stay in view); a turned knob: its name
+ * and value in the band under the steps */
 static void o_msg(void)
 {
-    int w = o_wm(ui.msg[0], 1), w2 = o_ws(ui.msg[1]), bw = (w > w2 ? w : w2) + 12;
-    if (bw < 60) bw = 60;
-    if (bw > OW) bw = OW;
-    o_ink = K_FG;
-    o_rect((OW - bw) / 2 - 1, 21, bw + 2, 24, 0);
-    o_frame((OW - bw) / 2, 22, bw, 22);
-    o_frame((OW - bw) / 2 + 1, 23, bw - 2, 20);
-    o_tm((OW - w) / 2, 26, ui.msg[0], 1, 1);
+    char a[24];
+    if (ui.layer != LY_NONE) { /* a layer's screen has its keys right under the header: one line over the header */
+        char t[48];
+        t[0] = 0;
+        text_cat(t, ui.msg[0]);
+        text_cat(t, ": ");
+        text_cat(t, ui.msg[1]);
+        while (o_ws(t) > OW - 4 && t[0])
+            t[tx_len(t) - 1] = 0;
+        o_rect(0, 0, OW, 10, 0);
+        o_ink = K_ACC;
+        o_box(0, 0, OW, 10);
+        o_ts(2, 1, t, 0);
+        o_ink = K_FG;
+        return;
+    }
+    text_n(a, ui.msg[0], 23);
+    while (o_wm(a, 1) > OW - 4 && a[0])
+        a[tx_len(a) - 1] = 0;
+    o_rect(0, 0, OW, 18, 0);
     o_ink = K_ACC;
-    o_ts((OW - w2) / 2, 36, ui.msg[1], 1);
+    o_frame(0, 0, OW, 18);
+    o_ink = K_FG;
+    o_tm(2, 1, a, 1, 1);
+    o_ink = K_ACC;
+    o_ts(2, 10, ui.msg[1], 1);
     o_ink = K_FG;
 }
 static void o_popup(void)
 {
     char v[24];
+    int rest = plat_ms() - ui.pop_t >= 600u && ui.pop_help && ui.pop_help[0], tag;
     text_n(v, ui.msg[1], 23);
     o_ink = K_FG;
-    if (ui.pop_help && ui.pop_help[0]) { /* what it does: two lines above, wrapped at a space (28 characters a line) */
+    if (ui.page == PG_HOME && ui.layer == LY_NONE && !rest && !(ui.btn >> B_SEL & 1u))
+        return; /* HOME: its value row shows it; the band only for the help */
+    /* the band under the steps (y 84..110): the rows edited and the steps stay in view. Turning: the name small, the
+     * value big; the knob at rest 600 ms: the value in one line, what the parameter does under it */
+    o_rect(0, 84, OW, 27, 0);
+    o_frame(0, 84, OW, 27);
+    tag = ui.held >= 0 && (ui.pop_lock || ui.page == PG_SEQ);
+    if (rest) {
         const char *h = ui.pop_help;
         char ln[30];
-        int y = 61, n, cut;
-        o_rect(0, 58, OW, 15, 0);
-        o_frame(0, 58, OW, 15);
-        while (*h && y <= 67) {
+        int y = 96, n, cut;
+        o_ts(3, 87, ui.msg[0], 1);
+        o_ink = K_ACC;
+        while (o_wm(v, 1) > OW - 6 - o_ws(ui.msg[0]) - 4 && v[0])
+            v[tx_len(v) - 1] = 0;
+        o_tm(OW - 3 - o_wm(v, 1), 86, v, 1, 1);
+        o_ink = K_FG;
+        while (*h && y <= 102) { /* wrapped at a space (28 characters a line) */
             for (n = 0; h[n] && n < 28; n++)
                 ;
             cut = n;
@@ -2144,18 +2708,21 @@ static void o_popup(void)
                 h++;
             y += 6;
         }
+        return;
     }
-    o_rect(0, 72, OW, 33, 0);
-    o_frame(0, 72, OW, 33);
-    o_ts(4, 75, ui.msg[0], 1);
-    if (ui.held >= 0 && (ui.pop_lock || ui.page == PG_SEQ)) {
+    o_ts(3, 87, ui.msg[0], 1);
+    if (tag) {
         o_ink = K_ACC;
-        o_ts(120 - o_ws("LOCK") - 4, 99, ui.page == PG_SEQ ? "STEP" : "LOCK", 1);
+        o_ts(OW - o_ws("LOCK") - 3, 87, ui.page == PG_SEQ ? "STEP" : "LOCK", 1);
     }
     o_ink = K_ACC;
-    while (o_wm(v, 2) > OW - 8 && v[0])
-        v[tx_len(v) - 1] = 0;
-    o_tm((OW - o_wm(v, 2)) / 2, 84, v, 1, 2);
+    if (o_wm(v, 2) <= OW - 6)
+        o_tm((OW - o_wm(v, 2)) / 2, 94, v, 1, 2);
+    else { /* too wide for the big font */
+        while (o_wm(v, 1) > OW - 6 && v[0])
+            v[tx_len(v) - 1] = 0;
+        o_tm((OW - o_wm(v, 1)) / 2, 97, v, 1, 1);
+    }
     o_ink = K_FG;
 }
 
@@ -2202,9 +2769,30 @@ void app_ui_init(void)
     for (k = 0; k < NKEYS; k++)
         ui.key_trk[k] = 0xFF;
     ui.held = -1;
+    ui.linger = -1;
+    ui.copy_k = -1;
+    ui.pat_hold = -1;
     ui.page = PG_HOME;
     ui.redraw = 1;
     ob_valid = 0;
+}
+
+/* the CPU guard: over 88 % of the render's budget the engine simplifies (ECO 1: the drives at the base rate, the
+ * limiter's look between samples off; ECO 2: the Rumble's sway every 16 samples); under 50 % for 4 s a step back */
+static void cpu_guard(uint32_t now)
+{
+    uint32_t pct = plat_cpu_pct();
+    int eco = eng.eco;
+    if (pct > 88u && eco < 2 && now - ui.eco_t > 300u)
+        eco++;
+    else if (pct < 50u && eco > 0 && now - ui.eco_t > 4000u)
+        eco--;
+    else
+        return;
+    ui.eco_t = now;
+    tb_cmd(&eng, C_ECO, 0, (uint16_t)eco, 0);
+    if (eco > eng.eco)
+        app_say("CPU", eco == 1 ? "ECO 1: DRIVES SIMPLER" : "ECO 2: RUMBLE SIMPLER");
 }
 
 void app_frame(void)
@@ -2212,6 +2800,7 @@ void app_frame(void)
     static uint32_t last_draw, last_step = 0xFFFFFFFFu;
     uint32_t now = plat_ms();
     input();
+    cpu_guard(now);
     ann_tick(now);
     if (eng.cur_step != last_step || (ui.msg_until && now >= ui.msg_until)) {
         last_step = eng.cur_step;
@@ -2233,6 +2822,12 @@ int app_expect(const char *what, int *got)
 {
     if (!strcmp(what, "playing"))
         *got = eng.playing;
+    else if (!strcmp(what, "tmask")) { /* the selected track's steps 1..16 as bits */
+        int i, m = 0;
+        for (i = 0; i < 16; i++)
+            m |= ((cur_trk()->st[i].flags & SF_TRIG) != 0) << i;
+        *got = m;
+    }
     else if (!strcmp(what, "page"))
         *got = ui.page;
     else if (!strcmp(what, "trkfx_flt_milli"))
@@ -2311,6 +2906,41 @@ int app_expect(const char *what, int *got)
         *got = (int)(tb_param_get(&eng, 0, R_HALL) + 0.5f);
     else if (!strcmp(what, "pattern"))
         *got = eng.prj.cur_pat;
+    else if (!strcmp(what, "chain_links")) { /* the chain's links */
+        int k = 0;
+        while (k < TB_NCHAIN && eng.prj.chain[k].bars)
+            k++;
+        *got = k;
+    } else if (!strcmp(what, "chain_bars0"))
+        *got = eng.prj.chain[0].bars;
+    else if (!strcmp(what, "chain_on"))
+        *got = tb_param_get(&eng, 0, PAT_CHAIN) > 0.5f;
+    else if (!strcmp(what, "motion_lanes")) {
+        int k, n = 0;
+        for (k = 0; k < TB_NMOT; k++)
+            n += eng.prj.mot[k].used;
+        *got = n;
+    } else if (!strcmp(what, "undo_ok"))
+        *got = eng.undo_ok;
+    else if (!strcmp(what, "redo_ok"))
+        *got = eng.redo_ok;
+    else if (!strcmp(what, "slot"))
+        *got = slot_now;
+    else if (!strcmp(what, "mach_pg"))
+        *got = ui.mach_pg;
+    else if (!strcmp(what, "rmach"))
+        *got = (int)tb_param_get(&eng, 0, R_MACH);
+    else if (!strcmp(what, "eco"))
+        *got = eng.eco;
+    else if (!strcmp(what, "tempo"))
+        *got = (int)(tb_param_get(&eng, 0, G_TEMPO) + 0.5f);
+    else if (!strcmp(what, "ext_run"))
+        *got = eng.ext_run;
+
+    else if (!strncmp(what, "ramp", 4))
+        *got = (cur_trk()->st[atoi(what + 4) & 63].flags & SF_RAMP) >> SF_RAMP_SHIFT;
+    else if (!strcmp(what, "tape"))
+        *got = eng.pi_on[PI_TAPE];
     else if (!strcmp(what, "loop"))
         *got = eng.rt[ui.trk].loop_len;
     else if (!strcmp(what, "sendcut"))

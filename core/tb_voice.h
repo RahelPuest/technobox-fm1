@@ -3,7 +3,7 @@
 /* The percussion, bass and synth machines (tracks 2..7): one mono voice per track, original synthesis.
  * Percussion: RIM, SCRAPE, SKIN, WIRE, BURST, NOISE HATS, RIDE, SNARE, METAL, MODAL, COWBELL.
  * Bass / synth: IMPULSE BASS, RES PAIR, FILTER VOICE, FB STAB, PULSE BASS, FM BASS, RES BASS, CHORD STAB, FM HOOK,
- * SYNC LEAD, RES DRONE. Tonal machines play the step's note + TUNE; a slide glides to the next note with the
+ * SYNC LEAD, RES DRONE. Since 0.6: CLAP, TOM (percussion), REESE, SUB BOOM, ACID (bass), HOOVER (synth). Tonal machines play the step's note + TUNE; a slide glides to the next note with the
  * envelopes running on (no retrigger); a gate closes at the step's gate length. */
 #pragma once
 #include "tb_dsp.h"
@@ -35,6 +35,10 @@ typedef struct {
     float line[TB_VLINE];
     int32_t lw;
     float out_last;
+    float crat[3];                /* CHORD's three pitch factors (voicing, detune), per block; HOOVER's pulse widths */
+    float lad[4];                 /* ACID's ladder stages */
+    float pk, pk_c, dc_r;         /* the output's decaying peak: a resonator stops when it has died away, not at a time */
+    tb_dc_t dc, ldc[2];           /* the output's DC blocker; FB STAB's loops' */
     uint32_t cnt;                 /* samples since the trigger: coefficient updates every 16 */
 } tb_voice_t;
 

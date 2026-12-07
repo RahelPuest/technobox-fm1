@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 TECHNOBOX contributors */
+#include <stddef.h>
 #include "tb_engine.h"
 
-static tb_snap_t g_snap, g_undo; /* one engine per program: the snapshot, the undo and the FX delay's line */
+static tb_snap_t g_snap;          /* one engine per program: the snapshot, the undo history and the FX delay's line */
+static uint8_t g_uh[TB_UNDO_BYTES];
 static int16_t g_fx[TB_FX_MAX];  /* (on the FM-1 in .bss) */
 
 static void e_zero(void *p, uint32_t n)
@@ -251,8 +253,10 @@ static void sync_machines(tb_engine_t *e)
     if (e->kick.machine != ctrk(e, TRK_KICK)->machine)
         tb_kick_set_machine(&e->kick, ctrk(e, TRK_KICK)->machine);
     for (t = 2; t < TB_NTRK; t++)
-        if (e->voice[t - 2].machine != ctrk(e, t)->machine)
+        if (e->voice[t - 2].machine != ctrk(e, t)->machine) {
             tb_voice_set_machine(&e->voice[t - 2], ctrk(e, t)->machine);
+            e->vp_mach[t] = -1; /* its parameters are worked out again */
+        }
 }
 
 void tb_engine_init(tb_engine_t *e, float sr)
@@ -268,9 +272,9 @@ void tb_engine_init(tb_engine_t *e, float sr)
     e->fx = g_fx;
     e->snap = &g_snap;
     e->snap->valid = 0;
-    e->undo = &g_undo;
-    e->undo->valid = 0;
-    e->undo_ok = 0;
+    e->uh = g_uh;
+    e->u_used = e->u_n = e->u_pos = 0;
+    e->undo_ok = e->redo_ok = 0;
     e->hum = 0x2545F491u;
     tb_project_defaults(&e->prj);
     tb_kick_init(&e->kick, sr, 0x5EEDu);
@@ -278,6 +282,8 @@ void tb_engine_init(tb_engine_t *e, float sr)
     tb_shaper_init(&e->shaper, sr);
     for (t = 0; t < TB_NVOICE; t++)
         tb_voice_init(&e->voice[t], sr, 0x1234u + 977u * (uint32_t)t);
+    for (t = 0; t < TB_NTRK; t++)
+        e->vp_mach[t] = -1;
     sync_machines(e);
     tb_curve_preset(&e->slice_curve, SHP_SLICE, 0, 0, 0);
     tb_svf_set(&e->band_c, 1100.0f, 1.6f, sr);
@@ -287,6 +293,12 @@ void tb_engine_init(tb_engine_t *e, float sr)
     update_tempo(e);
     e->master_now = e->prj.g[G_MASTER - TB_G0];
     e->fx_t = e->fx_t_target = 0.3f * sr;
+    tb_svf_set(&e->ms_dc_c, 20.0f, 0.707f, sr);
+    e->ms_gr = e->ms_gr_t = 1.0f;
+    e->lim_hold = e->lim_g = 1.0f;
+    e->lim_len = (int32_t)(0.001f * sr);
+    if (e->lim_len > TB_LIM_MAX - 2)
+        e->lim_len = TB_LIM_MAX - 2;
     e->log_on = 1;
 }
 
@@ -358,7 +370,8 @@ int tb_scene_skip(int id)
     switch (id) {
     case G_TEMPO: case G_MASTER: case G_MORPH: case G_MORPH_TO: case G_LIFE: case SN_Q: case PAT_Q: case MUTE_Q: case R_MUTE: case R_SENDCUT:
     case R_FREEZE: case MACRO_DEPTH: case PI_THROW_T: case PI_BAND_T: case PI_REPEAT_T: case PI_REPEAT_DIV: case PI_SLICE_Q:
-    case PI_REPEAT_Q: case PI_REL_Q: case PI_THROW_AMT: case SH_QUANT:
+    case PI_REPEAT_Q: case PI_REL_Q: case PI_THROW_AMT: case SH_QUANT: case G_TRANSPOSE: case MACRO_RISE: case PI_TAPE_LEN:
+    case PAT_CHAIN: case CLK_IN: case CLK_OUT:
         return 1;
     default:
         return 0;
@@ -394,6 +407,7 @@ static int morph_target(const tb_engine_t *e, const float **g, int t, const floa
     return 1;
 }
 
+static int mot_value(const tb_engine_t *e, int t, int id, float *v);
 float tb_eff(const tb_engine_t *e, int t, int id)
 {
     const float *mg = 0, *mtp = 0;
@@ -407,7 +421,8 @@ float tb_eff(const tb_engine_t *e, int t, int id)
         if (id == SH_AB && e->fill && GB(e, FILL_SHAPE) > 0.5f)
             return GB(e, FILL_SHAPE) - 1.0f;
         if (!lock_find(e->rt[TRK_RUMBLE].lk_id, e->rt[TRK_RUMBLE].lk_v, id, &v) &&
-            !lock_find(e->rt[TRK_KICK].lk_id, e->rt[TRK_KICK].lk_v, id, &v))
+            !lock_find(e->rt[TRK_KICK].lk_id, e->rt[TRK_KICK].lk_v, id, &v) &&
+            !(e->mot_any && e->playing && mot_value(e, 0, id, &v)))
             v = GB(e, id);
         if (mo > 0.0005f && !tb_scene_skip(id))
             v = morph_to(v, mg[id - TB_G0], tb_param_desc(id)->kind == PK_CONT, mo);
@@ -424,7 +439,7 @@ float tb_eff(const tb_engine_t *e, int t, int id)
     {
         const tb_track_t *tk = ctrk(e, t);
         int s;
-        if (!lock_find(e->rt[t].lk_id, e->rt[t].lk_v, id, &v))
+        if (!lock_find(e->rt[t].lk_id, e->rt[t].lk_v, id, &v) && !(e->mot_any && e->playing && mot_value(e, t, id, &v)))
             v = tk->p[id];
         if (mo > 0.0005f) { /* MORPH: the target's value (a machine's own parameters only for the same machine) */
             if (id < TP_M0 || id > TP_M7 || mm == tk->machine)
@@ -514,24 +529,33 @@ static void ev_push(tb_engine_t *e, uint32_t at, uint32_t g, int type, int tr, i
     e->ev[i].rat = (uint8_t)rat;
 }
 
-static int cond_ok(const tb_engine_t *e, const tb_trkrt_t *r, const tb_step_t *s, uint32_t G, int t)
+/* a step's condition; the outcome of every other condition is kept for PRE / NOT PRE (a chain of chances that
+ * belong together: a fill that plays whole or not at all) */
+static int cond_ok(const tb_engine_t *e, tb_trkrt_t *r, const tb_step_t *s, uint32_t G, int t)
 {
+    int ok;
     switch (s->cond) {
     case CND_PROB: { /* a hash of the step's global position and track: repeatable, different every pass */
         uint32_t h = (G * 2654435761u) ^ ((uint32_t)t * 0x9E3779B9u);
         h ^= h >> 15;
         h *= 0x85EBCA6Bu;
         h ^= h >> 13;
-        return (int)(h & 15u) < (int)(s->cond_n ? s->cond_n : 8);
+        ok = (int)(h & 15u) < (int)(s->cond_n ? s->cond_n : 8);
+        break;
     }
-    case CND_FILL: return e->fill;
-    case CND_NOTFILL: return !e->fill;
+    case CND_FILL: ok = e->fill; break;
+    case CND_NOTFILL: ok = !e->fill; break;
     case CND_EVERY: {
         int n = s->cond_n ? s->cond_n : 1, k = s->cond_k ? s->cond_k : 1;
-        return (int)(r->loops % (uint32_t)n) == (k - 1) % n;
+        ok = (int)(r->loops % (uint32_t)n) == (k - 1) % n;
+        break;
     }
+    case CND_PRE: return r->cond_last;
+    case CND_NPRE: return !r->cond_last;
     default: return 1;
     }
+    r->cond_last = (uint8_t)(ok != 0);
+    return ok;
 }
 
 static uint32_t at_offset(tb_engine_t *e, float off)
@@ -604,6 +628,7 @@ static void reschedule(tb_engine_t *e, uint32_t G)
 
 /* ---------------------------------------------------- live actions (audio) --- */
 static void take_snap(tb_engine_t *e);
+static void mot_any_update(tb_engine_t *e);
 static void apply_load(tb_engine_t *e)
 {
     int t, i;
@@ -614,7 +639,10 @@ static void apply_load(tb_engine_t *e)
     update_tempo(e);
     e->ab_now = (uint8_t)(GB(e, SH_AB) > 0.5f);
     e->load_pending = 0;
-    e->undo_ok = 0;
+    e->u_used = e->u_n = e->u_pos = 0;
+    e->undo_ok = e->redo_ok = 0;
+    e->chain_was = 0;
+    mot_any_update(e);
     take_snap(e); /* RECALL always has a way home: the project as loaded */
     log_ev(e, e->now, e->cur_step, LG_LOAD, 0, 0, 0);
 }
@@ -623,7 +651,8 @@ static void apply_load(tb_engine_t *e)
 static const uint8_t LIVE_G[] = {G_TEMPO - TB_G0, G_MASTER - TB_G0, SN_Q - TB_G0, PAT_Q - TB_G0, MUTE_Q - TB_G0,
                                  MACRO_DEPTH - TB_G0, PI_THROW_T - TB_G0, PI_BAND_T - TB_G0, PI_REPEAT_T - TB_G0,
                                  PI_REPEAT_DIV - TB_G0, PI_SLICE_Q - TB_G0, PI_REPEAT_Q - TB_G0, PI_REL_Q - TB_G0,
-                                 PI_THROW_AMT - TB_G0, G_LIFE - TB_G0};
+                                 PI_THROW_AMT - TB_G0, G_LIFE - TB_G0, G_TRANSPOSE - TB_G0, MACRO_RISE - TB_G0,
+                                 PI_TAPE_LEN - TB_G0, PAT_CHAIN - TB_G0, CLK_IN - TB_G0, CLK_OUT - TB_G0};
 static void take_snap(tb_engine_t *e)
 {
     tb_snap_t *s = e->snap;
@@ -634,6 +663,199 @@ static void take_snap(tb_engine_t *e)
     e_copy(s->mute, e->prj.mute, sizeof s->mute);
     s->pat_idx = e->prj.cur_pat;
     s->valid = 1;
+}
+
+/* ------------------------------------------------------------- the undo --- */
+/* A state: a header, the pattern's tracks without their steps, the globals, the curves, the steps that are not plain
+ * (their place and the step) and the pattern's locks (keys with pattern 0). The history keeps as many as fit, oldest
+ * first; undo and redo swap a kept state with the project's (so the way back and forth stays one list). */
+typedef struct { uint16_t size, nst, nlk; uint8_t pat, pad; } uh_head_t;
+#define UH_TRK ((uint32_t)offsetof(tb_track_t, st))
+#define UH_FIX ((uint32_t)sizeof(uh_head_t) + TB_NTRK * UH_TRK + (uint32_t)sizeof(float) * TB_NGLOBAL + (uint32_t)sizeof(tb_curve_t) * 2u)
+
+static int step_is_plain(const tb_step_t *s)
+{
+    return !s->flags && s->note == 36 && s->gate == 50 && s->ratchet == 1 && !s->micro && !s->cond && !s->cond_n && !s->cond_k;
+}
+static uint32_t uh_need(const tb_engine_t *e, int pat)
+{
+    uint32_t n = UH_FIX;
+    int t, i, a, b;
+    for (t = 0; t < TB_NTRK; t++)
+        for (i = 0; i < TB_NSTEP; i++)
+            if (!step_is_plain(&e->prj.pat[pat].trk[t].st[i]))
+                n += 2u + (uint32_t)sizeof(tb_step_t);
+    pat_range(&e->prj, pat, &a, &b);
+    return n + (uint32_t)(b - a) * (uint32_t)sizeof(tb_lock_t);
+}
+/* the project's state of pattern pat into d (uh_need bytes) */
+static void uh_write(const tb_engine_t *e, int pat, uint8_t *d)
+{
+    uh_head_t h;
+    uint8_t *q = d + sizeof h;
+    int t, i, a, b;
+    h.pat = (uint8_t)pat;
+    h.pad = 0;
+    h.nst = 0;
+    for (t = 0; t < TB_NTRK; t++) {
+        e_copy(q, &e->prj.pat[pat].trk[t], UH_TRK);
+        q += UH_TRK;
+    }
+    e_copy(q, e->prj.g, sizeof(float) * TB_NGLOBAL);
+    q += sizeof(float) * TB_NGLOBAL;
+    e_copy(q, e->prj.curve, sizeof(tb_curve_t) * 2u);
+    q += sizeof(tb_curve_t) * 2u;
+    for (t = 0; t < TB_NTRK; t++)
+        for (i = 0; i < TB_NSTEP; i++) {
+            const tb_step_t *s = &e->prj.pat[pat].trk[t].st[i];
+            if (step_is_plain(s))
+                continue;
+            q[0] = (uint8_t)t;
+            q[1] = (uint8_t)i;
+            e_copy(q + 2, s, sizeof *s);
+            q += 2u + sizeof *s;
+            h.nst++;
+        }
+    pat_range(&e->prj, pat, &a, &b);
+    h.nlk = (uint16_t)(b - a);
+    for (i = a; i < b; i++) {
+        tb_lock_t l = e->prj.lock[i];
+        l.key &= 0x1FF;
+        e_copy(q, &l, sizeof l);
+        q += sizeof l;
+    }
+    h.size = (uint16_t)(q - d);
+    e_copy(d, &h, sizeof h);
+}
+/* a kept state back into the project (the live settings stay) */
+static void uh_read(tb_engine_t *e, const uint8_t *d)
+{
+    uh_head_t h;
+    const uint8_t *q = d + sizeof h;
+    float keep[sizeof LIVE_G];
+    int t, i, a, b, n;
+    unsigned k;
+    tb_pattern_t *pt;
+    e_copy(&h, d, sizeof h);
+    pt = &e->prj.pat[h.pat];
+    for (k = 0; k < sizeof LIVE_G; k++)
+        keep[k] = e->prj.g[LIVE_G[k]];
+    for (t = 0; t < TB_NTRK; t++) {
+        e_copy(&pt->trk[t], q, UH_TRK);
+        q += UH_TRK;
+        for (i = 0; i < TB_NSTEP; i++)
+            step_clear(&pt->trk[t].st[i]);
+    }
+    e_copy(e->prj.g, q, sizeof(float) * TB_NGLOBAL);
+    q += sizeof(float) * TB_NGLOBAL;
+    e_copy(e->prj.curve, q, sizeof(tb_curve_t) * 2u);
+    q += sizeof(tb_curve_t) * 2u;
+    for (i = 0; i < h.nst; i++) {
+        e_copy(&pt->trk[q[0] & 7].st[q[1] & 63], q + 2, sizeof(tb_step_t));
+        q += 2u + sizeof(tb_step_t);
+    }
+    pat_range(&e->prj, h.pat, &a, &b);
+    lk_remove(&e->prj, a, b);
+    n = lk_open(&e->prj, a, h.nlk);
+    for (i = 0; i < n; i++) {
+        e_copy(&e->prj.lock[a + i], q + (uint32_t)i * sizeof(tb_lock_t), sizeof(tb_lock_t));
+        e->prj.lock[a + i].key = (uint16_t)((e->prj.lock[a + i].key & 0x1FF) | h.pat << 9);
+    }
+    for (k = 0; k < sizeof LIVE_G; k++)
+        e->prj.g[LIVE_G[k]] = keep[k];
+    sync_machines(e);
+    for (t = 0; t < TB_NTRK; t++)
+        for (i = 0; i < TB_NLOCK; i++)
+            e->rt[t].lk_id[i] = 0xFF;
+    update_tempo(e);
+    e->ab_now = (uint8_t)(GB(e, SH_AB) > 0.5f);
+}
+static uint32_t uh_size(const tb_engine_t *e, uint32_t off)
+{
+    uh_head_t h;
+    e_copy(&h, e->uh + off, sizeof h);
+    return h.size;
+}
+static uint32_t uh_off(const tb_engine_t *e, uint32_t k)
+{
+    uint32_t off = 0, i;
+    for (i = 0; i < k; i++)
+        off += uh_size(e, off);
+    return off;
+}
+static void uh_move(uint8_t *d, const uint8_t *s, uint32_t n) /* overlapping */
+{
+    uint32_t i;
+    if (d < s)
+        for (i = 0; i < n; i++)
+            d[i] = s[i];
+    else
+        for (i = n; i > 0; i--)
+            d[i - 1] = s[i - 1];
+}
+static void uh_drop_oldest(tb_engine_t *e)
+{
+    uint32_t z = uh_size(e, 0);
+    uh_move(e->uh, e->uh + z, e->u_used - z);
+    e->u_used -= z;
+    e->u_n--;
+    if (e->u_pos)
+        e->u_pos--;
+}
+static void uh_flags(tb_engine_t *e)
+{
+    e->undo_ok = (uint8_t)(e->u_pos > 0);
+    e->redo_ok = (uint8_t)(e->u_pos < e->u_n);
+}
+/* before a destructive edit of pattern pat: its state kept (what could be redone is dropped) */
+static void undo_mark(tb_engine_t *e, int pat)
+{
+    uint32_t need;
+    if (e->load_pending)
+        return;
+    if (e->u_pos < e->u_n) { /* a new edit after an undo: the redos go */
+        e->u_used = uh_off(e, e->u_pos);
+        e->u_n = e->u_pos;
+    }
+    need = uh_need(e, pat);
+    if (need > TB_UNDO_BYTES) { /* (a pattern too full to keep: the history is cleared, no undo for this one) */
+        e->u_used = e->u_n = e->u_pos = 0;
+        uh_flags(e);
+        return;
+    }
+    while (e->u_used + need > TB_UNDO_BYTES)
+        uh_drop_oldest(e);
+    uh_write(e, pat, e->uh + e->u_used);
+    e->u_used += need;
+    e->u_n++;
+    e->u_pos = e->u_n;
+    uh_flags(e);
+}
+/* state k and the project's state of its pattern change places: the project's is written at the end of the buffer
+ * first, then k is read back, then the rest moves and the new one goes into k's place */
+static int uh_swap(tb_engine_t *e, uint32_t k)
+{
+    uh_head_t h;
+    uint32_t off, old, need, tail;
+    e_copy(&h, e->uh + uh_off(e, k), sizeof h);
+    need = uh_need(e, h.pat);
+    for (;;) {
+        off = uh_off(e, k);
+        old = uh_size(e, off);
+        if (e->u_used + need + (need > old ? need - old : 0u) <= TB_UNDO_BYTES)
+            break;
+        if (k == 0)
+            return 0; /* no room even without the older ones */
+        uh_drop_oldest(e);
+        k--;
+    }
+    uh_write(e, h.pat, e->uh + TB_UNDO_BYTES - need);
+    uh_read(e, e->uh + off);
+    tail = e->u_used - off - old;
+    uh_move(e->uh + off + need, e->uh + off + old, tail);
+    uh_move(e->uh + off, e->uh + TB_UNDO_BYTES - need, need);
+    e->u_used = e->u_used - old + need;
+    return 1;
 }
 
 /* ------------------------------------------------------------ scenes --- */
@@ -758,7 +980,24 @@ static void pi_set(tb_engine_t *e, int i, int on)
         return;
     e->pi_on[i] = (uint8_t)on;
     log_ev(e, e->now, e->cur_step, LG_PUNCH, i, on, 0);
-    if (i == PI_REPEAT && on) {
+    if (i == PI_TAPE) {
+        /* TAPE STOP: the mix from now into the REPEAT buffer, read behind at a rate falling to 0 over the BRAKE
+         * time (1/8, 1/4, 1/2 note; at most 0.45 s: the reading falls half that behind, the buffer holds 0.25 s) */
+        static const float ST[3] = {2.0f, 4.0f, 8.0f};
+        int k = (int)GB(e, PI_TAPE_LEN);
+        float len = tb_minf(e->step_len * ST[k < 0 ? 0 : (k > 2 ? 2 : k)], 0.45f * e->sr);
+        e->tape_on = (uint8_t)on;
+        if (on) {
+            if (e->pi_on[PI_REPEAT]) /* (they share the buffer) */
+                pi_set(e, PI_REPEAT, 0);
+            e->tape_rate = 1.0f;
+            e->tape_dec = 1.0f / len;
+            e->tape_rp = (float)e->rep_w;
+        }
+    }
+    if (i == PI_REPEAT && on && e->pi_on[PI_TAPE])
+        pi_set(e, PI_TAPE, 0);
+    if (i == PI_REPEAT && on && !e->tape_on) {
         /* the last division of the target's sound loops (1/8, 1/16, 1/32 of the tempo; halved while it is longer
          * than the buffer) */
         static const float DIV[3] = {2.0f, 1.0f, 0.5f};
@@ -804,6 +1043,179 @@ static void stop(tb_engine_t *e)
     e->recall_pend = e->pat_pend = e->scene_pend = 0;
 }
 
+/* ---------------------------------------------------------- motion lanes --- */
+static void mot_any_update(tb_engine_t *e)
+{
+    int k;
+    e->mot_any = 0;
+    for (k = 0; k < TB_NMOT; k++)
+        if (e->prj.mot[k].used)
+            e->mot_any = 1;
+}
+static int mot_find(const tb_project_t *p, int trk, int id)
+{
+    int k;
+    for (k = 0; k < TB_NMOT; k++)
+        if (p->mot[k].used && p->mot[k].trk == (uint8_t)trk && p->mot[k].id == (uint8_t)id)
+            return k;
+    return -1;
+}
+static float to_knob(const tb_engine_t *e, int t, int id, float v)
+{
+    return id >= TB_G0 ? tb_param_to_knob(id, v) : tb_tparam_to_knob(ctrk(e, t)->machine, id, v);
+}
+/* a knob turned while recording: its position on this sixteenth (and the ones a fast turn skipped since the last) */
+static void mot_write(tb_engine_t *e, int trk, int id, float v)
+{
+    int k = mot_find(&e->prj, trk, id), i, j;
+    uint8_t q;
+    float kn = to_knob(e, trk == 0xFF ? 0 : trk, id, v);
+    if (k < 0) {
+        for (k = 0; k < TB_NMOT && e->prj.mot[k].used; k++)
+            ;
+        if (k >= TB_NMOT)
+            return; /* every lane in use */
+        e->prj.mot[k].used = 1;
+        e->prj.mot[k].trk = (uint8_t)trk;
+        e->prj.mot[k].id = (uint8_t)id;
+        for (i = 0; i < TB_MOT_LEN; i++)
+            e->prj.mot[k].v[i] = 255;
+        e->mot_last[k] = 0xFF;
+        e->mot_any = 1;
+    }
+    q = (uint8_t)tb_floori(tb_clampf(kn, 0.0f, 1.0f) * 254.0f + 0.5f);
+    i = (int)((uint32_t)tb_floori(e->play_steps + 0.5f) % TB_MOT_LEN); /* the nearest sixteenth */
+    if (e->mot_last[k] != 0xFF) {
+        int gap = (i - e->mot_last[k] + TB_MOT_LEN) % TB_MOT_LEN, from = e->prj.mot[k].v[e->mot_last[k]];
+        if (gap > 1 && gap <= 8 && from != 255)
+            for (j = 1; j < gap; j++)
+                e->prj.mot[k].v[(e->mot_last[k] + j) % TB_MOT_LEN] = (uint8_t)(from + (q - from) * j / gap);
+    }
+    e->prj.mot[k].v[i] = q;
+    e->mot_last[k] = (uint8_t)i;
+}
+/* the lane's value now, if it has one here (between two sixteenths it glides) */
+static int mot_value(const tb_engine_t *e, int t, int id, float *v)
+{
+    int k = mot_find(&e->prj, id >= TB_G0 ? 0xFF : t, id), i0, i1;
+    float f, a, b;
+    if (k < 0)
+        return 0;
+    f = e->play_steps - (float)(TB_MOT_LEN * tb_floori(e->play_steps * (1.0f / TB_MOT_LEN)));
+    i0 = tb_floori(f);
+    f -= (float)i0;
+    i0 &= TB_MOT_LEN - 1;
+    i1 = (i0 + 1) & (TB_MOT_LEN - 1);
+    if (e->prj.mot[k].v[i0] == 255)
+        return 0;
+    a = (float)e->prj.mot[k].v[i0];
+    b = e->prj.mot[k].v[i1] == 255 ? a : (float)e->prj.mot[k].v[i1];
+    a = (a + (b - a) * f) * (1.0f / 254.0f);
+    *v = id >= TB_G0 ? tb_param_from_knob(id, a) : tb_tparam_from_knob(ctrk(e, t)->machine, id, a);
+    return 1;
+}
+
+/* ------------------------------------------------------------ track shift --- */
+static void trk_shift(tb_engine_t *e, int t, int how)
+{
+    tb_track_t *tk = trk(e, t);
+    int len = tk->len ? tk->len : 16, i, a, b, pat = e->prj.cur_pat;
+    tb_step_t z;
+    if (how == TS_LEFT) {
+        z = tk->st[0];
+        for (i = 0; i < len - 1; i++)
+            tk->st[i] = tk->st[i + 1];
+        tk->st[len - 1] = z;
+    } else if (how == TS_RIGHT) {
+        z = tk->st[len - 1];
+        for (i = len - 1; i > 0; i--)
+            tk->st[i] = tk->st[i - 1];
+        tk->st[0] = z;
+    } else {
+        for (i = 0; i < len / 2; i++) {
+            z = tk->st[i];
+            tk->st[i] = tk->st[len - 1 - i];
+            tk->st[len - 1 - i] = z;
+        }
+    }
+    /* its locks move with their steps, then are sorted again (the track's are together in the list) */
+    a = lk_lower(&e->prj, tb_lock_key(pat, t, 0), 0);
+    b = lk_lower(&e->prj, (pat << 9) + ((t + 1) << 6), 0);
+    for (i = a; i < b; i++) {
+        tb_lock_t *l = &e->prj.lock[i];
+        int st = l->key & 63;
+        if (st >= len)
+            continue;
+        st = how == TS_LEFT ? (st + len - 1) % len : (how == TS_RIGHT ? (st + 1) % len : len - 1 - st);
+        l->key = tb_lock_key(pat, t, st);
+    }
+    for (i = a + 1; i < b; i++) {
+        tb_lock_t l = e->prj.lock[i];
+        int j = i;
+        while (j > a && (e->prj.lock[j - 1].key > l.key || (e->prj.lock[j - 1].key == l.key && e->prj.lock[j - 1].id > l.id))) {
+            e->prj.lock[j] = e->prj.lock[j - 1];
+            j--;
+        }
+        e->prj.lock[j] = l;
+    }
+    for (i = 0; i < TB_NLOCK; i++)
+        e->rt[t].lk_id[i] = 0xFF;
+}
+
+/* ------------------------------------------------------------- MIDI clock --- */
+static void play_from(tb_engine_t *e, uint32_t g0)
+{
+    e->playing = 1;
+    e->gstep = g0;
+    e->cur_step = g0;
+    e->until = 0.0f;
+    e->play_steps = (float)(g0 % 512u);
+    e->nev = 0;
+    e->chain_was = 0;
+    e->clk_ph = 0.0f;
+    e->clk_out++; /* a clock tick out at once: the start's */
+    rt_reset(e);
+    log_ev(e, e->now, g0, LG_PLAY, 0, 0, 0);
+}
+static void clock_tick(tb_engine_t *e, float iv, float age)
+{
+    if (iv > 0.004f && iv < 0.2f) { /* the tempo: the average spacing over the last beat */
+        if (e->ext_ivn == 24)
+            e->ext_sum -= e->ext_iv[e->ext_ivw];
+        else
+            e->ext_ivn++;
+        e->ext_iv[e->ext_ivw] = iv;
+        e->ext_sum += iv;
+        e->ext_ivw = (uint8_t)((e->ext_ivw + 1) % 24);
+        if (e->ext_ivn >= 6) {
+            float bpm = tb_param_clamp(G_TEMPO, 60.0f * (float)e->ext_ivn / (24.0f * e->ext_sum));
+            if (tb_absf(bpm - GB(e, G_TEMPO)) > 0.04f) {
+                GB(e, G_TEMPO) = bpm;
+                update_tempo(e);
+            }
+        }
+    }
+    if (e->ext_wait) { /* the first tick after start / continue: the downbeat (or the song position) */
+        e->ext_wait = 0;
+        e->ext_run = 1;
+        e->ext_ticks = 0;
+        play_from(e, e->ext_cont ? e->spp : 0u);
+        if (!e->ext_cont)
+            e->spp = 0;
+        return;
+    }
+    if (e->playing && e->ext_run) { /* the phase: where the ticks say we are, the next step moved toward it */
+        float want, at, err;
+        e->ext_ticks++;
+        want = (float)e->spp + (float)e->ext_ticks * (1.0f / 6.0f);
+        at = (float)e->gstep - (e->until + age * e->sr) / e->step_len; /* where we were when the tick came */
+        err = want - at;
+        if (err > 4.0f || err < -4.0f) /* far off (a stall): the next step where it should be */
+            err = tb_clampf(err, -1.0f, 1.0f);
+        e->until -= tb_clampf(err * 0.25f, -0.1f, 0.1f) * e->step_len;
+    }
+}
+
 static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
 {
     switch (c->op) {
@@ -836,7 +1248,10 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         case SFLD_GATE: st->gate = (uint8_t)(iv < 1 ? 1 : iv > 200 ? 200 : iv); break;
         case SFLD_MICRO: st->micro = (int8_t)(iv < -50 ? -50 : iv > 50 ? 50 : iv); break;
         case SFLD_RATCHET: st->ratchet = (uint8_t)(iv < 1 ? 1 : iv > 8 ? 8 : iv); break;
-        case SFLD_COND: st->cond = (uint8_t)(iv < 0 ? 0 : iv > CND_PROB ? CND_PROB : iv); break;
+        case SFLD_COND: st->cond = (uint8_t)(iv < 0 ? 0 : iv >= CND_N ? CND_N - 1 : iv); break;
+        case SFLD_RAMP:
+            st->flags = (uint8_t)((st->flags & ~SF_RAMP) | ((iv < 0 ? 0 : iv >= RAMP_N ? RAMP_N - 1 : iv) << SF_RAMP_SHIFT));
+            break;
         case SFLD_COND_N: st->cond_n = (uint8_t)(iv < 1 ? 1 : iv > 16 ? 16 : iv); break;
         case SFLD_COND_K: st->cond_k = (uint8_t)(iv < 1 ? 1 : iv > 16 ? 16 : iv); break;
         case SFLD_CLEAR:
@@ -866,17 +1281,12 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         break;
     case C_PLAY:
         if (!e->playing) {
-            e->playing = 1;
-            e->gstep = 0;
-            e->cur_step = 0;
-            e->until = 0.0f;
-            e->play_steps = 0.0f;
-            e->nev = 0;
-            rt_reset(e);
-            log_ev(e, e->now, 0, LG_PLAY, 0, 0, 0);
+            e->ext_run = e->ext_wait = 0;
+            play_from(e, 0u);
         }
         break;
     case C_STOP:
+        e->ext_run = e->ext_wait = 0;
         stop(e);
         log_ev(e, e->now, e->cur_step, LG_STOP, 0, 0, 0);
         break;
@@ -987,9 +1397,10 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
     case C_PANIC:
         tb_engine_panic(e);
         break;
-    case C_PAT_COPY: /* the pattern playing into pattern b, its locks too */
+    case C_PAT_COPY: /* the pattern playing into pattern b, its locks too (undo keeps what b held) */
         if (c->b < TB_NPAT && c->b != e->prj.cur_pat) {
             int to = c->b, from = e->prj.cur_pat, a, b, d, n, i;
+            undo_mark(e, to);
             e_copy(&e->prj.pat[to], &e->prj.pat[from], sizeof(tb_pattern_t));
             pat_range(&e->prj, to, &a, &b);
             lk_remove(&e->prj, a, b);
@@ -1010,7 +1421,9 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         break;
     case C_SCENE_RECALL:
         if (c->b < TB_NSCENE && e->prj.scene[c->b].valid) {
-            if (!e->playing || GB(e, SN_Q) < 0.5f)
+            if (e->scene_pend == c->b + 1)
+                e->scene_pend = 0; /* the waiting scene again: taken back */
+            else if (!e->playing || GB(e, SN_Q) < 0.5f)
                 scene_apply(e, c->b);
             else
                 e->scene_pend = (uint8_t)(c->b + 1);
@@ -1018,6 +1431,64 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         break;
     case C_RUMBLE_PRESET:
         rumble_preset(e, c->b);
+        break;
+    case C_TRK_SHIFT:
+        if (c->a < TB_NTRK && c->b <= TS_REVERSE) {
+            trk_shift(e, c->a, c->b);
+        }
+        break;
+    case C_MOTION: {
+        int id = c->b, t = c->a == 0xFF ? 0xFF : c->a;
+        if (!e->playing || (id >= TB_G0 ? id >= G_END : (t >= TB_NTRK || id >= TP_COUNT))) {
+            tb_cmd_t p = *c;
+            p.op = C_PARAM;
+            apply_cmd(e, &p);
+            break;
+        }
+        mot_write(e, t, id, id >= TB_G0 ? tb_param_clamp(id, c->v) : tb_tparam_clamp(trk(e, t)->machine, id, c->v));
+        break;
+    }
+    case C_MOTION_CLEAR: {
+        int k;
+        for (k = 0; k < TB_NMOT; k++) {
+            tb_motion_t *m = &e->prj.mot[k];
+            if (m->used && (c->a == 0xFE || (m->trk == c->a && (c->b == 0xFFFF || m->id == c->b))))
+                m->used = 0;
+        }
+        mot_any_update(e);
+        break;
+    }
+    case C_CHAIN:
+        if (c->a < TB_NCHAIN) {
+            int k, bars = c->b >> 8;
+            if (bars == 0)
+                for (k = c->a; k < TB_NCHAIN; k++)
+                    e->prj.chain[k].bars = 0;
+            else {
+                e->prj.chain[c->a].pat = (uint8_t)((c->b & 0xFF) % TB_NPAT);
+                e->prj.chain[c->a].bars = (uint8_t)(bars > 64 ? 64 : bars);
+            }
+        }
+        break;
+    case C_CLOCK:
+        if (GB(e, CLK_IN) > 0.5f)
+            clock_tick(e, c->v, (float)c->b * 0.00001f);
+        break;
+    case C_EXT_START:
+        if (GB(e, CLK_IN) > 0.5f) {
+            if (e->playing)
+                stop(e);
+            e->ext_wait = 1;
+            e->ext_cont = (uint8_t)(c->b == 1);
+        }
+        break;
+    case C_SPP:
+        if (!e->playing)
+            e->spp = c->b;
+        break;
+    case C_ECO:
+        e->eco = (uint8_t)(c->b > 2 ? 2 : c->b);
+        e->rumble.eco = (uint8_t)(e->eco >= 2);
         break;
     case C_PAT_CLEAR: /* a pattern's steps and locks (its sounds, lengths and settings stay) */
         if (c->b < TB_NPAT) {
@@ -1064,92 +1535,29 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         log_ev(e, e->now, e->cur_step, LG_SNAP, 0, 0, 0);
         break;
     case C_UNDO_MARK: /* the playing pattern (with its locks), the globals and the curves kept */
-        if (!e->load_pending) {
-            tb_snap_t *u = e->undo;
-            u->pat_idx = e->prj.cur_pat;
-            e_copy(&u->pat, &e->prj.pat[u->pat_idx], sizeof u->pat);
-            u->nlock = lk_keep(&e->prj, u->pat_idx, u->lock);
-            e_copy(u->g, e->prj.g, sizeof u->g);
-            e_copy(u->curve, e->prj.curve, sizeof u->curve);
-            u->valid = 1;
-            e->undo_ok = 1;
-        }
+        undo_mark(e, e->prj.cur_pat);
         break;
     case C_UNDO:
-        if (e->undo_ok && !e->load_pending) {
-            /* swap the kept state and the project's (so a second undo goes forward again) */
-            tb_snap_t *u = e->undo;
-            float keep[sizeof LIVE_G];
-            int pat = u->pat_idx, a, b, n1, n2, m, k;
-            unsigned i;
-            for (i = 0; i < sizeof LIVE_G; i++)
-                keep[i] = e->prj.g[LIVE_G[i]];
-            {
-                char *x = (char *)&e->prj.pat[pat], *y = (char *)&u->pat;
-                for (i = 0; i < sizeof u->pat; i++) {
-                    char z = x[i];
-                    x[i] = y[i];
-                    y[i] = z;
-                }
-                x = (char *)e->prj.g, y = (char *)u->g;
-                for (i = 0; i < sizeof u->g; i++) {
-                    char z = x[i];
-                    x[i] = y[i];
-                    y[i] = z;
-                }
-                x = (char *)e->prj.curve, y = (char *)u->curve;
-                for (i = 0; i < sizeof u->curve; i++) {
-                    char z = x[i];
-                    x[i] = y[i];
-                    y[i] = z;
-                }
-            }
-            /* the locks: swapped one by one, the longer set's rest moved across */
-            pat_range(&e->prj, pat, &a, &b);
-            n1 = b - a;
-            n2 = u->nlock;
-            m = n1 < n2 ? n1 : n2;
-            for (k = 0; k < m; k++) {
-                tb_lock_t z = e->prj.lock[a + k];
-                e->prj.lock[a + k] = u->lock[k];
-                e->prj.lock[a + k].key = (uint16_t)(u->lock[k].key | pat << 9);
-                u->lock[k] = z;
-                u->lock[k].key &= 0x1FF;
-            }
-            if (n1 > n2) {
-                int r = n1 - m;
-                if (m + r > TB_SNAP_LOCKS)
-                    r = TB_SNAP_LOCKS - m;
-                for (k = 0; k < r; k++) {
-                    u->lock[m + k] = e->prj.lock[a + m + k];
-                    u->lock[m + k].key &= 0x1FF;
-                }
-                lk_remove(&e->prj, a + m, b);
-                u->nlock = (uint16_t)(m + r);
-            } else {
-                int r = lk_open(&e->prj, a + m, n2 - m);
-                for (k = 0; k < r; k++) {
-                    e->prj.lock[a + m + k] = u->lock[m + k];
-                    e->prj.lock[a + m + k].key = (uint16_t)(u->lock[m + k].key | pat << 9);
-                }
-                u->nlock = (uint16_t)m;
-            }
-            for (i = 0; i < sizeof LIVE_G; i++)
-                e->prj.g[LIVE_G[i]] = keep[i];
-            sync_machines(e);
-            for (i = 0; i < TB_NTRK; i++) {
-                int q;
-                for (q = 0; q < TB_NLOCK; q++)
-                    e->rt[i].lk_id[q] = 0xFF;
-            }
-            update_tempo(e);
-            e->ab_now = (uint8_t)(GB(e, SH_AB) > 0.5f);
+        if (e->scene_pend || e->recall_pend) { /* a waiting recall is taken back first, nothing else changes */
+            e->scene_pend = 0;
+            e->recall_pend = 0;
+            break;
         }
+        if (e->u_pos > 0 && !e->load_pending && uh_swap(e, e->u_pos - 1u))
+            e->u_pos--;
+        uh_flags(e);
+        break;
+    case C_REDO:
+        if (e->u_pos < e->u_n && !e->load_pending && uh_swap(e, e->u_pos))
+            e->u_pos++;
+        uh_flags(e);
         break;
     case C_RECALL:
         if (!e->snap->valid)
             break;
-        if (!e->playing || GB(e, SN_Q) < 0.5f)
+        if (e->recall_pend)
+            e->recall_pend = 0; /* a waiting recall again: taken back */
+        else if (!e->playing || GB(e, SN_Q) < 0.5f)
             apply_recall(e);
         else
             e->recall_pend = 1;
@@ -1204,13 +1612,24 @@ static void kick_params_now(tb_engine_t *e)
         mp[i] = tb_eff(e, TRK_KICK, TP_M0 + i);
     tb_kick_params(&e->kick, mp);
 }
+/* a voice's parameters for this block: its coefficients are worked out again only when a value or the machine
+ * changed (a trigger works them out anyway) */
 static void voice_params_now(tb_engine_t *e, int t)
 {
     float mp[TB_NMP];
-    int i;
-    for (i = 0; i < TB_NMP; i++)
+    tb_voice_t *v = &e->voice[t - 2];
+    int i, same = v->machine == e->vp_mach[t];
+    for (i = 0; i < TB_NMP; i++) {
         mp[i] = tb_eff(e, t, TP_M0 + i);
-    tb_voice_params(&e->voice[t - 2], mp);
+        if (mp[i] != e->vp_last[t][i])
+            same = 0;
+    }
+    if (same)
+        return;
+    for (i = 0; i < TB_NMP; i++)
+        e->vp_last[t][i] = mp[i];
+    e->vp_mach[t] = (int8_t)v->machine;
+    tb_voice_params(v, mp);
 }
 
 static void rumble_params_now(tb_engine_t *e)
@@ -1250,6 +1669,16 @@ static void rumble_params_now(tb_engine_t *e)
     p.tempo = GB(e, G_TEMPO);
     p.cut = e->pi_on[PI_CUT] ? 1.0f : 0.0f;
     p.bandcut = (e->pi_on[PI_BAND] && (bt == PT_KICK || bt == PT_RUMBLE)) ? 1.0f : 0.0f;
+    p.mach = (int)G(e, R_MACH);
+    p.ma = G(e, R_MA);
+    p.mb = G(e, R_MB);
+    {
+        float st = G(e, R_TUNE);
+        if (p.mach == RM_SMEAR)
+            p.root_hz = 100.0f * tb_exp2f(st * (1.0f / 12.0f));
+        else /* on the kick's PITCH (all kicks have it first), TRANSPOSE on it too */
+            p.root_hz = tb_eff(e, TRK_KICK, TP_M0) * tb_exp2f((st + GB(e, G_TRANSPOSE)) * (1.0f / 12.0f));
+    }
     tb_rumble_params(&e->rumble, &p);
 }
 
@@ -1275,6 +1704,60 @@ static int quant_hit(float q, uint32_t G)
     return (q > 1.5f && G % 16u == 0u) || (q > 0.5f && q < 1.5f && G % 4u == 0u);
 }
 
+/* the pattern chain on a bar: it starts at its first link, then each link's pattern plays for its bars; 1: the
+ * pattern changed */
+static int chain_link_ok(const tb_engine_t *e, int k) { return k < TB_NCHAIN && e->prj.chain[k].bars > 0; }
+static int chain_bar(tb_engine_t *e, uint32_t G)
+{
+    int k;
+    if (GB(e, PAT_CHAIN) < 0.5f || !chain_link_ok(e, 0)) {
+        e->chain_was = 0;
+        return 0;
+    }
+    if (!e->chain_was) {
+        e->chain_was = 1;
+        e->chain_pos = 0;
+        e->chain_bar = 0;
+    } else if (++e->chain_bar >= e->prj.chain[e->chain_pos].bars || !chain_link_ok(e, e->chain_pos)) {
+        e->chain_bar = 0;
+        e->chain_pos = (uint8_t)(chain_link_ok(e, e->chain_pos + 1) ? e->chain_pos + 1 : 0);
+    } else {
+        return 0;
+    }
+    k = e->prj.chain[e->chain_pos].pat % TB_NPAT;
+    log_ev(e, e->now, G, LG_CHAIN, 0, e->chain_pos, k);
+    if (k == e->prj.cur_pat)
+        return 0;
+    e->pat_next = (uint8_t)k;
+    apply_pattern(e, G);
+    return 1;
+}
+
+/* the kick's layer: a short transient on each kick hit (CLICK a sine ping, NOISE a band of noise, RIM two pings) */
+static void layer_hit(tb_engine_t *e, float vel, int acc)
+{
+    int ty = (int)G(e, K_LAYER);
+    float tune = tb_exp2f(G(e, K_LYR_TUNE) * (1.0f / 12.0f)), lv = G(e, K_LYR_LVL);
+    e->lyr_type = (uint8_t)ty;
+    if (ty <= 0 || lv <= 0.0f)
+        return;
+    e->lyr_amp = lv * vel * (acc ? 1.25f : 1.0f) * 0.6f;
+    e->lyr_env = 1.0f;
+    e->lyr_ph = e->lyr_ph2 = 0.0f;
+    if (ty == 1) { /* CLICK: 3 kHz, 2.5 ms */
+        e->lyr_inc = 3000.0f * tune * e->inv_sr;
+        e->lyr_dec = tb_t60_coef(0.0125f, e->sr);
+    } else if (ty == 2) { /* NOISE: a band at 6 kHz, 20 ms */
+        tb_svf_set(&e->lyr_c, tb_minf(6000.0f * tune, 0.4f * e->sr), 1.2f, e->sr);
+        e->lyr_dec = tb_t60_coef(0.1f, e->sr);
+        e->lyr_amp *= 1.8f;
+    } else { /* RIM: 1.7 and 2.45 kHz, 12 ms */
+        e->lyr_inc = 1700.0f * tune * e->inv_sr;
+        e->lyr_inc2 = 2450.0f * tune * e->inv_sr;
+        e->lyr_dec = tb_t60_coef(0.06f, e->sr);
+    }
+}
+
 static void fire(tb_engine_t *e, const tb_evt_t *v)
 {
     if (v->type == EV_BOUNDARY) {
@@ -1297,6 +1780,8 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
             apply_load(e);
             changed = 1;
         }
+        if (G % 16u == 0u && chain_bar(e, G))
+            changed = 1;
         if (changed)
             reschedule(e, G);
         for (i = 0; i < PI_N; i++) {
@@ -1345,7 +1830,18 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
             ls.note = r->live_note;
             s = &ls;
         }
-        int acc = (s->flags & SF_ACCENT) != 0;
+        int acc = (s->flags & SF_ACCENT) != 0, ramp = live ? 0 : (s->flags & SF_RAMP) >> SF_RAMP_SHIFT, nrat = s->ratchet ? s->ratchet : 1;
+        float vel = v->rat ? 0.85f : 1.0f;
+        int pitch = 0;
+        if (nrat > 1 && ramp) { /* the ratchets' ramp: louder or softer hit by hit, or a semitone up or down a hit */
+            float f = (float)v->rat / (float)(nrat - 1);
+            if (ramp == RAMP_UP)
+                vel = 0.3f + 0.7f * f;
+            else if (ramp == RAMP_DOWN)
+                vel = 1.0f - 0.7f * f;
+            else
+                pitch = ramp == RAMP_PUP ? v->rat : -(int)v->rat;
+        }
         if (t != TRK_KICK && e->prj.mute[t])
             return; /* the kick's mute is the dry level only: muted, it still feeds the Rumble */
         if (v->rat == 0) {
@@ -1362,9 +1858,16 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
         if (t == TRK_KICK) {
             int mode = (int)G(e, SH_MODE);
             kick_params_now(e);
-            tb_kick_trigger(&e->kick, v->rat ? 0.85f : 1.0f, acc ? 1.0f : 0.0f);
+            tb_kick_trigger(&e->kick, vel, acc ? 1.0f : 0.0f);
+            if ((int)G(e, R_MACH) == RM_ROLLER) {
+                rumble_params_now(e); /* (the hit with this step's pitch and locks) */
+                tb_rumble_hit(&e->rumble, vel * (acc ? 1.25f : 1.0f) * tb_eff(e, TRK_KICK, TP_SEND));
+            }
             if (mode == SHM_KICK && (v->rat == 0 || (int)G(e, SH_RATCH) == 0))
                 tb_shaper_start(&e->shaper);
+            layer_hit(e, vel, acc);
+            if (!e->prj.mute[TRK_KICK])
+                e->duck_att = 1; /* the side chain: the kick that is heard ducks */
         } else if (t == TRK_RUMBLE) {
             float gh = G(e, R_GHOST); /* after the locks above: a GHOST lock is the step's level */
             if ((int)G(e, SH_MODE) == SHM_STEP)
@@ -1375,15 +1878,18 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
                               tb_exp2f(((float)s->note - 36.0f) * (1.0f / 12.0f)));
             }
         } else {
-            int legato = r->slide_prev && v->rat == 0;
+            int legato = r->slide_prev && v->rat == 0, note = s->note + pitch, kind = tb_machine_desc(trk(e, t)->machine)->kind;
             voice_params_now(e, t);
-            float life = GB(e, G_LIFE), vel = v->rat ? 0.85f : 1.0f;
+            float life = GB(e, G_LIFE);
+            if (!live && (kind == MK_BASS || kind == MK_SYNTH)) /* TRANSPOSE: the sequence, not the keys */
+                note += (int)GB(e, G_TRANSPOSE);
+            note = note < 0 ? 0 : (note > 127 ? 127 : note);
             if (life > 0.0f) { /* LIFE: each hit a little different, up to about -2 dB at 1 */
                 e->hum = e->hum * 1664525u + 1013904223u;
                 vel *= 1.0f - life * 0.22f * (float)(e->hum >> 8) * (1.0f / 16777216.0f);
             }
             e->voice[t - 2].life = life;
-            tb_voice_trigger(&e->voice[t - 2], s->note, vel, acc ? 1.0f : 0.0f, legato);
+            tb_voice_trigger(&e->voice[t - 2], note, vel, acc ? 1.0f : 0.0f, legato);
             if (v->rat == 0)
                 r->slide_prev = (uint8_t)((s->flags & SF_SLIDE) != 0);
         }
@@ -1392,36 +1898,67 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
 }
 
 /* -------------------------------------------------------------------- DSP --- */
-static float soft_limit(float a)
+/* the limiter's ceiling (-1 dBFS) and the safety knee behind it: what the look-ahead misses is bent, never above 1 */
+#define LIM_CEIL 0.891f
+/* 8-tap windowed-sinc interpolators (Kaiser, beta 4) at 1/4, 1/2, 3/4 between taps 3 and 4: a true peak is caught to
+ * within 0.05 dB */
+static const float ISP[3][8] = {
+    {-0.0178219f, 0.0557965f, -0.1521572f, 0.8976561f, 0.2833732f, -0.0914605f, 0.0328569f, -0.008243f},
+    {-0.017639f, 0.0610465f, -0.1660083f, 0.6226008f, 0.6226008f, -0.1660083f, 0.0610465f, -0.017639f},
+    {-0.008243f, 0.0328569f, -0.0914605f, 0.2833732f, 0.8976561f, -0.1521572f, 0.0557965f, -0.0178219f}};
+static float safety_knee(float a)
 {
-    if (a > 0.8f || a < -0.8f)
-        a = (a > 0.0f ? 1.0f : -1.0f) * (0.8f + 0.2f * tb_softclip((tb_absf(a) - 0.8f) * 5.0f));
+    if (a > 0.93f || a < -0.93f)
+        a = (a > 0.0f ? 1.0f : -1.0f) * (0.93f + 0.07f * tb_softclip((tb_absf(a) - 0.93f) * 14.285714f));
     return a;
 }
 
-/* a track's effects for this block: 0 bypassed, else the filter mode (bit 0..1: 1 LP, 2 HP) | drive 4 | crush 8 */
-typedef struct { int on, mode; float dg, dm, hold, q; } tfx_blk_t;
+/* a DJ filter's input trim: the resonance's peak (up to Q 9.6) taken back in part, so a sweep sings, not clips */
+static float dj_trim(float q) { return 1.0f / (1.0f + 0.06f * (q - 0.6f)); }
+
+/* a track's effects for this block: the filter mode (bit 0..1: 1 LP, 2 HP) | drive 4 | crush 8. The effects sit before
+ * the track's LEVEL (a fader never changes how hard the drive bites) */
+typedef struct { int on, mode; float dg, dm, hold, q, fin, dmix; } tfx_blk_t;
 static void tfx_block(tb_engine_t *e, int t, tfx_blk_t *b)
 {
     float flt = tb_eff(e, t, TP_FLT), res = tb_eff(e, t, TP_RES), drv = tb_eff(e, t, TP_DRV), cr = tb_eff(e, t, TP_CRUSH);
+    float q = 0.6f + res * res * 9.0f;
     b->mode = flt <= -TB_DJ_DEAD ? 1 : (flt >= TB_DJ_DEAD ? 2 : 0);
-    b->on = b->mode | (drv > 0.001f ? 4 : 0) | (cr > 0.001f ? 8 : 0);
-    if (b->mode)
-        tb_svf_set(&e->tfx_c[t], tb_dj_hz(flt), 0.6f + res * res * 9.0f, e->sr);
+    b->on = b->mode | (drv > 0.001f || e->tfx_dmix[t] > 0.0f ? 4 : 0) | (cr > 0.001f ? 8 : 0);
+    if (b->mode) {
+        tb_svf_set(&e->tfx_c[t], tb_dj_hz(flt), q, e->sr);
+        if (!e->tfx_was[t]) /* the filter comes on: from where it is set, no glide from nowhere */
+            e->tfx_cn[t] = e->tfx_c[t];
+    }
+    e->tfx_was[t] = (uint8_t)b->mode;
+    b->fin = dj_trim(q);
+    b->dmix = drv > 0.001f ? 1.0f : 0.0f;
     b->dg = 1.0f + drv * 9.0f;
     b->dm = 1.0f / (1.0f + drv * 2.5f);
     b->hold = 1.0f / (1.0f + cr * cr * 31.0f);           /* the held samples' rate, of the sample rate */
     b->q = tb_exp2f(15.0f - cr * 11.0f);                  /* 16 bits .. 4 */
 }
-static float tfx_tick(tb_engine_t *e, int t, const tfx_blk_t *b, float x)
+/* every track with a sound runs through here every sample: its signal TB_OS_LAT samples late whether its drive runs
+ * or not (switching the drive on never shifts the time); glide: this sample moves the filters' coefficients */
+static float tfx_tick(tb_engine_t *e, int t, const tfx_blk_t *b, float x, int glide)
 {
     if (b->mode & 3) {
         float lo, bp, hi;
-        tb_svf_run(&e->tfx_f[t], &e->tfx_c[t], x, &lo, &bp, &hi);
+        if (glide)
+            tb_svf_glide(&e->tfx_cn[t], &e->tfx_c[t], 0.3f);
+        tb_svf_run_sat(&e->tfx_f[t], &e->tfx_cn[t], x * b->fin, &lo, &bp, &hi);
         x = (b->mode & 1) ? lo : hi;
     }
-    if (b->on & 4)
-        x = tb_softclip(x * b->dg) * b->dm;
+    tb_os_push(&e->tfx_os[t], x);
+    if (b->on & 4) { /* the drive at twice the rate; it fades in and out over ~3 ms */
+        float d = tb_os_dry(&e->tfx_os[t]);
+        e->tfx_dmix[t] += (b->dmix - e->tfx_dmix[t]) * 0.008f;
+        if (b->dmix == 0.0f && e->tfx_dmix[t] < 0.001f)
+            e->tfx_dmix[t] = 0.0f;
+        x = d + ((e->eco ? tb_softclip(d * b->dg) * b->dm : tb_os_clip(&e->tfx_os[t], b->dg, b->dm)) - d) * e->tfx_dmix[t];
+    } else {
+        x = tb_os_dry(&e->tfx_os[t]);
+    }
     if (b->on & 8) {
         e->tfx_ph[t] += b->hold;
         if (e->tfx_ph[t] >= 1.0f) {
@@ -1445,7 +1982,10 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
     int ab = (int)(G(e, SH_AB) + 0.5f) & 1, lp = (int)G(e, SH_LOOP);
     const tb_curve_t *cu = &e->prj.curve[ab];
     float loop_steps = lp == 0 ? 4.0f : (lp == 1 ? 16.0f : 32.0f), inv_step = 1.0f / e->step_len;
-    float tl[TB_NTRK], tsend[TB_NTRK], tgl[TB_NTRK], tgr[TB_NTRK];
+    float tl[TB_NTRK], tsend[TB_NTRK], tgl[TB_NTRK], tgr[TB_NTRK], tduck[TB_NTRK];
+    float fx_duck = G(e, FX_DUCK), duck_a = 1.0f - tb_expf(-1000.0f * e->inv_sr), duck_r = tb_expf(-1.0f / (0.9f * e->step_len));
+    float ms_wet = G(e, MS_DMIX), rise_lv = 0.0f;
+    tb_svf_coef_t rise_c;
     uint32_t active = 0, band_mask = 0, rep_mask = 0;
     int rep_kick = 0, rep_rumble = 0, rep_on = e->pi_on[PI_REPEAT];
     if (slice) { /* RUMBLE SLICE: the alternative curve, over a beat, in sync */
@@ -1472,6 +2012,7 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
         float pan = tb_eff(e, t, TP_PAN);
         tl[t] = tb_eff(e, t, TP_LEVEL) * (e->prj.mute[t] ? 0.0f : 1.0f);
         tsend[t] = tb_eff(e, t, TP_SEND);
+        tduck[t] = tb_eff(e, t, TP_DUCK);
         tgl[t] = tb_minf(1.0f, 1.0f - pan);
         tgr[t] = tb_minf(1.0f, 1.0f + pan);
         if (ctrk(e, t)->machine != M_NONE) {
@@ -1480,36 +2021,113 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
         }
     }
     tfx_blk_t tfx[TB_NTRK];
-    int ms_on, ms_mode;
-    float ms_lo_g, ms_hi_g, ms_dg, ms_dm, ms_glue, ms_lo_c, ms_hi_c, ms_att, ms_rel;
+    int ms_on, ms_mode, ms_drv, drv_on;
+    float ms_lo_g, ms_hi_g, ms_dg, ms_dm, ms_glue, ms_lo_c, ms_hi_c, ms_att, ms_rel, ms_fin = 1.0f;
+    float gl_th = 0.0f, gl_slope = 0.0f, gl_mk = 0.0f, gl_hp = 0.0f, gl_gs = 0.0f, lim_att, lim_rel;
     for (t = 0; t < TB_NTRK; t++)
         if (t != TRK_RUMBLE)
             tfx_block(e, t, &tfx[t]);
     {   /* the master bus */
         float flt = G(e, MS_FLT), lo = G(e, MS_LOW), hi = G(e, MS_HIGH), drv = G(e, MS_DRIVE);
         ms_glue = G(e, MS_GLUE);
+        float mq = 0.6f + G(e, MS_RES) * G(e, MS_RES) * 9.0f;
         ms_mode = flt <= -TB_DJ_DEAD ? 1 : (flt >= TB_DJ_DEAD ? 2 : 0);
-        ms_on = ms_mode || lo != 0.0f || hi != 0.0f || drv > 0.001f || ms_glue > 0.001f;
-        if (ms_mode)
-            tb_svf_set(&e->ms_c, tb_dj_hz(flt), 0.6f + G(e, MS_RES) * G(e, MS_RES) * 9.0f, e->sr);
+        ms_drv = drv > 0.001f || e->ms_dmix > 0.0f;
+        ms_on = ms_mode || lo != 0.0f || hi != 0.0f || ms_drv || ms_glue > 0.001f;
+        if (ms_mode) {
+            tb_svf_set(&e->ms_c, tb_dj_hz(flt), mq, e->sr);
+            if (!e->ms_was)
+                e->ms_cn = e->ms_c;
+            ms_fin = dj_trim(mq);
+        }
+        e->ms_was = (uint8_t)ms_mode;
         ms_lo_g = tb_db(lo) - 1.0f;
         ms_hi_g = tb_db(hi) - 1.0f;
-        ms_dg = 1.0f + drv * 6.0f;
-        ms_dm = 1.0f / (1.0f + drv * 2.0f);
+        /* DRIVE: up to 4x into the clip, its output matched to its input for a sine at -3 dBFS (a kick's peak: the
+         * bus gets denser and a little louder, not squashed), at twice the rate */
+        ms_dg = 1.0f + drv * 3.0f;
+        ms_dm = 1.0f;
+        if (drv > 0.001f) {
+            float si = 0.0f, so = 0.0f;
+            int k;
+            for (k = 0; k < 16; k++) {
+                float x = 0.708f * tb_sin_turns(((float)k + 0.5f) * (1.0f / 32.0f)), y = tb_softclip(x * ms_dg);
+                si += x * x;
+                so += y * y;
+            }
+            ms_dm = tb_exp2f(0.5f * tb_log2f(si / tb_maxf(so, 1e-12f)));
+        }
         ms_lo_c = tb_onepole_coef(150.0f, e->sr);
         ms_hi_c = tb_onepole_coef(5000.0f, e->sr);
-        ms_att = tb_smooth_coef(8.0f, e->sr);
-        ms_rel = tb_smooth_coef(180.0f, e->sr);
+        /* GLUE: an RMS detector on the mid (a gentle 6 dB high-pass at 60 Hz in the side chain: the kick counts, its
+         * sub does not dominate), threshold -10 .. -22 dB, ratio 1.5 .. 3, a 6 dB knee, attack 25 ms (the kick's click
+         * passes), release 250 ms; the gain computer every 8 samples; the make-up follows the reduction's average over
+         * ~2 s, so GLUE changes the dynamics, not the loudness */
+        ms_att = tb_smooth_coef(25.0f, e->sr);
+        ms_rel = tb_smooth_coef(250.0f, e->sr);
+        if (ms_glue > 0.001f) {
+            float ratio = 1.5f + 1.5f * ms_glue;
+            gl_th = -10.0f - 12.0f * ms_glue;
+            gl_slope = 1.0f - 1.0f / ratio;
+            gl_mk = tb_smooth_coef(2000.0f, e->sr) * 8.0f; /* (per gain-computer step: every 8 samples) */
+            gl_hp = tb_onepole_coef(60.0f, e->sr);
+            gl_gs = tb_smooth_coef(2.0f, e->sr);
+        }
     }
+    drv_on = G(e, MS_DRIVE) > 0.001f;
+    lim_att = 1.0f - tb_expf(-5.0f / (float)(e->lim_len > 0 ? e->lim_len : 1));
+    lim_rel = tb_smooth_coef(80.0f, e->sr);
     {   /* the macro glides (about 250 ms) */
         float a = tb_minf(1.0f, (float)n / (0.25f * e->sr));
         e->macro += (e->macro_target - e->macro) * a;
         if (e->macro < 0.0001f && e->macro_target == 0.0f)
             e->macro = 0.0f;
     }
+    {   /* the riser: up over MACRO_RISE bars while the macro is held (noise through a band-pass from 300 Hz to 8 kHz),
+         * gone in 80 ms when it is let go */
+        static const float RB[5] = {0.0f, 1.0f, 2.0f, 4.0f, 8.0f};
+        int rz = (int)GB(e, MACRO_RISE);
+        rz = rz < 0 ? 0 : (rz > 4 ? 4 : rz);
+        if (e->macro_target > 0.0f && rz > 0)
+            e->rise = tb_minf(1.0f, e->rise + (float)n / (RB[rz] * 16.0f * e->step_len));
+        else
+            e->rise = tb_maxf(0.0f, e->rise - (float)n / (0.08f * e->sr));
+        if (e->rise > 0.0f) {
+            tb_svf_set(&rise_c, 300.0f * tb_exp2f(e->rise * 4.7f), 2.0f, e->sr);
+            rise_lv = 0.22f * e->rise * e->rise * tb_maxf(e->macro_target, e->macro);
+        }
+    }
     for (i = 0; i < n; i++) {
         tb_kick_out_t ko = tb_kick_tick(&e->kick);
-        float x, y, dry, ph, oL, oR, gL = 0.0f, gR = 0.0f, fx_in = 0.0f, fxo, rec = 0.0f;
+        float x, y, dry, ph, oL, oR, gL = 0.0f, gR = 0.0f, fx_in = 0.0f, fxo, rec = 0.0f, lyr = 0.0f, dk;
+        int glide;
+        if (e->duck_att) { /* the side chain: down in ~1 ms, back over about a step */
+            e->duck_env += (1.0f - e->duck_env) * duck_a;
+            if (e->duck_env > 0.97f)
+                e->duck_att = 0;
+        } else {
+            e->duck_env *= duck_r;
+        }
+        dk = e->duck_env;
+        if (e->lyr_env > 1e-4f) { /* the kick's layer */
+            if (e->lyr_type == 2) {
+                e->lyr_seed = e->lyr_seed * 1664525u + 1013904223u;
+                lyr = tb_svf_bp(&e->lyr_f, &e->lyr_c, (float)(int32_t)e->lyr_seed * (1.0f / 2147483648.0f));
+            } else {
+                lyr = tb_sin_turns(e->lyr_ph);
+                e->lyr_ph += e->lyr_inc;
+                if (e->lyr_ph >= 1.0f)
+                    e->lyr_ph -= 1.0f;
+                if (e->lyr_type == 3) {
+                    lyr = (lyr + 0.8f * tb_sin_turns(e->lyr_ph2)) * 0.6f;
+                    e->lyr_ph2 += e->lyr_inc2;
+                    if (e->lyr_ph2 >= 1.0f)
+                        e->lyr_ph2 -= 1.0f;
+                }
+            }
+            lyr *= e->lyr_env * e->lyr_amp;
+            e->lyr_env *= e->lyr_dec;
+        }
         e->send_now += (send - e->send_now) * sm;
         e->kick_lvl_now += (klvl - e->kick_lvl_now) * sm;
         e->master_now += (master - e->master_now) * sm;
@@ -1523,9 +2141,8 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
         }
         tb_shaper_tick(&e->shaper, cu, mode, len_s, e->inv_sr, ph, shift, depth, hidepth);
         y = tb_rumble_tick(&e->rumble, x, e->shaper.g_lo, e->shaper.g_hi);
-        dry = ko.post * e->kick_lvl_now;
-        if (tfx[TRK_KICK].on)
-            dry = tfx_tick(e, TRK_KICK, &tfx[TRK_KICK], dry);
+        glide = ((e->now + i) & 15u) == 0u;
+        dry = tfx_tick(e, TRK_KICK, &tfx[TRK_KICK], ko.post + lyr, glide) * e->kick_lvl_now;
         oL = dry * kgl;
         oR = dry * kgr;
         if (rep_kick) {
@@ -1548,9 +2165,7 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             e->band_now[t] += (((band_mask >> t) & 1u ? 1.0f : 0.0f) - e->band_now[t]) * sm;
             if (!(active >> t & 1u))
                 continue;
-            o = tb_voice_tick(&e->voice[t - 2]) * e->lvl_now[t];
-            if (tfx[t].on)
-                o = tfx_tick(e, t, &tfx[t], o);
+            o = tfx_tick(e, t, &tfx[t], tb_voice_tick(&e->voice[t - 2]), glide) * e->lvl_now[t] * (1.0f - tduck[t] * dk);
             if (e->band_now[t] > 0.0005f) { /* BAND CUT on a track: narrowed to a band-pass */
                 float bp = tb_svf_bp(&e->band_f[t], &e->band_c, o);
                 o += (bp * 1.4f - o) * e->band_now[t];
@@ -1590,12 +2205,16 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             }
             if (++e->fx_w >= TB_FX_MAX)
                 e->fx_w = 0;
-            oL += fxo * e->fx_level;
-            oR += fxo * e->fx_level;
+            fxo *= e->fx_level * (1.0f - fx_duck * dk);
+            oL += fxo;
+            oR += fxo;
         }
         /* REPEAT: the target recorded while it plays, looped while held (a 64-sample window at the seams) */
         e->rep_mix += ((rep_on ? 1.0f : 0.0f) - e->rep_mix) * sm;
-        if (!rep_on) {
+        e->tape_mix += ((e->tape_on ? 1.0f : 0.0f) - e->tape_mix) * sm;
+        if (e->tape_on || e->tape_mix > 0.0005f) {
+            /* (TAPE STOP writes the buffer: the REPEAT neither records nor plays) */
+        } else if (!rep_on) {
             e->rep[e->rep_w] = (int16_t)(tb_clampf((gL + gR) * 0.5f, -3.99f, 3.99f) * 8192.0f);
             if (++e->rep_w >= TB_REP_MAX)
                 e->rep_w = 0;
@@ -1610,46 +2229,135 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
         }
         oL += gL * (1.0f - e->rep_mix) + rec * e->rep_mix;
         oR += gR * (1.0f - e->rep_mix) + rec * e->rep_mix;
-        if (ms_on) { /* the master bus: DJ filter, shelves, drive, glue */
-            float io[2], pk, gr;
+        if (rise_lv > 0.0f) { /* the macro's riser */
+            float nl, nr;
+            e->rise_seed = e->rise_seed * 1664525u + 1013904223u;
+            nl = (float)(int32_t)e->rise_seed * (1.0f / 2147483648.0f);
+            e->rise_seed = e->rise_seed * 1664525u + 1013904223u;
+            nr = (float)(int32_t)e->rise_seed * (1.0f / 2147483648.0f);
+            oL += tb_svf_bp(&e->rise_f[0], &rise_c, nl) * rise_lv;
+            oR += tb_svf_bp(&e->rise_f[1], &rise_c, nr) * rise_lv;
+        }
+        if (e->tape_on || e->tape_mix > 0.0005f) { /* TAPE STOP: the mix read behind, ever slower */
+            float rp = e->tape_rp, fr, a, b, tp;
+            int32_t i0, i1;
+            e->rep[e->rep_w] = (int16_t)(tb_clampf((oL + oR) * 0.5f, -3.99f, 3.99f) * 8192.0f);
+            if (++e->rep_w >= TB_REP_MAX)
+                e->rep_w = 0;
+            i0 = (int32_t)rp;
+            fr = rp - (float)i0;
+            i1 = i0 + 1 >= TB_REP_MAX ? 0 : i0 + 1;
+            a = (float)e->rep[i0] * (1.0f / 8192.0f);
+            b = (float)e->rep[i1] * (1.0f / 8192.0f);
+            tp = (a + (b - a) * fr) * tb_minf(1.0f, e->tape_rate * 3.0f);
+            e->tape_rp += e->tape_rate;
+            if (e->tape_rp >= (float)TB_REP_MAX)
+                e->tape_rp -= (float)TB_REP_MAX;
+            e->tape_rate = tb_maxf(0.0f, e->tape_rate - e->tape_dec);
+            oL += (tp - oL) * e->tape_mix;
+            oR += (tp - oR) * e->tape_mix;
+        }
+        /* the master bus: 20 Hz high-pass (always), then DJ filter, shelves, drive, glue */
+        oL = tb_svf_hp(&e->ms_dc[0], &e->ms_dc_c, oL);
+        oR = tb_svf_hp(&e->ms_dc[1], &e->ms_dc_c, oR);
+        if (ms_on) {
+            float io[2];
             int c;
             io[0] = oL;
             io[1] = oR;
+            if (ms_mode && glide)
+                tb_svf_glide(&e->ms_cn, &e->ms_c, 0.3f);
+            if (ms_drv) {
+                e->ms_dmix += ((drv_on ? 1.0f : 0.0f) - e->ms_dmix) * 0.008f;
+                if (!drv_on && e->ms_dmix < 0.001f)
+                    e->ms_dmix = 0.0f;
+            }
             for (c = 0; c < 2; c++) {
                 float x = io[c], lo, bp, hi;
                 if (ms_mode) {
-                    tb_svf_run(&e->ms_f[c], &e->ms_c, x, &lo, &bp, &hi);
+                    tb_svf_run_sat(&e->ms_f[c], &e->ms_cn, x * ms_fin, &lo, &bp, &hi);
                     x = ms_mode == 1 ? lo : hi;
                 }
                 e->ms_lo[c] = x + (e->ms_lo[c] - x) * ms_lo_c;
                 e->ms_hi[c] = x + (e->ms_hi[c] - x) * ms_hi_c;
                 x += e->ms_lo[c] * ms_lo_g + (x - e->ms_hi[c]) * ms_hi_g;
-                if (ms_dg > 1.0f)
-                    x = tb_softclip(x * ms_dg) * ms_dm * (1.0f + (ms_dg - 1.0f) * 0.25f);
+                tb_os_push(&e->ms_os[c], x); /* (the drive's latency only while it runs: switching it is rare) */
+                if (ms_drv) {
+                    float d = tb_os_dry(&e->ms_os[c]);
+                    x = d + ((e->eco ? tb_softclip(d * ms_dg) * ms_dm : tb_os_clip(&e->ms_os[c], ms_dg, ms_dm)) - d) * e->ms_dmix * ms_wet;
+                }
                 io[c] = x;
             }
-            if (ms_glue > 0.001f) { /* threshold from -6 to -24 dB, ratio 1.5 to 6, half the reduction made up */
-                float th = tb_db(-6.0f - 18.0f * ms_glue), ratio = 1.5f + 4.5f * ms_glue, ex;
-                pk = tb_maxf(tb_absf(io[0]), tb_absf(io[1]));
-                e->ms_env += (pk - e->ms_env) * (pk > e->ms_env ? ms_att : ms_rel);
-                gr = 1.0f;
-                if (e->ms_env > th) {
-                    ex = e->ms_env / th;              /* over the threshold: gain = ex^(1/ratio - 1) */
-                    gr = tb_exp2f((1.0f / ratio - 1.0f) * tb_log2f(ex));
+            if (ms_glue > 0.001f) {
+                float m = (io[0] + io[1]) * 0.5f, hp, pw;
+                e->ms_sc = m + (e->ms_sc - m) * gl_hp;
+                hp = m - e->ms_sc;
+                pw = hp * hp;
+                e->ms_env += (pw - e->ms_env) * (pw > e->ms_env ? ms_att : ms_rel);
+                if (glide || ((e->now + i) & 7u) == 0u) {
+                    float lv = 3.0103f * tb_log2f(e->ms_env + 1e-12f), over = lv - gl_th, red;
+                    if (over <= -3.0f)
+                        red = 0.0f;
+                    else if (over < 3.0f) /* the knee */
+                        red = gl_slope * (over + 3.0f) * (over + 3.0f) * (1.0f / 12.0f);
+                    else
+                        red = gl_slope * over;
+                    e->ms_mk += (red - e->ms_mk) * gl_mk;
+                    e->ms_gr_t = tb_db(e->ms_mk - red);
                 }
-                gr *= tb_exp2f(0.5f * (1.0f - 1.0f / ratio) * tb_log2f(1.0f / th) * 0.5f);
-                io[0] *= gr;
-                io[1] *= gr;
+                e->ms_gr += (e->ms_gr_t - e->ms_gr) * gl_gs;
+                io[0] *= e->ms_gr;
+                io[1] *= e->ms_gr;
+            } else {
+                e->ms_gr = e->ms_gr_t = 1.0f;
+                e->ms_env = e->ms_mk = 0.0f;
             }
             oL = io[0];
             oR = io[1];
         }
-        {
-            float a = soft_limit(oL * e->master_now), b = soft_limit(oR * e->master_now);
+        { /* the limiter: the peak (and the inter-sample peak between the last two samples) sets the gain the delayed
+           * signal gets 1 ms later; the gain holds over the look-ahead, then releases in ~80 ms */
+            float a = oL * e->master_now, b = oR * e->master_now, pk, need;
+            int32_t rd;
             if (!(a == a) || !(b == b)) {
                 e->nan_count++;
                 a = b = 0.0f;
             }
+            pk = tb_maxf(tb_absf(a), tb_absf(b));
+            if (!e->eco) {
+                int c, j, f;
+                for (c = 0; c < 2; c++) {
+                    float *h = e->lim_h[c];
+                    for (j = 0; j < 7; j++)
+                        h[j] = h[j + 1];
+                    h[7] = c ? b : a;
+                    for (f = 0; f < 3; f++) {
+                        float v = 0.0f;
+                        for (j = 0; j < 8; j++)
+                            v += ISP[f][j] * h[j];
+                        pk = tb_maxf(pk, tb_absf(v));
+                    }
+                }
+            }
+            need = pk > LIM_CEIL ? LIM_CEIL / pk : 1.0f;
+            if (need <= e->lim_hold) {
+                e->lim_hold = need;
+                e->lim_cnt = e->lim_len + 6;
+            } else if (e->lim_cnt > 0) {
+                e->lim_cnt--;
+            } else {
+                e->lim_hold += (1.0f - e->lim_hold) * lim_rel;
+            }
+            e->lim_g += (e->lim_hold - e->lim_g) * (e->lim_hold < e->lim_g ? lim_att : 1.0f);
+            e->lim_buf[0][e->lim_w] = a;
+            e->lim_buf[1][e->lim_w] = b;
+            rd = e->lim_w - e->lim_len;
+            if (rd < 0)
+                rd += TB_LIM_MAX;
+            if (++e->lim_w >= TB_LIM_MAX)
+                e->lim_w = 0;
+            a = safety_knee(e->lim_buf[0][rd] * e->lim_g);
+            b = safety_knee(e->lim_buf[1][rd] * e->lim_g);
             l[i] = a;
             r[i] = b;
             e->peak_l = tb_maxf(e->peak_l * 0.99995f, tb_absf(a));
@@ -1666,6 +2374,13 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
 void tb_engine_render(tb_engine_t *e, float *l, float *r, uint32_t n)
 {
     drain(e);
+    if (!(GB(e, CLK_IN) > 0.5f && (e->ext_run || e->ext_wait))) { /* MIDI clock out: 24 ticks a beat, always */
+        e->clk_ph += (float)n * 0.4f * tb_clampf(GB(e, G_TEMPO), 20.0f, 400.0f) * e->inv_sr;
+        while (e->clk_ph >= 1.0f) {
+            e->clk_ph -= 1.0f;
+            e->clk_out++;
+        }
+    }
     kick_params_now(e);
     rumble_params_now(e);
     fx_params_now(e);

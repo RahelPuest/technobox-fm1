@@ -13,7 +13,11 @@
  *   tp 0 m0 48                        a track parameter
  *   st 0 4 t a n=36 g=50 u=-10 r=2 c=e4.4 L=send:0.8 L=sh_ab:1
  *                                     a step: t trig, a accent, s slide, n note, g gate %, u micro %, r ratchets,
- *                                     c condition (f fill, nf not fill, eN.K the K-th of every N), L lock id:value
+ *                                     c condition (f fill, nf not fill, eN.K the K-th of every N, pNN a chance in %,
+ *                                     pre / npre: the track's last condition held / did not), v the ratchets' ramp
+ *                                     (up, dn: velocity; pu, pd: a semitone a hit), L lock id:value
+ *   chain 0:4 3:8                     the pattern chain: pattern:bars per link (up to 8)
+ *   mot 3 flt 80ff..                  a motion lane: track (g: a global), parameter, 64 knob positions in hex (ff none)
  *   scene 0                           a scene (0..3), after the patterns: it starts as the project's globals and
  *                                     the playing pattern's tracks, the lines after it are where it differs:
  *   sm 3 rim                          a track's machine (its own parameters then start at that machine's defaults)
@@ -35,6 +39,7 @@ typedef struct {
     int pat, header, ended;
     int cur, scene;               /* the pattern that plays, the scene the sm / sg / sp lines go to (-1 none) */
     uint8_t smach[TB_NTRK];       /* that scene's machines */
+    int nmot;                     /* motion lanes read */
 } pc_t;
 
 typedef struct { const char *s; uint32_t n; } tok_t;
@@ -209,8 +214,22 @@ static int parse_step(pc_t *c, int pat, tok_t *tk, int nt)
                 return 0;
             st->ratchet = (uint8_t)iv;
             break;
+        case 'v': {
+            static const char *const RN[RAMP_N] = {"", "up", "dn", "pu", "pd"};
+            int k;
+            for (k = 1; k < RAMP_N && !tok_eq(v, RN[k]); k++)
+                ;
+            if (k >= RAMP_N)
+                return 0;
+            st->flags = (uint8_t)((st->flags & ~SF_RAMP) | k << SF_RAMP_SHIFT);
+            break;
+        }
         case 'c':
-            if (tok_eq(v, "f"))
+            if (tok_eq(v, "pre"))
+                st->cond = CND_PRE;
+            else if (tok_eq(v, "npre"))
+                st->cond = CND_NPRE;
+            else if (tok_eq(v, "f"))
                 st->cond = CND_FILL;
             else if (tok_eq(v, "nf"))
                 st->cond = CND_NOTFILL;
@@ -382,6 +401,58 @@ static int parse_line(pc_t *c, const char *text, uint32_t n)
             return (int)c->line;
         if (p)
             p->scene[c->scene].tp[t][id] = tb_tparam_clamp(c->smach[t], id, v);
+    } else if (tok_eq(tk[0], "chain")) {
+        int k;
+        if (nt > 1 + TB_NCHAIN)
+            return (int)c->line;
+        for (k = 1; k < nt; k++) {
+            tok_t a = tk[k], x, y;
+            uint32_t d = 0;
+            int32_t pt, bars;
+            while (d < a.n && a.s[d] != ':')
+                d++;
+            if (d >= a.n)
+                return (int)c->line;
+            x.s = a.s;
+            x.n = d;
+            y.s = a.s + d + 1;
+            y.n = a.n - d - 1;
+            if (!inum(x, &pt) || !inum(y, &bars) || pt < 0 || pt >= TB_NPAT || bars < 1 || bars > 64)
+                return (int)c->line;
+            if (p) {
+                p->chain[k - 1].pat = (uint8_t)pt;
+                p->chain[k - 1].bars = (uint8_t)bars;
+            }
+        }
+    } else if (tok_eq(tk[0], "mot")) {
+        int32_t t = 0xFF;
+        char nm[24];
+        int id, k;
+        uint32_t i;
+        if (nt != 4 || (!tok_eq(tk[1], "g") && (!inum(tk[1], &t) || t < 0 || t >= TB_NTRK)) ||
+            !name_of(tk[2], nm, sizeof nm) || (id = tb_param_by_name(nm)) < 0 || (id >= TB_G0) != (t == 0xFF) ||
+            tk[3].n != 2 * TB_MOT_LEN)
+            return (int)c->line;
+        if (c->nmot >= TB_NMOT)
+            return (int)c->line;
+        k = c->nmot++;
+        for (i = 0; i < 2 * TB_MOT_LEN; i += 2) {
+            int hv = 0, j;
+            for (j = 0; j < 2; j++) {
+                char ch = tk[3].s[i + (uint32_t)j];
+                int d = ch >= '0' && ch <= '9' ? ch - '0' : (ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : -1);
+                if (d < 0)
+                    return (int)c->line;
+                hv = hv * 16 + d;
+            }
+            if (p)
+                p->mot[k].v[i / 2] = (uint8_t)hv;
+        }
+        if (p) {
+            p->mot[k].used = 1;
+            p->mot[k].trk = (uint8_t)t;
+            p->mot[k].id = (uint8_t)id;
+        }
     } else if (tok_eq(tk[0], "mute")) {
         int32_t t, v;
         if (nt != 3 || !inum(tk[1], &t) || !inum(tk[2], &v) || t < 0 || t >= TB_NTRK || v < 0 || v > 1)
@@ -503,6 +574,7 @@ static void pc_init(pc_t *c, tb_project_t *p)
     c->nlock = c->line = 0;
     c->pat = c->header = c->ended = c->cur = 0;
     c->scene = -1;
+    c->nmot = 0;
     for (k = 0; k < TB_NPAT; k++)
         for (t = 0; t < TB_NTRK; t++)
             c->mach[k][t] = tb_default_machine(t);
@@ -720,6 +792,38 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
     w_s(&w, "cur ");
     w_i(&w, p->cur_pat);
     w_s(&w, "\n");
+    if (p->chain[0].bars) {
+        w_s(&w, "chain");
+        for (k = 0; k < TB_NCHAIN && p->chain[k].bars; k++) {
+            w_s(&w, " ");
+            w_i(&w, p->chain[k].pat);
+            w_s(&w, ":");
+            w_i(&w, p->chain[k].bars);
+        }
+        w_s(&w, "\n");
+    }
+    for (k = 0; k < TB_NMOT; k++) {
+        static const char HX[] = "0123456789abcdef";
+        char hx[2 * TB_MOT_LEN + 1];
+        const tb_motion_t *m = &p->mot[k];
+        if (!m->used || !tb_param_desc(m->id))
+            continue;
+        w_s(&w, "mot ");
+        if (m->trk == 0xFF)
+            w_s(&w, "g");
+        else
+            w_i(&w, m->trk);
+        w_s(&w, " ");
+        w_s(&w, tb_param_desc(m->id)->name);
+        w_s(&w, " ");
+        for (i = 0; i < TB_MOT_LEN; i++) {
+            hx[2 * i] = HX[m->v[i] >> 4];
+            hx[2 * i + 1] = HX[m->v[i] & 15];
+        }
+        hx[2 * TB_MOT_LEN] = 0;
+        w_s(&w, hx);
+        w_s(&w, "\n");
+    }
     for (t = 0; t < TB_NTRK; t++)
         if (p->mute[t]) {
             w_s(&w, "mute ");
@@ -791,7 +895,16 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
                     w_s(&w, " r=");
                     w_i(&w, st->ratchet);
                 }
-                if (st->cond == CND_FILL)
+                if ((st->flags & SF_RAMP) >> SF_RAMP_SHIFT) {
+                    static const char *const RN[RAMP_N] = {"", "up", "dn", "pu", "pd"};
+                    w_s(&w, " v=");
+                    w_s(&w, RN[((st->flags & SF_RAMP) >> SF_RAMP_SHIFT) % RAMP_N]);
+                }
+                if (st->cond == CND_PRE)
+                    w_s(&w, " c=pre");
+                else if (st->cond == CND_NPRE)
+                    w_s(&w, " c=npre");
+                else if (st->cond == CND_FILL)
                     w_s(&w, " c=f");
                 else if (st->cond == CND_NOTFILL)
                     w_s(&w, " c=nf");

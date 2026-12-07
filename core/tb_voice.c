@@ -31,7 +31,10 @@ static inline float blep(float t, float dt) /* polyBLEP residual */
 }
 static inline float saw(float *ph, float inc)
 {
-    float t = *ph, y = 2.0f * t - 1.0f - blep(t, inc);
+    float t, y;
+    inc = tb_minf(inc, 0.45f); /* never past Nyquist (a high note, TUNE up, a wide voicing): the BLEP holds */
+    t = *ph;
+    y = 2.0f * t - 1.0f - blep(t, inc);
     t += inc;
     if (t >= 1.0f)
         t -= 1.0f;
@@ -53,6 +56,18 @@ static inline float lsat(float x, float d)
     float g = 1.0f + d * 3.0f;
     return tb_softclip(x * g) / g;
 }
+/* a band-limited square (polyBLEP at both edges), then the phase advanced */
+static inline float sq(float *ph, float inc)
+{
+    float t = *ph, u = t + 0.5f, y;
+    if (u >= 1.0f)
+        u -= 1.0f;
+    y = (t < 0.5f ? 1.0f : -1.0f) + blep(t, inc) - blep(u, inc);
+    t += inc;
+    t -= (float)tb_floori(t);
+    *ph = t;
+    return y;
+}
 static inline float powr(float x, float e) { return tb_exp2f(e * tb_log2f(tb_maxf(x, 1e-6f))); }
 static inline float adv(float *ph, float inc)
 {
@@ -63,6 +78,17 @@ static inline float adv(float *ph, float inc)
     return t;
 }
 static float dcoef(const tb_voice_t *v, float ms) { return tb_t60_coef(ms * 0.001f, v->sr); }
+/* a band-limited pulse of width w (0..1), then the phase advanced */
+static inline float pulse(float *ph, float inc, float w)
+{
+    float t = *ph, y;
+    inc = tb_minf(inc, 0.45f);
+    y = (t < w ? 1.0f : -1.0f) + blep(t, inc) - blep(t - w + (t < w ? 1.0f : 0.0f), inc);
+    t += inc;
+    t -= (float)tb_floori(t);
+    *ph = t;
+    return y;
+}
 
 /* each machine's output trim: its default sound at about the same loudness as its kind's (tools: the sweep in the
  * audit 2026-11-27); a machine change keeps the mix */
@@ -70,7 +96,8 @@ static const float NORM[M_COUNT] = {
     [M_RIM] = 1.175f, [M_SCRAPE] = 2.371f, [M_SKIN] = 0.631f, [M_WIRE] = 3.936f, [M_BURST] = 1.514f, [M_HATS] = 2.951f,
     [M_RIDE] = 0.776f, [M_SNARE] = 0.861f, [M_METAL] = 0.495f, [M_IMPULSE] = 1.758f, [M_RESPAIR] = 0.61f, [M_FILTVOICE] = 3.055f, [M_FBSTAB] = 4.074f,
     [M_PULSE] = 0.871f, [M_FMBASS] = 1.047f, [M_RESBASS] = 1.035f, [M_CHORD] = 1.479f, [M_FMHOOK] = 0.724f,
-    [M_SYNC] = 1.189f, [M_DRONE] = 4.955f, [M_MODAL] = 0.30f, [M_COWBELL] = 1.9f};
+    [M_SYNC] = 1.189f, [M_DRONE] = 4.955f, [M_MODAL] = 0.30f, [M_COWBELL] = 1.9f,
+    [M_CLAP] = 2.2f, [M_TOM] = 0.39f, [M_REESE] = 0.76f, [M_SUBBOOM] = 0.6f, [M_ACID] = 1.03f, [M_HOOVER] = 0.44f};
 static const float HAT_F[6] = {205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f};
 /* MODAL's mode ratios: a tuned wooden bar (marimba) and a metal one, MATERIAL blends them */
 static const float MODE_WOOD[4] = {1.0f, 3.99f, 9.87f, 17.3f};
@@ -88,6 +115,8 @@ void tb_voice_init(tb_voice_t *v, float sr, uint32_t seed)
     v->rng.s = seed | 1u;
     v->hz = v->hz_target = 65.4f;
     v->kgain = 1.0f;
+    v->dc_r = 1.0f - TB_TWOPI * 8.0f / sr;     /* ~8 Hz */
+    v->pk_c = tb_t60_coef(0.25f, sr);          /* the peak follower: 60 dB in 250 ms */
     tb_voice_set_machine(v, M_NONE);
 }
 
@@ -203,7 +232,8 @@ void tb_voice_params(tb_voice_t *v, const float *mp)
     case M_FILTVOICE:
         v->ec[0] = dcoef(v, p[4]);
         v->ec[1] = dcoef(v, 40.0f);
-        v->ec[3] = powr(p[1] / 600.0f, 0.5f) * powr(p[3] / 10.0f, 0.35f); /* FILTER and Q keep the level */
+        /* FILTER and Q keep the level (measured: within ~2 dB over FILTER 100 Hz..6 kHz and Q 1..30) */
+        v->ec[3] = powr(p[1] / 600.0f, 0.5f) * powr(p[3] / 10.0f, 0.57f) * (1.0f + p[1] * (1.0f / 12000.0f)) * 0.95238f;
         break;
     case M_FBSTAB:
         v->ec[0] = dcoef(v, p[6]);
@@ -215,7 +245,12 @@ void tb_voice_params(tb_voice_t *v, const float *mp)
         v->ec[1] = dcoef(v, p[4] * (v->acc > 0.5f ? 0.35f : 0.6f)); /* accent: the filter envelope snaps shorter */
         v->ec[2] = dcoef(v, 25.0f);
         break;
-    case M_CHORD:
+    case M_CHORD: {
+        int vi = tb_floori(p[1] + 0.5f), k;
+        vi = vi < 0 ? 0 : (vi > 4 ? 4 : vi);
+        for (k = 0; k < 3; k++)
+            v->crat[k] = tb_exp2f(((float)VOICING[vi][k] + (float)(k - 1) * p[5] * 0.01f) * (1.0f / 12.0f));
+    }
         v->ec[0] = dcoef(v, p[4]);
         v->ec[1] = dcoef(v, p[4] * 0.6f);
         v->ec[2] = dcoef(v, 25.0f);
@@ -246,6 +281,43 @@ void tb_voice_params(tb_voice_t *v, const float *mp)
         v->ec[1] = dcoef(v, p[5]);
         tb_svf_set(&v->fc[2], p[6], 0.6f, sr);
         break;
+    case M_CLAP:
+        v->ec[0] = dcoef(v, 7.0f);                                     /* each burst */
+        v->ec[1] = dcoef(v, p[4] * (v->acc > 0.5f ? 1.3f : 1.0f));     /* the tail */
+        tb_svf_set(&v->fc[0], p[0], p[1], sr);
+        tb_svf_set(&v->fc[1], tb_minf(p[0] * 2.5f, 0.4f * sr), 0.7f, sr); /* SNAP: the noise's top */
+        v->ec[3] = powr(p[1] / 1.3f, 0.5f);                            /* Q keeps the level */
+        break;
+    case M_TOM:
+        v->ec[0] = dcoef(v, p[3] * (v->acc > 0.5f ? 1.25f : 1.0f));
+        v->ec[1] = tb_expf(-1.0f / (p[2] * 0.001f * sr));              /* the bend */
+        v->ec[2] = dcoef(v, p[3] * 0.3f);                              /* the head's noise */
+        v->ec[3] = dcoef(v, 3.0f);                                     /* the stick */
+        tb_svf_set(&v->fc[0], p[5], 0.7f, sr);
+        tb_svf_set(&v->fc[1], 3000.0f, 0.7f, sr);
+        break;
+    case M_REESE:
+        v->ec[0] = dcoef(v, p[5]);
+        v->ec[2] = dcoef(v, 30.0f);
+        break;
+    case M_SUBBOOM:
+        v->ec[0] = dcoef(v, p[1]);
+        v->ec[1] = tb_expf(-1.0f / (p[3] * 0.001f * sr));
+        v->ec[2] = dcoef(v, 40.0f);
+        v->ec[3] = dcoef(v, 2.0f);
+        tb_svf_set(&v->fc[0], 3500.0f, 0.7f, sr);
+        break;
+    case M_ACID:
+        v->ec[0] = dcoef(v, tb_maxf(p[4] * 4.0f, 400.0f));             /* the level: long, the gate ends it */
+        v->ec[1] = dcoef(v, p[4] * (v->acc > 0.5f ? 0.5f : 1.0f));     /* the filter envelope: accent snaps */
+        v->ec[2] = dcoef(v, 10.0f);
+        break;
+    case M_HOOVER:
+        v->ec[0] = dcoef(v, p[6]);
+        v->ec[1] = tb_expf(-1.0f / (p[3] * 0.001f * sr));
+        v->ec[2] = dcoef(v, 60.0f);
+        tb_svf_set(&v->fc[0], p[5], 0.75f, sr);
+        break;
     default:
         break;
     }
@@ -274,6 +346,7 @@ void tb_voice_trigger(tb_voice_t *v, int note, float vel, float acc, int legato)
         return; /* a slide: the pitch glides, the envelopes run on */
     }
     keep = v->on ? v->env[0] : 0.0f;
+    v->pk = 1.0f;
     v->hz = hz;
     v->t = 0.0f;
     v->cnt = 0;
@@ -294,6 +367,20 @@ void tb_voice_trigger(tb_voice_t *v, int note, float vel, float acc, int legato)
     case M_SCRAPE:
         v->env[3] = 0.0f; /* the friction's rise */
         break;
+    case M_CLAP:
+        v->env[0] = v->env[1] = 0.0f; /* the bursts start on the first sample, the tail after the last */
+        break;
+    case M_SUBBOOM:
+        v->ph[0] = 0.0f; /* from zero: no step */
+        break;
+    case M_ACID:
+        v->z[5] = v->acc > 0.5f ? tb_minf(1.5f, v->z[5] * 0.6f + 1.0f) : v->z[5] * 0.5f; /* the accent sweep */
+        v->env[3] = 0.0f;
+        break;
+    case M_REESE:
+    case M_HOOVER:
+        v->env[3] = 0.0f;
+        break;
     case M_DRONE:
         v->env[0] = keep; /* the swell goes on from where it is */
         break;
@@ -301,8 +388,10 @@ void tb_voice_trigger(tb_voice_t *v, int note, float vel, float acc, int legato)
         v->z[5] = v->acc > 0.5f ? tb_minf(1.5f, v->z[5] * 0.6f + 1.0f) : v->z[5] * 0.5f; /* the accent sweep */
         v->env[3] = 0.0f;
         break;
-    case M_CHORD:
     case M_SYNC:
+        v->z[5] = 0.0f;
+        /* fall through */
+    case M_CHORD:
     case M_FMBASS:
     case M_FMHOOK:
         v->env[3] = 0.0f; /* the 2 ms attack ramp */
@@ -343,7 +432,7 @@ float tb_voice_tick(tb_voice_t *v)
         v->env[1] *= v->ec[1];
         y = res_tick(&v->res[0], x) + 0.7f * res_tick(&v->res[1], x);
         y = tb_svf_hp(&v->f[0], &v->fc[0], y) * 0.9f;
-        if (t > p[2] * 0.008f + 0.02f)
+        if (t > p[2] * 0.032f + 0.08f) /* (a safety; it stops when it has died away, below) */
             v->on = 0;
         break;
     }
@@ -383,7 +472,7 @@ float tb_voice_tick(tb_voice_t *v)
         x += n * 0.3f;
         y = res_tick(&v->res[0], x * (1.0f - 0.6f * s)) + res_tick(&v->res[1], x * (0.4f + 0.5f * s)) * 0.8f +
             res_tick(&v->res[2], x * (0.2f + 0.7f * s)) * 0.6f + n * 0.25f;
-        if (t > p[3] * 0.004f + 0.05f)
+        if (t > p[3] * 0.016f + 0.2f)
             v->on = 0;
         break;
     }
@@ -409,7 +498,7 @@ float tb_voice_tick(tb_voice_t *v)
         if (++v->lw >= TB_VLINE)
             v->lw = 0;
         y *= 1.2f;
-        if (t > p[5] * 0.0015f + 0.05f)
+        if (t > p[5] * 0.006f + 0.2f)
             v->on = 0;
         break;
     }
@@ -436,7 +525,7 @@ float tb_voice_tick(tb_voice_t *v)
         float m = 0.0f, sc = p[1] / 7000.0f, metal;
         int i;
         for (i = 0; i < 6; i++)
-            m += adv(&v->ph[i], HAT_F[i] * sc * isr) < 0.5f ? 1.0f : -1.0f;
+            m += sq(&v->ph[i], HAT_F[i] * sc * isr);
         metal = (tb_svf_bp(&v->f[2], &v->fc[2], m) + tb_svf_bp(&v->f[3], &v->fc[3], m)) * 0.45f;
         n = tb_svf_hp(&v->f[0], &v->fc[0], tb_noise(&v->rng));
         y = n * (1.0f - p[0]) * v->env[1] + metal * p[0] * v->env[0];
@@ -481,7 +570,7 @@ float tb_voice_tick(tb_voice_t *v)
         float sc = p[0] / 400.0f, m = 0.0f, lo, hi, bell, stick, ac = v->acc > 0.5f ? 1.0f : 0.0f, bf = p[0] * 2.0f;
         int i;
         for (i = 0; i < 6; i++)
-            m += adv(&v->ph[i], HAT_F[i] * sc * (1.0f + p[4] * SPR[i]) * isr) < 0.5f ? 1.0f : -1.0f;
+            m += sq(&v->ph[i], HAT_F[i] * sc * (1.0f + p[4] * SPR[i]) * isr);
         lo = tb_svf_bp(&v->f[0], &v->fc[0], m) * v->env[0];
         hi = tb_svf_bp(&v->f[1], &v->fc[1], m) * v->env[1];
         bell = (tb_sin_turns(adv(&v->z[0], bf * isr)) + 0.5f * tb_sin_turns(adv(&v->z[1], bf * 2.76f * isr)) +
@@ -513,12 +602,12 @@ float tb_voice_tick(tb_voice_t *v)
         for (k = 0; k < 4; k++)
             y += res_tick(&v->res[k], v->z[1]) * v->ph[k];
         y = y * 1.6f + nz * p[6] * 0.25f;
-        if (t > p[2] * 0.0011f + 0.05f)
+        if (t > p[2] * 0.0044f + 0.2f)
             v->on = 0;
         break;
     }
     case M_COWBELL: {
-        float a = adv(&v->ph[0], p[0] * isr) < 0.5f ? 1.0f : -1.0f, b = adv(&v->ph[1], p[0] * p[1] * isr) < 0.5f ? 1.0f : -1.0f;
+        float a = sq(&v->ph[0], p[0] * isr), b = sq(&v->ph[1], p[0] * p[1] * isr);
         y = tb_svf_bp(&v->f[0], &v->fc[0], (a + b) * 0.5f);
         y = tb_svf_hp(&v->f[1], &v->fc[1], y);
         y *= v->env[0] * p[4] * (v->acc > 0.5f ? 1.4f : 1.0f) + v->env[1] * (0.7f - 0.3f * p[4]);
@@ -545,7 +634,7 @@ float tb_voice_tick(tb_voice_t *v)
         y = res_tick(&v->res[0], x) * (1.0f - p[2]) + res_tick(&v->res[1], x) * p[2] * 1.5f;
         y = tb_svf_lp(&v->f[0], &v->fc[0], y);
         y = drive(y * 1.2f, tb_minf(1.0f, p[5] + (v->acc > 0.5f ? 0.3f : 0.0f))) * 0.9f;
-        if (t > p[1] * 0.004f + 0.05f && !v->gate)
+        if (t > tb_maxf(p[1], p[4]) * 0.016f + 0.2f && !v->gate)
             v->on = 0;
         break;
     }
@@ -560,7 +649,7 @@ float tb_voice_tick(tb_voice_t *v)
         }
         y = res_tick(&v->res[0], x) + res_tick(&v->res[1], x) * 0.8f;
         y = tb_svf_lp(&v->f[0], &v->fc[0], y) * 0.9f;
-        if (t > p[1] * 0.004f + 0.05f)
+        if (t > p[1] * 0.016f + 0.2f)
             v->on = 0;
         break;
     }
@@ -603,8 +692,9 @@ float tb_voice_tick(tb_voice_t *v)
         y2 = v->line[half + i];
         v->z[3] += ((1.0f - c) * y1 + c * y2 - v->z[3]) * (1.0f - v->z[2]);
         v->z[4] += ((1.0f - c) * y2 + c * y1 - v->z[4]) * (1.0f - v->z[2]);
-        v->line[w] = lsat(x + fb * v->z[3], p[5]); /* the loop saturates but never gains: no runaway */
-        v->line[half + w] = lsat(x * 0.7f + fb * v->z[4], p[5]);
+        /* the loop saturates but never gains (no runaway) and passes no DC (the burst's offset does not pile up) */
+        v->line[w] = lsat(x + fb * tb_dc(&v->ldc[0], v->z[3], 0.9986f), p[5]);
+        v->line[half + w] = lsat(x * 0.7f + fb * tb_dc(&v->ldc[1], v->z[4], 0.9986f), p[5]);
         if (++w >= half)
             w = 0;
         v->lw = w;
@@ -664,22 +754,15 @@ float tb_voice_tick(tb_voice_t *v)
         v->env[0] *= v->ec[0];
         y = tb_svf_lp(&v->f[0], &v->fc[0], y);
         y = drive(y, p[4]) * 0.9f;
-        if (t > p[1] * 0.004f + 0.05f)
+        if (t > p[1] * 0.016f + 0.2f)
             v->on = 0;
         break;
     }
     case M_CHORD: {
-        int vi = tb_floori(p[1] + 0.5f), k;
+        int k;
         float s = 0.0f, e;
-        if (vi < 0)
-            vi = 0;
-        if (vi > 4)
-            vi = 4;
-        for (k = 0; k < 3; k++) {
-            float det = (float)(k - 1) * p[5] * 0.01f;
-            float hz = v->hz * tb_exp2f(((float)VOICING[vi][k] + det) * (1.0f / 12.0f));
-            s += saw(&v->ph[k], hz * isr);
-        }
+        for (k = 0; k < 3; k++)
+            s += saw(&v->ph[k], v->hz * v->crat[k] * isr);
         v->env[3] = tb_minf(1.0f, v->env[3] + 500.0f * isr);
         if (!v->gate)
             v->env[2] *= v->ec[2];
@@ -710,14 +793,35 @@ float tb_voice_tick(tb_voice_t *v)
         break;
     }
     case M_SYNC: {
-        float minc = v->hz * isr, sl = v->hz * p[3] * tb_exp2f((p[1] + (v->acc > 0.5f ? 1.0f : 0.0f)) * v->env[1]) * isr; /* accent: +1 oct sweep */
+        /* hard sync, band-limited: the slave's own wraps and the master's resets each get a polyBLEP residual on the
+         * sample before them (y, this one) and the sample after (z[5], carried to the next) */
+        float minc = tb_minf(v->hz * isr, 0.45f), sl = tb_minf(v->hz * p[3] * tb_exp2f((p[1] + (v->acc > 0.5f ? 1.0f : 0.0f)) * v->env[1]) * isr, 0.45f); /* accent: +1 oct sweep */
+        float raw;
+        y = 2.0f * v->ph[1] - 1.0f + v->z[5];
+        v->z[5] = 0.0f;
         v->ph[0] += minc;
+        raw = v->ph[1] + sl;
         if (v->ph[0] >= 1.0f) {
+            float x = (v->ph[0] - 1.0f) / minc, at = raw - sl * x, h; /* x: the time since the reset, in samples */
             v->ph[0] -= 1.0f;
-            v->ph[1] = v->ph[0] * sl / tb_maxf(minc, 1e-6f); /* hard sync: the slave restarts with the master */
+            if (at >= 1.0f) { /* the slave wrapped first */
+                float xs = (raw - 1.0f) / sl;
+                y -= xs * xs;
+                v->z[5] += (1.0f - xs) * (1.0f - xs);
+                at -= 1.0f;
+            }
+            h = -2.0f * at; /* the jump at the reset: from 2 at - 1 down to -1 */
+            y += 0.5f * h * x * x;
+            v->z[5] -= 0.5f * h * (1.0f - x) * (1.0f - x);
+            v->ph[1] = sl * x;
+        } else if (raw >= 1.0f) {
+            float xs = (raw - 1.0f) / sl;
+            y -= xs * xs;
+            v->z[5] += (1.0f - xs) * (1.0f - xs);
+            v->ph[1] = raw - 1.0f;
+        } else {
+            v->ph[1] = raw;
         }
-        y = 2.0f * v->ph[1] - 1.0f;
-        adv(&v->ph[1], sl);
         v->env[1] *= v->ec[1];
         v->env[3] = tb_minf(1.0f, v->env[3] + 500.0f * isr);
         if (!v->gate)
@@ -742,10 +846,130 @@ float tb_voice_tick(tb_voice_t *v)
         else
             v->env[0] *= v->ec[1];
         n = tb_noise(&v->rng);
-        g = 0.07f * p[3]; /* a narrow band-pass passes little noise: made up with Q */
+        g = 0.3834f * tb_exp2f(0.5f * tb_log2f(p[3])); /* a band-pass passes noise as sqrt(bandwidth): made up by sqrt(Q) */
         y = (tb_svf_bp(&v->f[0], &v->fc[0], n) + tb_svf_bp(&v->f[1], &v->fc[1], n)) * g;
         y = tb_svf_lp(&v->f[2], &v->fc[2], y) * v->env[0];
         if (!v->gate && v->env[0] < 0.0003f)
+            v->on = 0;
+        break;
+    }
+    case M_CLAP: {
+        int cnt = tb_floori(p[3] + 0.5f);
+        float nz = tb_noise(&v->rng), bp, hi;
+        if ((int)v->z[1] < cnt && t >= v->z[0]) { /* the next burst (a little loose, as hands are) */
+            v->env[0] = 1.0f;
+            v->z[1] += 1.0f;
+            v->z[0] += p[2] * 0.001f * (1.0f + 0.12f * tb_noise(&v->rng));
+            if ((int)v->z[1] >= cnt)
+                v->env[1] = 1.0f;
+        }
+        bp = tb_svf_bp(&v->f[0], &v->fc[0], nz);
+        hi = tb_svf_hp(&v->f[1], &v->fc[1], nz);
+        y = (bp * v->ec[3] * (1.0f - 0.5f * p[6]) + hi * p[6] * 0.35f) * (v->env[0] * p[5] * 1.6f + v->env[1] * 0.8f);
+        v->env[0] *= v->ec[0];
+        v->env[1] *= v->ec[1];
+        if ((int)v->z[1] >= cnt && v->env[1] < 0.0003f && v->env[0] < 0.0003f)
+            v->on = 0;
+        break;
+    }
+    case M_TOM: {
+        float f = p[0] * tb_exp2f(p[1] * v->env[1]), nz = tb_noise(&v->rng);
+        y = tb_sin_turns(adv(&v->ph[0], f * isr)) * v->env[0];
+        y += tb_svf_lp(&v->f[0], &v->fc[0], nz) * v->env[2] * p[4] * 0.5f;
+        y += tb_svf_hp(&v->f[1], &v->fc[1], nz) * v->env[3] * p[6] * 0.8f;
+        v->env[0] *= v->ec[0];
+        v->env[1] *= v->ec[1];
+        v->env[2] *= v->ec[2];
+        v->env[3] *= v->ec[3];
+        if (t > 0.01f && v->env[0] < 0.0003f)
+            v->on = 0;
+        break;
+    }
+    case M_REESE: {
+        float inc = v->hz * isr, s;
+        if (upd) { /* the detune breathes with MOTION (two saws drift against each other); the filter (24 dB) */
+            float lfo = tb_sin_turns(adv(&v->ph[3], p[3] * 16.0f * isr)), d = p[1] * (1.0f + 0.6f * lfo);
+            float f = tb_minf(p[2] * (v->acc > 0.5f ? 1.5f : 1.0f), 0.4f * sr);
+            v->crat[0] = tb_exp2f(-d * (1.0f / 2400.0f));
+            v->crat[1] = tb_exp2f(d * (1.0f / 2400.0f));
+            tb_svf_set(&v->fc[0], f, 0.6f, sr);
+            tb_svf_set(&v->fc[1], f, 0.6f + p[4] * p[4] * 7.0f, sr);
+        }
+        s = (saw(&v->ph[0], inc * v->crat[0]) + saw(&v->ph[1], inc * v->crat[1])) * 0.5f;
+        s += tb_sin_turns(adv(&v->ph[2], inc * 0.5f)) * 0.35f; /* the sub, an octave down */
+        y = tb_svf_lp(&v->f[1], &v->fc[1], tb_svf_lp(&v->f[0], &v->fc[0], s));
+        v->env[3] = tb_minf(1.0f, v->env[3] + 300.0f * isr);
+        if (!v->gate)
+            v->env[2] *= v->ec[2];
+        y *= v->env[0] * v->env[2] * v->env[3];
+        v->env[0] *= v->ec[0];
+        y = drive(y * 0.8f, p[6]);
+        if (v->env[0] * v->env[2] < 0.0003f)
+            v->on = 0;
+        break;
+    }
+    case M_SUBBOOM: {
+        float f = v->hz * tb_exp2f(p[2] * (1.0f / 12.0f) * v->env[1]), s = tb_sin_turns(adv(&v->ph[0], f * isr));
+        if (p[5] > 0.001f) /* HARMON: the sine rounded toward a square (odd harmonics, audible on small speakers) */
+            s += (tb_softclip(s * 3.0f) - s) * p[5];
+        s += tb_svf_hp(&v->f[0], &v->fc[0], tb_noise(&v->rng)) * v->env[3] * p[6] * 0.5f;
+        if (!v->gate)
+            v->env[2] *= v->ec[2];
+        y = s * v->env[0] * v->env[2];
+        v->env[0] *= v->ec[0];
+        v->env[1] *= v->ec[1];
+        v->env[3] *= v->ec[3];
+        y = drive(y, p[4]);
+        if (v->env[0] * v->env[2] < 0.0003f)
+            v->on = 0;
+        break;
+    }
+    case M_ACID: {
+        float inc = v->hz * isr, x, e = v->env[1], k = p[2] * 3.9f, g;
+        int os;
+        x = saw(&v->ph[0], inc) * (1.0f - p[5]) + sq(&v->ph[1], inc) * p[5];
+        if (upd) { /* the cutoff with its envelope; accents in a row sweep higher (as PULSE) */
+            float f = p[1] * tb_exp2f((p[3] + (v->acc > 0.5f ? 0.8f + 0.6f * v->z[5] : 0.0f)) * e);
+            f = tb_minf(f, 0.2f * sr);
+            v->z[2] = 1.0f - tb_expf(-TB_TWOPI * f / (2.0f * sr));
+        }
+        g = v->z[2];
+        for (os = 0; os < 2; os++) { /* a four-pole ladder at twice the rate, its input saturated */
+            float u = tb_softclip(x * 0.8f - k * v->lad[3]);
+            v->lad[0] += g * (u - v->lad[0]);
+            v->lad[1] += g * (v->lad[0] - v->lad[1]);
+            v->lad[2] += g * (v->lad[1] - v->lad[2]);
+            v->lad[3] += g * (v->lad[2] - v->lad[3]);
+        }
+        v->env[1] *= v->ec[1];
+        v->env[3] = tb_minf(1.0f, v->env[3] + 1000.0f * isr);
+        if (!v->gate)
+            v->env[2] *= v->ec[2];
+        y = v->lad[3] * (1.0f + k * 0.45f) * v->env[0] * v->env[2] * v->env[3];
+        v->env[0] *= v->ec[0];
+        y = drive(y, p[6] + (v->acc > 0.5f ? 0.2f : 0.0f));
+        if (v->env[0] * v->env[2] < 0.0003f)
+            v->on = 0;
+        break;
+    }
+    case M_HOOVER: {
+        float b = tb_exp2f(-p[2] * (1.0f / 12.0f) * v->env[1]), inc = v->hz * b * isr, c = p[4] * 0.015f, s;
+        if (upd) { /* each pulse's width swings at its own rate */
+            v->crat[0] = 0.5f + p[1] * 0.42f * tb_sin_turns(adv(&v->ph[3], 0.9f * 16.0f * isr));
+            v->crat[1] = 0.5f + p[1] * 0.42f * tb_sin_turns(adv(&v->ph[4], 1.3f * 16.0f * isr));
+            v->crat[2] = 0.5f + p[1] * 0.42f * tb_sin_turns(adv(&v->ph[5], 0.7f * 16.0f * isr));
+        }
+        s = pulse(&v->ph[0], inc * (1.0f - c), v->crat[0]) + pulse(&v->ph[1], inc * (1.0f + c), v->crat[1]) +
+            pulse(&v->ph[2], inc * 0.5f, v->crat[2]) * (0.4f + 0.6f * p[4]);
+        y = tb_svf_lp(&v->f[0], &v->fc[0], s * 0.35f);
+        v->env[1] *= v->ec[1];
+        v->env[3] = tb_minf(1.0f, v->env[3] + 500.0f * isr);
+        if (!v->gate)
+            v->env[2] *= v->ec[2];
+        y *= v->env[0] * v->env[2] * v->env[3];
+        v->env[0] *= v->ec[0];
+        y = drive(y, p[7]);
+        if (v->env[0] * v->env[2] < 0.0003f)
             v->on = 0;
         break;
     }
@@ -754,16 +978,25 @@ float tb_voice_tick(tb_voice_t *v)
         return 0.0f;
     }
     if (v->machine != M_IMPULSE && v->machine != M_PULSE && v->machine != M_FMBASS && v->machine != M_RESBASS &&
-        v->machine != M_CHORD && v->machine != M_FMHOOK && v->machine != M_SYNC) {
+        v->machine != M_CHORD && v->machine != M_FMHOOK && v->machine != M_SYNC && v->machine != M_REESE &&
+        v->machine != M_SUBBOOM && v->machine != M_ACID && v->machine != M_HOOVER) {
         /* the machines without their own DRIVE stage use their DRIVE parameter here (where they have one) */
         static const int8_t DRV[M_COUNT] = {
-            [M_RIM] = 3, [M_SCRAPE] = 6, [M_SKIN] = 5, [M_WIRE] = 4, [M_BURST] = 6, [M_HATS] = 4, [M_RIDE] = 7, [M_SNARE] = 7, [M_METAL] = 7, [M_MODAL] = 7, [M_COWBELL] = 7,
+            [M_RIM] = 3, [M_SCRAPE] = 6, [M_SKIN] = 5, [M_WIRE] = 4, [M_BURST] = 6, [M_HATS] = 4, [M_RIDE] = 7, [M_SNARE] = 7, [M_METAL] = 7, [M_MODAL] = 7, [M_COWBELL] = 7, [M_CLAP] = 7, [M_TOM] = 7,
             [M_RESPAIR] = 5, [M_FILTVOICE] = 5, [M_FBSTAB] = 5, [M_DRONE] = -1};
         int di = DRV[v->machine];
         if (di > 0)
             y = drive(y, p[di]);
     }
     y *= v->vel * (v->acc > 0.5f ? 1.33f : 1.0f) * NORM[v->machine] * v->kgain; /* accent: louder on every machine */
+    y = tb_dc(&v->dc, y, v->dc_r); /* no machine leaves an offset (a pulse's width, a burst's bias) */
+    { /* the resonators stop when they have died away (-80 dB of a full hit), not at a fixed time: no tail cut off */
+        int m = v->machine;
+        v->pk = tb_maxf(tb_absf(y), v->pk * v->pk_c);
+        if ((m == M_RIM || m == M_SKIN || m == M_WIRE || m == M_MODAL || m == M_IMPULSE || m == M_RESPAIR || m == M_RESBASS) &&
+            t > 0.02f && v->pk < 1e-4f && !v->gate)
+            v->on = 0;
+    }
     if (!(y == y)) {
         y = 0.0f;
         tb_voice_panic(v);

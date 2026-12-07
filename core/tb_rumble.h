@@ -8,7 +8,12 @@
  * The delay's feedback runs through its own low-pass and the FB drive slot. Send Cut closes the feed and lets the
  * tail ring out; Freeze closes the feed and holds the hall (lossless feedback) or the delay (feedback 1, its drive
  * bypassed), filters and shaper stay live.
- * All buffers are static (no allocation); the sizes cover sample rates up to 48 kHz. */
+ * All buffers are static (no allocation); the sizes cover sample rates up to 48 kHz.
+ * Since 0.6 the Rumble is a choice of machines (R_MACH), each in place of the hall / delay stage, the rest (IN drive,
+ * HP, GRIT, TONE, shaper, return) the same: HALL (the routings as before), ROLLER (a bass tone on the kick's pitch
+ * that each hit ducks and lets swell back: the roll without a hall), RESONATOR (three tuned combs rung by the kick:
+ * root, fifth, octave), DUB TAPE (an echo with wow, saturation and repeats that darken), SMEAR (grains of the send,
+ * fed back into a standing carpet). They share the hall's and the delay's buffers: one runs at a time. */
 #pragma once
 #include "tb_dsp.h"
 #include "tb_shaper.h"
@@ -21,7 +26,7 @@
 #define TB_PRE_MAX (TB_SR_MAX / 5 + 64)          /* 200 ms (int16) */
 #define TB_FDN_N 8
 #define TB_FDN_SUM 15498                             /* the 8 hall lines' lengths at 44.1 kHz and SIZE 1, summed */
-#define TB_FDN_MOD 24                                /* the modulated lines' sway, samples at 44.1 kHz */
+#define TB_FDN_MOD 48                                /* the modulated lines' sway, samples at 44.1 kHz */
 #define TB_FDN_MAX ((TB_FDN_SUM + TB_FDN_N * (TB_FDN_MOD + 4)) * (TB_SR_MAX / 100) / 441 + TB_FDN_N * 8)
 #define TB_AP_N 4
 #define TB_AP_MAX ((210 + 159 + 562 + 410) * (TB_SR_MAX / 100) / 441 + TB_AP_N * 8)
@@ -30,24 +35,26 @@
 enum { RT_REVERB = 0, RT_DELAY, RT_DLY_REV, RT_REV_DLY, RT_PARALLEL /* hall and delay side by side */,
        RT_MULTI /* the hall plus its echoes in three bands, each at its own time (low the delay time, mid a third,
                  * high a half: 1/8, 1/16T, 1/16 at D SYNC 1/8): a rolling tail with a groove of its own */ };
+/* the Rumble machines (R_MACH) */
+enum { RM_HALL = 0, RM_ROLLER, RM_RESON, RM_TAPE, RM_SMEAR, RM_N };
 /* the hall's character */
 enum { HC_ROOM = 0, HC_PLATE, HC_HALL };
 
-typedef struct {
+typedef struct tb_rumble_s {
     float sr, inv_sr;
     /* pre-delay */
     int16_t pre[TB_PRE_MAX];     /* scale 1/8192 */
     int32_t pre_w;
-    float pre_len;
+    float pre_len, pre_now;      /* the pre-delay's length: target and now (it glides, read between samples) */
     /* the hall: four input allpasses, an 8-line feedback delay network with a Hadamard mix, two of its lines swaying
      * slowly (no fixed comb: the ringing of a small network is what sounds metallic); lines in int16, scale 1/8192 */
     float ap[TB_AP_MAX];
     int32_t ap_off[TB_AP_N], ap_len[TB_AP_N], ap_w[TB_AP_N];
-    float ap_g[TB_AP_N];         /* the diffusers' gains: CHARACTER (a plate is dense from the start) */
+    float ap_g[TB_AP_N], ap_g_now[TB_AP_N]; /* the diffusers' gains: CHARACTER (a plate is dense from the start) */
     int16_t fdn[TB_FDN_MAX];
     int32_t fdn_off[TB_FDN_N], fdn_cap[TB_FDN_N], fdn_w[TB_FDN_N];
-    float fdn_len[TB_FDN_N];
-    float lfo_ph[2], lfo_inc[2], mod_depth;
+    float fdn_len[TB_FDN_N], fdn_len_now[TB_FDN_N]; /* SIZE and CHARACTER glide: no click, a short bend */
+    float lfo_ph[4], lfo_inc[4], mod_depth;
     float fdn_g[TB_FDN_N], fdn_g_now[TB_FDN_N];
     float fdn_lp[TB_FDN_N], damp_c, damp_now;
     /* the delay (int16 storage, scale 1/8192: +-4 range) */
@@ -67,6 +74,12 @@ typedef struct {
     /* filters */
     tb_svf_t hp, lp, lp2, plp;
     tb_svf_coef_t hp_c, lp_c, lp2_c, plp_c;
+    tb_svf_coef_t hp_cn, lp_cn, lp2_cn;  /* HP and TONE now: they glide to their targets every 16 samples */
+    uint32_t cnt;
+    uint8_t c_set;
+    uint8_t eco;         /* the CPU guard: the sway worked out every 16 samples */
+    float lfo_sw[4];
+    struct { int type; float drive, trim; } ret_key; /* the GRIT stage as last set (its level match is not redone) */
     /* the stereo side: the hall's second (decorrelated) output, above ~150 Hz, through the same low-pass */
     float rv_b, width, side;
     tb_svf_t s_hp, s_hp2, s_lp;
@@ -86,6 +99,15 @@ typedef struct {
     float cutg, cut_target, cut_down, cut_up; /* RUMBLE CUT: closes in 2 ms, comes back over 25 ms */
     tb_svf_t band_f;
     tb_svf_coef_t band_c;
+    /* the Rumble machine (RM_*) and its state */
+    uint8_t mach, mach_was;
+    float ma, mb, root_hz;
+    float ro_ph, ro_duck, ro_sus, ro_amp, ro_duck_c, ro_sus_c; /* ROLLER */
+    float rs_len[3], rs_g[3], rs_w[3], rs_lp[3], rs_lp_c;       /* RESONATOR (lines in fdn[]) */
+    int32_t rs_off[3], rs_wp[3];
+    float tp_ph[2], tp_lp_c, tp_hp, tp_hp_c, tp_wear;          /* DUB TAPE (line in dly[]) */
+    float gr_pos[4], gr_back[4], gr_len, gr_rate, gr_spread, gr_fb, gr_y;  /* SMEAR (line in dly[]) */
+    uint32_t gr_seed;
     /* meters (written by the audio, read by the UI) */
     float meter_in, meter_out;
 } tb_rumble_t;
@@ -107,6 +129,10 @@ typedef struct {
     float tempo;
     float cut;     /* 0..1: RUMBLE CUT punch-in (1 = return closed) */
     float bandcut; /* 0..1: BAND CUT punch-in */
+    int mach;      /* RM_*: the Rumble machine */
+    float ma, mb;  /* its two controls, 0..1 */
+    float root_hz; /* ROLLER, RESONATOR: the pitch (the kick's PITCH, R_TUNE and TRANSPOSE on it); SMEAR: the grains'
+                    * rate as a ratio x 100 Hz */
 } tb_rumble_par_t;
 
 void tb_rumble_init(tb_rumble_t *r, float sr);
@@ -116,6 +142,8 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p);
 float tb_rumble_tap(tb_rumble_t *r, float pre, float post, float tailw, int tap, int post_drive);
 /* one sample: x is the send (tap * send amount); g_lo/g_hi the shaper's gains */
 float tb_rumble_tick(tb_rumble_t *r, float x, float g_lo, float g_hi);
+/* a kick hit (amt: its velocity x the send): ROLLER ducks and swells from it */
+void tb_rumble_hit(tb_rumble_t *r, float amt);
 /* beats of a D SYNC division (0 = off) */
 float tb_sync_beats(int dsync);
 /* beats of a PRE SYNC division (0 = off) */

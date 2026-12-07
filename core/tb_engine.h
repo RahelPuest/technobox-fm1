@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.4.0"
+#define TB_VERSION_STR "0.6.0"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -34,14 +34,24 @@
 #define TB_NLOG 512
 #define TB_FX_MAX (TB_SR_MAX * 2 / 5 + 64)  /* the FX delay: 400 ms (int16); longer synced times are halved */
 #define TB_REP_MAX (TB_SR_MAX / 4 + 64)     /* REPEAT: 250 ms (int16); a longer division is halved */
+#define TB_LIM_MAX (TB_SR_MAX / 1000 + 8)    /* the limiter's look-ahead: 1 ms */
+#define TB_NCHAIN 8    /* links of the pattern chain */
+#define TB_NMOT 8      /* motion lanes: a parameter's knob recorded over 64 sixteenths */
+#define TB_MOT_LEN 64
+#ifndef TB_UNDO_BYTES
+#define TB_UNDO_BYTES 10240 /* the undo history: compact states (only the steps that are not plain), as many as fit */
+#endif
 
 /* tracks: 0 the kick, 1 the RUMBLE lane (its trigs drive the shaper's STEP mode, its locks the Rumble), 2..7 the
  * machine tracks (percussion, bass, synth: any of them on any of these tracks) */
 enum { TRK_KICK = 0, TRK_RUMBLE = 1 };
 
-enum { SF_TRIG = 1, SF_ACCENT = 2, SF_SLIDE = 4 };
+/* flags: bits 3..5 the ratchets' ramp (RAMP_*: velocity up / down, pitch up / down a semitone a hit) */
+enum { SF_TRIG = 1, SF_ACCENT = 2, SF_SLIDE = 4, SF_RAMP_SHIFT = 3, SF_RAMP = 7 << 3 };
+enum { RAMP_NONE = 0, RAMP_UP, RAMP_DOWN, RAMP_PUP, RAMP_PDOWN, RAMP_N };
 enum { CND_ALWAYS = 0, CND_FILL = 1, CND_NOTFILL = 2, CND_EVERY = 3 /* cond_n, cond_k: the k-th of every n */,
-       CND_PROB = 4 /* cond_n/16: the chance (4 = 25 %, 8 = 50 %, 12 = 75 %), drawn anew each pass */ };
+       CND_PROB = 4 /* cond_n/16: the chance (4 = 25 %, 8 = 50 %, 12 = 75 %), drawn anew each pass */,
+       CND_PRE = 5 /* the track's last conditional step played */, CND_NPRE = 6 /* it did not */, CND_N };
 typedef struct {
     uint8_t flags, note, gate, ratchet; /* gate: % of a step (1..200); ratchet 1..8 */
     int8_t micro;                       /* -50..50 % of a step */
@@ -69,6 +79,11 @@ typedef struct {
     float tp[TB_NTRK][TP_COUNT];
 } tb_scene_t;
 
+/* the pattern chain: each link plays its pattern for its bars (0: the link is empty, the chain ends before it) */
+typedef struct { uint8_t pat, bars; } tb_link_t;
+/* a motion lane: a parameter's knob position (0..254, 255 nothing) on each sixteenth of four bars */
+typedef struct { uint8_t used, trk, id, pad; uint8_t v[TB_MOT_LEN]; } tb_motion_t;
+
 typedef struct {
     uint32_t version;
     float g[TB_NGLOBAL];
@@ -79,6 +94,8 @@ typedef struct {
     uint16_t nlock;
     tb_lock_t lock[TB_NLOCKS];
     tb_scene_t scene[TB_NSCENE];
+    tb_link_t chain[TB_NCHAIN];
+    tb_motion_t mot[TB_NMOT];
 } tb_project_t;
 
 /* a snapshot (and the undo): the playing pattern with its locks, the globals (the performance values), the curves
@@ -120,7 +137,7 @@ enum {
     C_PUNCH,               /* a: punch-in 0..5 (PI_*), v: 1 pressed / 0 released */
     C_PERF_CLEAR,          /* every held punch-in, the fill, the macro and the loops let go (stop, focus lost) */
     C_SNAP,                /* store a snapshot */
-    C_RECALL,              /* recall it, quantized by SN_Q */
+    C_RECALL,              /* recall it, quantized by SN_Q; again while it waits: taken back */
     C_PATTERN,             /* b: pattern, quantized by PAT_Q */
     C_LOOP,                /* a: track, b: 0 off / 2, 4, 8 steps */
     C_MACRO,               /* v: 0/1, momentary transition macro */
@@ -131,18 +148,31 @@ enum {
     C_PANIC,               /* every voice, the Rumble and the delays silent at once (from the audio thread) */
     C_PAT_COPY,            /* b: the pattern the playing one is copied into (with its locks) */
     C_UNDO_MARK,           /* keep the project as it is now (before a destructive edit) */
-    C_UNDO,                /* back to the kept pattern and globals (again: forward); tempo, master, mutes, the pattern playing stay */
+    C_UNDO,                /* a waiting scene/recall: taken back; else back to the kept pattern and globals (again: forward) */
     C_PAT_CLEAR,           /* b: pattern: its steps and locks cleared (its sounds and lengths kept) */
     C_SCENE_STORE,         /* b: scene 0..3: the sound as it is now */
-    C_SCENE_RECALL,        /* b: scene 0..3, quantized by SN_Q */
-    C_RUMBLE_PRESET        /* b: preset: the Rumble's character set (TB_RPRESETS) */
+    C_SCENE_RECALL,        /* b: scene 0..3, quantized by SN_Q; the waiting one again: taken back */
+    C_RUMBLE_PRESET,       /* b: preset: the Rumble's character set (TB_RPRESETS) */
+    C_REDO,                /* forward again after an undo */
+    C_TRK_SHIFT,           /* a: track, b: TS_*: its steps (and locks) rotated or reversed over its length (C_UNDO_MARK
+                            * first to undo it: once for a gesture of many) */
+    C_MOTION,              /* a: track (0xFF global), b: param id, v: value: written into its motion lane here (playing) */
+    C_MOTION_CLEAR,        /* a: track (0xFF global), b: param id (0xFFFF: every lane of the track; a 0xFE: all) */
+    C_CHAIN,               /* a: link, b: pattern | bars << 8 (bars 0: the link and those after it cleared) */
+    C_CLOCK,               /* a MIDI clock tick (24 a beat); v: seconds since the last one (0: unknown); b: how long ago
+                            * it came, in 10 us */
+    C_EXT_START,           /* MIDI start (b 0) or continue (b 1): plays from the next tick */
+    C_SPP,                 /* b: MIDI song position (sixteenths) */
+    C_ECO                  /* b: 0..2 the CPU guard's level (1: drives and the limiter's look between samples simpler, 2:
+                            * also the Rumble's sway still) */
 };
+enum { TS_LEFT = 0, TS_RIGHT, TS_REVERSE };
 /* step fields for C_STEP */
-enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR };
+enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR, SFLD_RAMP };
 /* the punch-in bank */
-enum { PI_CUT = 0, PI_SLICE, PI_THROW, PI_BAND, PI_REPEAT, PI_FREEZE, PI_N };
+enum { PI_CUT = 0, PI_SLICE, PI_THROW, PI_BAND, PI_REPEAT, PI_FREEZE, PI_TAPE, PI_N };
 /* log entry types (besides EV_TRIG) */
-enum { LG_LOAD = 3, LG_PLAY, LG_STOP, LG_MUTE, LG_AB, LG_PUNCH, LG_RECALL, LG_PATTERN, LG_SNAP, LG_LOOP, LG_OFF, LG_REC, LG_SCENE };
+enum { LG_LOAD = 3, LG_PLAY, LG_STOP, LG_MUTE, LG_AB, LG_PUNCH, LG_RECALL, LG_PATTERN, LG_SNAP, LG_LOOP, LG_OFF, LG_REC, LG_SCENE, LG_CHAIN };
 
 typedef struct { uint32_t t, g; uint8_t type, trk, step, rat; } tb_log_t;
 
@@ -160,14 +190,18 @@ typedef struct {
     uint32_t loop_g0;
     uint8_t live_note;       /* the note the keys play on this track now */
     uint32_t skip_g;         /* a recorded note's step ahead of the playhead: its trig not again at this G */
+    uint8_t cond_last;       /* the last conditional step's outcome (for CND_PRE / CND_NPRE) */
 } tb_trkrt_t;
 
 typedef struct {
     float sr, inv_sr;
     tb_project_t prj;
     tb_snap_t *snap;
-    tb_snap_t *undo;         /* the pattern (and globals) before the last destructive edit */
-    uint8_t undo_ok;         /* undo holds a state (a parse clears it) */
+    /* the undo history: compact states of a pattern (with its locks), the globals and the curves, oldest first,
+     * u_n of them in u_used bytes; the project is state u_pos (u_n: newer than all, not kept yet) */
+    uint8_t *uh;
+    uint32_t u_used, u_n, u_pos;
+    uint8_t undo_ok, redo_ok;  /* an undo / a redo can go (the UI's view) */
     uint32_t hum;            /* LIFE: the random source of the per-hit variation */
     /* transport */
     uint8_t playing, fill, load_pending;
@@ -189,18 +223,35 @@ typedef struct {
     tb_rumble_t rumble;
     tb_shaper_t shaper;
     tb_voice_t voice[TB_NVOICE];
+    float vp_last[TB_NTRK][TB_NMP]; /* the machine parameters each voice was last given, and for which machine */
+    int8_t vp_mach[TB_NTRK];
     uint8_t ab_now, ab_pend, ab_pend_set;
     float send_now, kick_lvl_now, master_now;
     float lvl_now[TB_NTRK], snd_now[TB_NTRK], band_now[TB_NTRK];
     tb_svf_t band_f[TB_NTRK];
     tb_svf_coef_t band_c;
-    /* the tracks' own effects (TP_FLT..TP_CRUSH) and the master bus (MS_*) */
+    /* the tracks' own effects (TP_FLT..TP_CRUSH) and the master bus (MS_*); the filters' coefficients glide (c: the
+     * target, cn: now), the drives run at twice the rate (os: every track's signal TB_OS_LAT samples late, always) */
     tb_svf_t tfx_f[TB_NTRK];
-    tb_svf_coef_t tfx_c[TB_NTRK];
+    tb_svf_coef_t tfx_c[TB_NTRK], tfx_cn[TB_NTRK];
+    uint8_t tfx_was[TB_NTRK];
+    tb_os_t tfx_os[TB_NTRK];
+    float tfx_dmix[TB_NTRK];
     float tfx_hold[TB_NTRK], tfx_ph[TB_NTRK];
     tb_svf_t ms_f[2];
-    tb_svf_coef_t ms_c;
+    tb_svf_coef_t ms_c, ms_cn;
+    uint8_t ms_was;
     float ms_lo[2], ms_hi[2], ms_env;
+    tb_os_t ms_os[2];
+    float ms_dmix;
+    tb_svf_t ms_dc[2];       /* the master's 20 Hz high-pass: no DC, no subsonic rumble into the limiter */
+    tb_svf_coef_t ms_dc_c;
+    float ms_sc, ms_gr, ms_gr_t, ms_mk; /* GLUE: the side chain's high-pass state, the gain now and its target, the make-up (dB) */
+    /* the output limiter: 1 ms look-ahead, ceiling -1 dBFS (inter-sample peaks estimated), then a safety knee */
+    float lim_buf[2][TB_LIM_MAX];
+    float lim_h[2][8];         /* the last 8 samples: the inter-sample peaks at 1/4, 1/2, 3/4 between the middle two */
+    float lim_hold, lim_g;
+    int32_t lim_w, lim_len, lim_cnt;
     /* the FX delay */
     int16_t *fx;             /* TB_FX_MAX samples, static (on the FM-1 in .bss: the pool holds the project) */
     int32_t fx_w;
@@ -223,6 +274,35 @@ typedef struct {
     tb_log_t log[TB_NLOG];
     uint32_t nlog;
     uint8_t log_on;
+    /* the pattern chain: the link playing and its bars so far */
+    uint8_t chain_pos, chain_bar, chain_was;
+    /* motion lanes: recording (the last sixteenth written per lane, to fill a fast turn's gaps) */
+    uint8_t mot_last[TB_NMOT], mot_any;
+    /* the kick's side chain (TP_DUCK, FX_DUCK): up at a kick hit, back over about a step */
+    float duck_env, duck_rel;
+    uint8_t duck_att;
+    /* the kick's layer (K_LAYER) */
+    float lyr_env, lyr_dec, lyr_ph, lyr_ph2, lyr_inc, lyr_inc2, lyr_amp;
+    tb_svf_t lyr_f;
+    tb_svf_coef_t lyr_c;
+    uint32_t lyr_seed;
+    uint8_t lyr_type;
+    /* the macro's riser: its position 0..1 (up over MACRO_RISE bars while the macro is held) */
+    float rise, rise_ff;
+    tb_svf_t rise_f[2];
+    uint32_t rise_seed;
+    /* TAPE STOP: the whole mix (mono) written into rep[], read behind at a falling rate */
+    float tape_rate, tape_dec, tape_rp, tape_mix;
+    uint8_t tape_on;
+    /* MIDI clock: in (the tempo from the ticks' spacing, the phase from their count) and out (ticks due) */
+    uint8_t ext_run, ext_wait, ext_cont;
+    uint32_t ext_ticks;
+    float ext_iv[24], ext_sum;
+    uint8_t ext_ivn, ext_ivw;
+    uint32_t spp;
+    float clk_ph;
+    uint32_t clk_out;        /* ticks the UI should send (it counts how many it sent) */
+    uint8_t eco;             /* the CPU guard's level (C_ECO) */
     /* meters */
     float peak_l, peak_r, trk_meter[TB_NTRK];
     uint32_t nan_count;

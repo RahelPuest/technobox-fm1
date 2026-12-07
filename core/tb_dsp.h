@@ -68,6 +68,23 @@ static inline float tb_svf_bp(tb_svf_t *s, const tb_svf_coef_t *c, float x)
     tb_svf_run(s, c, x, &l, &b, &h);
     return b * c->k; /* unity gain at the centre */
 }
+/* the same filter, its band-pass state saturated softly: a resonant sweep growls and stays bounded instead of
+ * jumping into the limiter (as the DJ mixers' analog filters do); linear for normal levels */
+static inline void tb_svf_run_sat(tb_svf_t *s, const tb_svf_coef_t *c, float x, float *lp, float *bp, float *hp)
+{
+    tb_svf_run(s, c, x, lp, bp, hp);
+    s->ic1 = 4.0f * tb_softclip(s->ic1 * 0.25f);
+}
+/* a coefficient set gliding toward a target (call every few samples): a knob or a lock moves the cutoff without
+ * a step in the filter */
+static inline void tb_svf_glide(tb_svf_coef_t *now, const tb_svf_coef_t *to, float a)
+{
+    now->g += (to->g - now->g) * a;
+    now->k += (to->k - now->k) * a;
+    now->a1 = 1.0f / (1.0f + now->g * (now->g + now->k));
+    now->a2 = now->g * now->a1;
+    now->a3 = now->g * now->a2;
+}
 /* flush denormal-range state (the FM-1's FPU and WASM both handle them, but slowly on some hosts) */
 static inline void tb_svf_flush(tb_svf_t *s)
 {
@@ -124,4 +141,34 @@ static inline float tb_drive(const tb_drive_t *d, float x)
     default: return x;
     }
     return y * d->post;
+}
+
+/* ----------------------------------------------------- 2x oversampling --- */
+/* a soft clip run at twice the rate: a 23-tap half-band (images and aliases about -39 dB, flat to 0.2 of the rate)
+ * up, the clip, the same filter down. The input is pushed every sample (tb_os_push), whether the stage runs or not;
+ * the result and tb_os_dry are TB_OS_LAT samples late, so a stage that fades in and out never shifts the time. */
+#define TB_OS_K 6
+#define TB_OS_LAT (2 * TB_OS_K - 1)
+typedef struct { float x[16], q0[16], q1[16]; uint32_t w; } tb_os_t;
+static const float TB_HB[TB_OS_K] = {0.318453196f, -0.097518418f, 0.04913963f, -0.02656832f, 0.01376597f, -0.007272059f};
+static inline void tb_os_push(tb_os_t *o, float x)
+{
+    o->w = (o->w + 1u) & 15u;
+    o->x[o->w] = x;
+}
+static inline float tb_os_dry(const tb_os_t *o) { return o->x[(o->w - TB_OS_LAT) & 15u]; }
+/* softclip(x * g) * m at twice the rate, for the sample last pushed */
+static inline float tb_os_clip(tb_os_t *o, float g, float m)
+{
+    uint32_t w = o->w;
+    float mid = 0.0f, y;
+    int k;
+    for (k = 1; k <= TB_OS_K; k++)
+        mid += TB_HB[k - 1] * (o->x[(w - (uint32_t)(TB_OS_K + k - 1)) & 15u] + o->x[(w - (uint32_t)(TB_OS_K - k)) & 15u]);
+    o->q0[w] = tb_softclip(o->x[(w - TB_OS_K) & 15u] * g) * m;
+    o->q1[w] = tb_softclip(mid * 2.0f * g) * m;
+    y = 0.5f * o->q0[(w - (TB_OS_K - 1)) & 15u];
+    for (k = 1; k <= TB_OS_K; k++)
+        y += TB_HB[k - 1] * (o->q1[(w - (uint32_t)(TB_OS_K - k)) & 15u] + o->q1[(w - (uint32_t)(TB_OS_K - 1 + k)) & 15u]);
+    return y;
 }

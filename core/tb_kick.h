@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 TECHNOBOX contributors */
-/* The kick machines: 909 PUNCH, WAREHOUSE, INDUSTRIAL HAMMER, HARD TAIL. Original synthesis, no samples.
+/* The kick machines: 909 PUNCH, WAREHOUSE, INDUSTRIAL HAMMER, HARD TAIL; since 0.6 BOOM, DISTORTED, FM KICK, LOFI,
+ * ANALOG DRIFT. Original synthesis, no samples.
  * Common controls (M0..M3): PITCH, PUNCH, DECAY, DRIVE; M4..M7 per machine (tb_params.c).
  * The kick gives three signals per sample: before its drive (pre), after it (post), and a tail weight (0 at the
  * hit, rising to 1 in the later decay) that the Rumble's TAIL tap uses, and the ghost hits (send-only, own voices). */
@@ -15,10 +16,14 @@ typedef struct {
     float fade;              /* 1 while playing; falls to 0 when retriggered (de-click) */
     float vel;               /* 0..1, accent included */
     float ratio;             /* pitch factor (1 for the kick's own hits; a ghost hit's note) */
+    float e_fast, e_p, e_2, e_fm; /* the envelopes (exp(-t/tau)), stepped by multiplying: no exp per sample */
     uint8_t on;
     tb_rng_t rng;
     tb_svf_t clk;            /* click high-pass */
-    tb_op_t tone;            /* tail tone (HARD TAIL) */
+    tb_op_t tone;            /* tail tone (HARD TAIL, DISTORTED) */
+    float dr_p, dr_s, dr_d;  /* ANALOG DRIFT: this hit's pitch, sweep and decay factors */
+    float hold;              /* LOFI: the held sample */
+    uint32_t hcnt;           /* LOFI: samples since it was taken */
 } tb_kvoice_t;
 
 typedef struct {
@@ -28,9 +33,12 @@ typedef struct {
     uint8_t cur, gcur;
     float p[TB_NMP];         /* machine parameters in real units (this block's) */
     /* per-block derived */
-    float amp_c, swp_c, swp2_c, fm_c, fade_c;
+    float amp_c, swp_c, swp2_c, fm_c, fade_c, fast_c;
     tb_svf_coef_t clk_c;
     float tone_c;
+    float hold_t;            /* BOOM: the decay's hold (the tail stays up longer, then falls) */
+    float bits_q;            /* LOFI: the step of its bits */
+    uint32_t rate_n;         /* LOFI: samples per held value */
 } tb_kick_t;
 
 typedef struct { float pre, post, tailw, ghost; } tb_kick_out_t;

@@ -5,6 +5,7 @@
 
 static const char *const CH_TAP[] = {"FULL", "BODY", "TAIL"};
 static const char *const CH_PREPOST[] = {"PRE", "POST"};
+static const char *const CH_RMACH[] = {"HALL", "ROLLER", "RESONATR", "DUB TAPE", "SMEAR"};
 static const char *const CH_ROUTE[] = {"REVERB", "DELAY", "DLY>REV", "REV>DLY", "REV+DLY", "REV+MB"};
 static const char *const CH_SYNC[] = {"OFF", "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D", "1/4", "1/4D", "1/2"};
 static const char *const CH_INDRV[] = {"OFF", "SOFT", "ASYM", "FOLD"};
@@ -26,9 +27,13 @@ static const char *const CH_NBB[] = {"NOW", "BEAT", "BAR"};
 static const char *const CH_HALL[] = {"ROOM", "PLATE", "HALL"};
 static const char *const CH_PSYNC[] = {"OFF", "1/64", "1/32T", "1/32", "1/16T", "1/16"};
 static const char *const CH_MTO[] = {"SNAP", "SCENE 1", "SCENE 2", "SCENE 3", "SCENE 4"};
+static const char *const CH_LAYER[] = {"OFF", "CLICK", "NOISE", "RIM"};
+static const char *const CH_RISE[] = {"OFF", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
+static const char *const CH_TAPE[] = {"1/8", "1/4", "1/2"};
 
 #define C(nm, lb, mn, mx, df, cv, lk, un) {nm, lb, mn, mx, df, PK_CONT, cv, lk, 0, 0, un}
 #define E(nm, lb, df, lk, ch) {nm, lb, 0.0f, (float)(sizeof ch / sizeof ch[0]) - 1.0f, df, PK_ENUM, PC_LIN, lk, (uint8_t)(sizeof ch / sizeof ch[0]), ch, ""}
+#define I(nm, lb, mn, mx, df, lk, un) {nm, lb, mn, mx, df, PK_INT, PC_LIN, lk, 0, 0, un}
 #define B(nm, lb, df, lk) {nm, lb, 0.0f, 1.0f, df, PK_BOOL, PC_LIN, lk, 2, CH_OFFON, ""}
 
 static const tb_param_desc_t TRACK[TP_COUNT] = {
@@ -47,6 +52,7 @@ static const tb_param_desc_t TRACK[TP_COUNT] = {
     C("res", "RESO", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
     C("drv", "DRIVE", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
     C("crush", "CRUSH", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
+    C("duck", "DUCK", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
 };
 
 static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
@@ -131,7 +137,32 @@ static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
     E("r_hall", "CHARACTR", 2.0f, 0, CH_HALL),
     E("r_psync", "PRE SYNC", 0.0f, 0, CH_PSYNC),
     E("morph_to", "MORPH TO", 0.0f, 0, CH_MTO),
+    C("ms_dmix", "D MIX", 0.0f, 1.0f, 1.0f, PC_LIN, 0, ""),
+    C("fx_duck", "FX DUCK", 0.0f, 1.0f, 0.0f, PC_LIN, 0, ""),
+    E("k_layer", "LAYER", 0.0f, 1, CH_LAYER),
+    C("k_lyr_lvl", "LYR LVL", 0.0f, 1.0f, 0.5f, PC_SQR, 1, ""),
+    I("k_lyr_tune", "LYR TUNE", -12.0f, 12.0f, 0.0f, 1, "st"),
+    I("transpose", "TRANSP", -12.0f, 12.0f, 0.0f, 0, "st"),
+    E("macro_rise", "RISER", 2.0f, 0, CH_RISE),
+    E("pi_tape_len", "BRAKE", 1.0f, 0, CH_TAPE),
+    B("chain", "CHAIN", 0.0f, 0),
+    B("clk_in", "CLK IN", 0.0f, 0),
+    B("clk_out", "CLK OUT", 1.0f, 0),
+    E("r_mach", "R MACH", 0.0f, 0, CH_RMACH),
+    C("r_ma", "R A", 0.0f, 1.0f, 0.5f, PC_LIN, 1, ""),
+    C("r_mb", "R B", 0.0f, 1.0f, 0.5f, PC_LIN, 1, ""),
+    I("r_tune", "R TUNE", -12.0f, 12.0f, 0.0f, 1, "st"),
 };
+
+/* the Rumble machines' names for R_MA, R_MB, R_TUNE ("-": the machine does not use it) */
+const char *tb_rumble_mlabel(int mach, int which)
+{
+    static const char *const L[5][3] = {{"-", "-", "-"}, {"DUCK", "DECAY", "TUNE"}, {"DECAY", "CHORD", "TUNE"},
+                                        {"WOW", "WEAR", "-"}, {"GRAIN", "SMEAR", "PITCH"}};
+    if (mach < 0 || mach > 4 || which < 0 || which > 2)
+        return "-";
+    return L[mach][which];
+}
 
 float tb_dj_hz(float v)
 {
@@ -491,6 +522,56 @@ static const tb_machine_desc_t MACH[M_COUNT] = {
         MP("DECAY", 20.0f, 1500.0f, 300.0f, PC_EXP, "ms"), MP("TONE", 800.0f, 6000.0f, 2600.0f, PC_EXP, "Hz"),
         MP("HIT", 0.0f, 1.0f, 0.6f, PC_LIN, ""), MP("Q", 0.5f, 8.0f, 1.5f, PC_EXP, ""),
         MP("LO-FI", 0.0f, 1.0f, 0.0f, PC_LIN, ""), MP("DRIVE", 0.0f, 1.0f, 0.2f, PC_LIN, "")}},
+    /* 0.6 kicks. BOOM: a long sine kettle with a soft pitch fall, its tail tuned (a bass kick) */
+    {"kboom", "BOOM", MK_KICK, {KICK_COMMON(41.0f, 0.3f, 1300.0f, 0.15f),
+        MP("SWEEP", 0.0f, 3.0f, 1.2f, PC_LIN, "oct"), MP("SWP T", 5.0f, 200.0f, 45.0f, PC_EXP, "ms"),
+        MP("HOLD", 0.0f, 1.0f, 0.4f, PC_LIN, ""), MP("CLICK", 0.0f, 1.0f, 0.15f, PC_LIN, "")}},
+    /* DISTORTED: a sine through a hard clip, the tail tonal (a filtered square on the pitch) */
+    {"kdist", "DISTORTED", MK_KICK, {KICK_COMMON(46.0f, 0.7f, 700.0f, 0.0f),
+        MP("DIST", 0.0f, 1.0f, 0.7f, PC_LIN, ""), MP("SWEEP", 0.0f, 5.0f, 3.0f, PC_LIN, "oct"),
+        MP("SWP T", 2.0f, 80.0f, 16.0f, PC_EXP, "ms"), MP("TONE", 0.0f, 1.0f, 0.45f, PC_LIN, "")}},
+    /* FM KICK: the body phase-modulated by a second sine, the index falling fast (wood to metal) */
+    {"kfm", "FM KICK", MK_KICK, {KICK_COMMON(50.0f, 0.5f, 450.0f, 0.15f),
+        MP("INDEX", 0.0f, 8.0f, 3.0f, PC_LIN, ""), MP("RATIO", 0.5f, 4.0f, 1.5f, PC_LIN, ""),
+        MP("IDX DEC", 2.0f, 200.0f, 22.0f, PC_EXP, "ms"), MP("SWEEP", 0.0f, 4.0f, 2.0f, PC_LIN, "oct")}},
+    /* LOFI: the 909 body coarsened: fewer bits, a lower rate */
+    {"klofi", "LOFI", MK_KICK, {KICK_COMMON(49.0f, 0.6f, 380.0f, 0.2f),
+        MP("BITS", 0.0f, 1.0f, 0.5f, PC_LIN, ""), MP("RATE", 0.0f, 1.0f, 0.4f, PC_LIN, ""),
+        MP("SWEEP", 0.0f, 5.0f, 2.5f, PC_LIN, "oct"), MP("CLICK", 0.0f, 1.0f, 0.4f, PC_LIN, "")}},
+    /* ANALOG DRIFT: a kettle that is never the same twice: pitch, sweep and decay drift per hit, warm saturation */
+    {"kdrift", "ANLG DRIFT", MK_KICK, {KICK_COMMON(48.0f, 0.55f, 500.0f, 0.15f),
+        MP("DRIFT", 0.0f, 1.0f, 0.4f, PC_LIN, ""), MP("SWEEP", 0.0f, 5.0f, 2.2f, PC_LIN, "oct"),
+        MP("SWP T", 2.0f, 60.0f, 13.0f, PC_EXP, "ms"), MP("WARMTH", 0.0f, 1.0f, 0.4f, PC_LIN, "")}},
+    /* CLAP: a few noise bursts through a band-pass, then the tail */
+    {"clap", "CLAP", MK_PERC, {MP("TONE", 500.0f, 5000.0f, 1250.0f, PC_EXP, "Hz"), MP("Q", 0.5f, 6.0f, 1.3f, PC_EXP, ""),
+        MP("SPACING", 3.0f, 30.0f, 9.0f, PC_EXP, "ms"), MP("COUNT", 1.0f, 5.0f, 4.0f, PC_LIN, ""),
+        MP("DECAY", 30.0f, 1500.0f, 230.0f, PC_EXP, "ms"), MP("HIT", 0.0f, 1.0f, 0.7f, PC_LIN, ""),
+        MP("SNAP", 0.0f, 1.0f, 0.4f, PC_LIN, ""), MP("DRIVE", 0.0f, 1.0f, 0.2f, PC_LIN, "")}},
+    /* TOM: a tuned sine with a pitch fall and a stick's noise */
+    {"tom", "TOM", MK_PERC, {MP("PITCH", 40.0f, 500.0f, 120.0f, PC_EXP, "Hz"), MP("BEND", 0.0f, 2.0f, 0.7f, PC_LIN, "oct"),
+        MP("BEND T", 5.0f, 300.0f, 55.0f, PC_EXP, "ms"), MP("DECAY", 30.0f, 2000.0f, 420.0f, PC_EXP, "ms"),
+        MP("NOISE", 0.0f, 1.0f, 0.15f, PC_LIN, ""), MP("TONE", 500.0f, 8000.0f, 2500.0f, PC_EXP, "Hz"),
+        MP("STICK", 0.0f, 1.0f, 0.3f, PC_LIN, ""), MP("DRIVE", 0.0f, 1.0f, 0.15f, PC_LIN, "")}},
+    /* REESE: two detuned saws drifting against each other (MOTION: how fast), a sub, 24 dB low-pass */
+    {"reese", "REESE", MK_BASS, {TUNE, MP("DETUNE", 0.0f, 50.0f, 16.0f, PC_LIN, "ct"),
+        MP("FILTER", 60.0f, 6000.0f, 650.0f, PC_EXP, "Hz"), MP("MOTION", 0.02f, 4.0f, 0.3f, PC_EXP, "Hz"),
+        MP("RESO", 0.0f, 1.0f, 0.2f, PC_LIN, ""), MP("DECAY", 50.0f, 4000.0f, 1500.0f, PC_EXP, "ms"),
+        MP("DRIVE", 0.0f, 1.0f, 0.35f, PC_LIN, ""), GLIDE}},
+    /* SUB BOOM: a sine with a pitch fall and a long decay (the tonal bass under a short kick) */
+    {"subboom", "SUB BOOM", MK_BASS, {TUNE, MP("DECAY", 50.0f, 4000.0f, 900.0f, PC_EXP, "ms"),
+        MP("P ENV", 0.0f, 24.0f, 12.0f, PC_LIN, "st"), MP("P TIME", 5.0f, 300.0f, 40.0f, PC_EXP, "ms"),
+        MP("DRIVE", 0.0f, 1.0f, 0.25f, PC_LIN, ""), MP("HARMON", 0.0f, 1.0f, 0.2f, PC_LIN, ""),
+        MP("CLICK", 0.0f, 1.0f, 0.2f, PC_LIN, ""), GLIDE}},
+    /* ACID: a saw or square into a resonant four-pole ladder (twice oversampled), accent and slide from the steps */
+    {"acid", "ACID", MK_BASS, {TUNE, MP("CUTOFF", 60.0f, 6000.0f, 350.0f, PC_EXP, "Hz"),
+        MP("RESO", 0.0f, 1.0f, 0.6f, PC_LIN, ""), MP("ENV MOD", 0.0f, 5.0f, 2.8f, PC_LIN, "oct"),
+        MP("DECAY", 20.0f, 2000.0f, 200.0f, PC_EXP, "ms"), MP("WAVE", 0.0f, 1.0f, 0.0f, PC_LIN, ""),
+        MP("DRIVE", 0.0f, 1.0f, 0.3f, PC_LIN, ""), GLIDE}},
+    /* HOOVER: pulse-width-modulated pulses, detuned and an octave down, with a pitch bend into the note */
+    {"hoover", "HOOVER", MK_SYNTH, {TUNE, MP("WIDTH", 0.0f, 1.0f, 0.6f, PC_LIN, ""),
+        MP("BEND", 0.0f, 12.0f, 5.0f, PC_LIN, "st"), MP("BEND T", 10.0f, 800.0f, 120.0f, PC_EXP, "ms"),
+        MP("CHORUS", 0.0f, 1.0f, 0.6f, PC_LIN, ""), MP("FILTER", 200.0f, 12000.0f, 3500.0f, PC_EXP, "Hz"),
+        MP("DECAY", 50.0f, 4000.0f, 900.0f, PC_EXP, "ms"), MP("DRIVE", 0.0f, 1.0f, 0.2f, PC_LIN, "")}},
 };
 
 const tb_machine_desc_t *tb_machine_desc(int m)

@@ -17,7 +17,7 @@ static uint8_t o_ink = 1;
 
 enum { K_BG, K_FG, K_DIM, K_ACC, K_T1, K_T2, K_T3, K_T4, K_T5, K_T6, K_T7, K_T8, K_MLO, K_MMID, K_MHI, NK };
 static const uint16_t OLED[NK] = {
-    RGB(0, 0, 0), RGB(226, 236, 255), RGB(104, 112, 132), RGB(80, 210, 255),
+    RGB(0, 0, 0), RGB(226, 236, 255), RGB(150, 160, 180), RGB(80, 210, 255), /* (DIM: hints readable at arm's length) */
     RGB(255, 104, 84),  /* 1 the kick */
     RGB(186, 128, 255), /* 2 the Rumble */
     RGB(255, 186, 56), RGB(240, 226, 90), RGB(112, 222, 120), RGB(70, 214, 196), RGB(124, 150, 255), RGB(255, 120, 200),
@@ -169,22 +169,26 @@ static int o_ws(const char *s)
 }
 static int o_wm(const char *s, int k) { int n = tx_len(s); return n ? (n * 6 - 1) * k : 0; }
 static void o_ts_c(int x, int w, int y, const char *s, int on) { o_ts(x + (w - o_ws(s) + 1) / 2, y, s, on); }
-/* a long word for a box, as the Elektron boxes have them (TONIC: HARM, DTUN, FDBK) */
+/* a long word for a box, as the Elektron boxes have them (TONIC: HARM, DTUN, FDBK): written by hand for every label
+ * longer than a box (5 characters), one meaning each: no CUT (the punch-in), no SPACE (the page) */
 static const char *const SHORT[][2] = {
     {"AB QUANT", "ABQNT"}, {"ACC1 AMT", "AMT1"}, {"ACC1 TO", "DST1"}, {"ACC2 AMT", "AMT2"}, {"ACC2 TO", "DST2"},
     {"ACC3 AMT", "AMT3"}, {"ACC3 TO", "DST3"}, {"ATTACK", "ATK"}, {"BALANCE", "BAL"}, {"BAND TO", "BAND"},
-    {"CLK TONE", "CLKTN"}, {"CLOSED", "CLSD"}, {"COUPLING", "COUPL"}, {"CUTOFF", "CUT"}, {"D SYNC", "SYNC"},
+    {"CLK TONE", "CLKTN"}, {"CLOSED", "CLSD"}, {"COUPLING", "COUPL"}, {"CUTOFF", "CUTF"}, {"D SYNC", "SYNC"},
     {"D TIME", "TIME"}, {"DETUNE", "DTUN"}, {"DIRECT", "DIR"}, {"ENV DEC", "EDEC"}, {"EXCITE", "EXCIT"},
     {"FB AMT", "FBAMT"}, {"FB DRV", "FBDRV"}, {"FB TRIM", "FBTRM"}, {"FEEDBK", "FDBK"}, {"FILL SHP", "FSHP"},
-    {"FILL SND", "FSND"}, {"FILTER", "FLTR"}, {"FREEZE", "FRZ"}, {"FRICTION", "FRICT"}, {"FX LEVEL", "LEVEL"},
+    {"FILL SND", "FSND"}, {"FILTER", "FLTR"}, {"FREEZE", "FRZ"}, {"FRICTION", "FRICT"}, {"FX LEVEL", "FXLVL"},
     {"FX SYNC", "SYNC"}, {"FX TIME", "TIME"}, {"HI DEPTH", "HIDEP"}, {"HOLLOW", "HOLLW"}, {"IDX DEC", "IDEC"},
     {"IN AMT", "INAMT"}, {"IN DRV", "INDRV"}, {"IN TRIM", "INTRM"}, {"INTERVAL", "INTVL"}, {"LENGTH", "LEN"},
     {"MASTER", "MSTR"}, {"MOTION", "MOTN"}, {"MUTE Q", "MUTEQ"}, {"POST LP", "POSLP"}, {"PREDLY", "PDLY"},
     {"RATCHET", "RATCH"}, {"RECALL Q", "RCLQ"}, {"RELEASE", "REL"}, {"REPT DIV", "RDIV"}, {"REPT Q", "REPQ"},
     {"REPT TO", "REPT"}, {"RET AMT", "RTAMT"}, {"RET DRV", "RTDRV"}, {"RET MUTE", "RMUTE"}, {"RET TRM", "RTTRM"},
-    {"SENDCUT", "SCUT"}, {"SHAPER", "MODE"}, {"SLICE Q", "SLCQ"}, {"SPACING", "SPACE"}, {"SPREAD", "SPRD"},
+    {"SENDCUT", "SCUT"}, {"SHAPER", "MODE"}, {"SLICE Q", "SLCQ"}, {"SPACING", "GAP"}, {"SPREAD", "SPRD"},
     {"STRIKE", "STRK"}, {"SWP DEC", "SWDEC"}, {"TAIL DRV", "TLDRV"}, {"TAP AT", "TAPAT"}, {"TENSION", "TENS"},
     {"THROW TO", "THROW"}, {"VOICING", "VOICE"}, {"ACCENT", "ACC"}, {"PAT SW", "PATSW"},
+    {"CHARACTR", "CHAR"}, {"PRE SYNC", "PSYNC"}, {"MORPH TO", "M.TO"}, {"MATERIAL", "MATRL"}, {"POSITION", "POS"},
+    {"SNAP DEC", "SNDEC"}, {"SNAPPY", "SNAPY"}, {"PRE DRV", "PRDRV"}, {"L SYNC", "LSYNC"}, {"R LEVEL", "R LVL"},
+    {"SH RATCH", "S.RAT"}, {"SH LEN", "S.LEN"},
     /* values */
     {"REVERB", "REV"}, {"DELAY", "DLY"}, {"DLY>REV", "D>R"}, {"REV>DLY", "R>D"}, {"MIN-ROOT", "MIN/R"},
     {"M9-ROOT", "M9/R"}, {"RESTART", "RSTRT"}, {"RUN ON", "RUN"}, {"NOT FILL", "!FILL"}, {"ALWAYS", "ALWYS"},

@@ -26,6 +26,7 @@ enum {
     TP_RES,        /* 0..1 the filter's resonance */
     TP_DRV,        /* 0..1 drive (soft saturation, level compensated) */
     TP_CRUSH,      /* 0..1 bit and sample-rate reduction */
+    TP_DUCK,       /* 0..1 ducked by the kick (a side chain: down at each kick hit, back over about a step) */
     TP_COUNT
 };
 #define TB_NMP 8 /* machine parameters per machine */
@@ -124,6 +125,23 @@ enum {
     R_HALL,          /* enum ROOM, PLATE, HALL: the hall's character (density, line lengths, damping, sway) */
     R_PSYNC,         /* enum OFF, 1/64, 1/32T, 1/32, 1/16T, 1/16: the pre-delay in note values (OFF: R_PREDELAY ms) */
     G_MORPH_TO,      /* enum SNAP, SC 1..4: what MORPH glides to (the snapshot or a scene) */
+    /* added in 0.5 (features after the audit 2026-12-07): neutral defaults keep older projects as they sounded */
+    MS_DMIX,         /* 0..1 the master DRIVE's mix with the clean bus (1: all driven, as before; below: parallel) */
+    FX_DUCK,         /* 0..1 the FX delay's return ducked by the kick */
+    K_LAYER,         /* enum OFF, CLICK, NOISE, RIM: a short transient layered onto the kick (dry only) */
+    K_LYR_LVL,       /* 0..1 its level */
+    K_LYR_TUNE,      /* -12..12 st its pitch */
+    G_TRANSPOSE,     /* -12..12 st the bass and synth tracks' sequenced notes (the keys play what they play) */
+    MACRO_RISE,      /* enum OFF, 1, 2, 4, 8 bars: a noise riser while the macro is held, up over that many bars */
+    PI_TAPE_LEN,     /* enum 1/8, 1/4, 1/2: how long TAPE STOP takes to stop (at most ~0.45 s) */
+    PAT_CHAIN,       /* 0/1 the pattern chain plays (each link its pattern for its bars, then the next) */
+    CLK_IN,          /* 0/1 follow MIDI clock (start, stop, continue, song position) */
+    CLK_OUT,         /* 0/1 send MIDI clock, start and stop */
+    /* added in 0.6: the Rumble as machines (RM_HALL is the Rumble as it was) */
+    R_MACH,          /* enum HALL, ROLLER, RESONATOR, DUB TAPE, SMEAR */
+    R_MA,            /* 0..1 the Rumble machine's first control (its name per machine: tb_rumble_mlabel) */
+    R_MB,            /* 0..1 its second */
+    R_TUNE,          /* -12..12 st: ROLLER, RESONATOR (on the kick's PITCH), SMEAR (the grains' pitch) */
     G_END
 };
 #define TB_NGLOBAL (G_END - TB_G0)
@@ -152,6 +170,8 @@ float tb_param_to_knob(int id, float v);
 float tb_param_clamp(int id, float v);
 /* a value as text for the screen: "52 Hz", "REVERB", "-6.0 dB" (buf >= 16) */
 void tb_param_text(int id, float v, char *buf, int machine);
+/* the Rumble machine's name for R_MA (0), R_MB (1), R_TUNE (2) */
+const char *tb_rumble_mlabel(int mach, int which);
 
 /* --------------------------------------------------------------- machines --- */
 enum {
@@ -166,6 +186,11 @@ enum {
     M_IMPULSE, M_RESPAIR, M_FILTVOICE, M_FBSTAB, M_PULSE, M_FMBASS, M_RESBASS, M_CHORD, M_FMHOOK, M_SYNC, M_DRONE,
     /* percussion added in 0.4 (at the end: the ids of the older ones stay) */
     M_MODAL, M_COWBELL,
+    /* added in 0.6 */
+    M_KBOOM, M_KDIST, M_KFM, M_KLOFI, M_KDRIFT,  /* kicks */
+    M_CLAP, M_TOM,                              /* percussion */
+    M_REESE, M_SUBBOOM, M_ACID,                 /* bass */
+    M_HOOVER,                                   /* synth */
     M_COUNT
 };
 /* punch-in targets (PI_*_T) */

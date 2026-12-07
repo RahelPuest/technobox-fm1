@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.4.0, 2026-12-06.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.6.0, 2026-12-07.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -64,7 +64,7 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | Momentanes Fill | gebaut | tb_engine.c (C_FILL) | B (Taste), – (keine Fill-Assertion) |
 | Projektformat (Text, versioniert), Import/Export, ungültige Importe ohne Datenverlust | gebaut, auto | core/tb_project.c | T (Roundtrip, 9 Fehlerfälle), B |
 | Projekt-Wechsel quantisiert auf die nächste Eins, Fahnen laufen weiter | gebaut | tb_engine.c `load_pending` | – (keine eigene Assertion) |
-| Speichern im FM-1-Flash (4 Store-Objekte) | gebaut, auto | firmware/technobox/app.c | H (`store_writes`) |
+| Speichern im FM-1-Flash (bis 16 Store-Objekte, Größe vor dem Schreiben geprüft) | gebaut, auto | firmware/technobox/app.c | H (`store_writes`) |
 | Web: Offline-WAV-Export Takt a–b (gleiche Engine) | gebaut | web/src/app.js `renderWav` | – (manuell) |
 | Web MIDI (optional, Feature Detection): Noten 36/37, Start/Stop | gebaut | web/src/app.js | – (kein MIDI im CI) |
 | Lokales Speichern (localStorage) | gebaut | web/src/app.js | – |
@@ -112,17 +112,54 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | SEQ-Seite: Spurlänge, Reset, Pattern-Wechselverhalten; Step-Werte inkl. Gate und Trig-Bedingung am Gerät | gebaut, auto | app.c `q_turn` | H |
 | FM-1-Emulator mit echtem Panel (fm1-base) | gebaut | `make serve-emu` | Playwright-Screenshot (manuell) |
 
+## Audit 2026-12-07 (Bedienung und Klang)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Limiter mit 1 ms Vorschau und True-Peak-Erkennung (−1 dBFS), Master-Hochpass 20 Hz | gebaut, auto | tb_engine.c | T `test_audit_1207`, G, Messung (Kits ≤ −0,4 dBTP) |
+| GLUE neu (RMS, Make-up nach mittlerer Reduktion), Master-DRIVE eingemessen, beide Drives mit 2× Oversampling; Spur-Effekte vor LEVEL; DJ-Filter mit Resonanz-Ausgleich und gleitenden Koeffizienten | gebaut, auto | tb_engine.c, tb_dsp.h | G, Messung |
+| DC-Blocker in jeder Machine, FB STAB ohne DC in der Schleife; polyBLEP für HATS/RIDE/COWBELL, bandbegrenzter SYNC LEAD, kein Oszillator über Nyquist; RES DRONE/FILT VOICE pegelgleich; Resonatoren enden nach Pegel | gebaut, auto | tb_voice.c | T `test_audit_1207`, Fuzz, Messung |
+| Rumble: FB-Drive verstärkt die Schleife nie, 4 (FREEZE: 8) modulierte Leitungen, SIZE/CHARACTR/Pre-Delay/Filter gleiten, ROOM-DECAY ≤ 2,5 s | gebaut, auto | tb_rumble.c | T `test_audit_1207`, G, Messung |
+| Pattern-Kopie rückgängig (Ziel-Pattern), wartende Szene/Recall zurücknehmbar (nochmal oder Undo) | gebaut, auto | tb_engine.c, app.c | T `test_audit_1207`, H |
+| FM-1-Bedienung: sichere Kopie/Leeren, Speichern mit Größenprüfung, Autosave-Bedingungen, PRESET-Auswahl sichtbar und abbrechbar, einheitliche Ebenen, Beschleunigung, Tempo fein, Lock einzeln löschen, Popup/Meldungen, Kurznamen, LEDs | gebaut, auto | app.c, oled.c, help.h | H |
+| Hörprüfung der Klangänderungen | **offen** | – | gemessen, nicht abgehört |
+| Browser-Build (WASM) und Device-Paket mit diesem Stand | **offen** | release/site, `.fwsc` | braucht Emscripten bzw. Docker; `release/site` hat noch den Klang von 0.4.0 |
+
+## 0.5.0 (2026-12-07)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| MIDI-Clock ein (Tempo, Phase, Start/Continue/Stop, SPP) und aus (F8/FA/FC) | gebaut, auto | tb_engine.c `clock_tick`, app.c `input`/`app_render` | T `test_v05`, H |
+| Pattern-Kette (8 Glieder, 1–64 Takte) | gebaut, auto | tb_engine.c `chain_bar`, app.c `chain_add` | T, H |
+| Motion Recording (8 Spuren × 64 Steps, interpoliert) | gebaut, auto | tb_engine.c `mot_*`, app.c `turn_param` | T, H |
+| Kick-Ducking pro Spur und FX-Delay | gebaut, auto | tb_engine.c | T |
+| Ratchet-Rampen, Bedingungen PRE/NOT PRE, Transpose | gebaut, auto | tb_engine.c `fire`, `cond_ok` | T |
+| Parallel-Drive (D MIX), Kick-Layer, Riser, Tape Stop | gebaut, auto | tb_engine.c | T, H (Tape) |
+| Spur rotieren/umdrehen, mehrstufiges Undo/Redo (10 KB) | gebaut, auto | tb_engine.c `trk_shift`, `uh_*` | T, H |
+| Projekt-Slots 1–4 | gebaut, auto | app.c `slot_switch`, app.h | H (mit Reboot) |
+| CPU-Schutz (ECO 0–2) | gebaut | tb_engine.c, tb_rumble.c, app.c `cpu_guard` | T (Pegel); Lastgrenzen brauchen das Gerät |
+| 0.5.0 auf dem Gerät, im Browser (WASM, `constants.js`) | **offen** | – | nicht geflasht, Site nicht neu gebaut |
+
+## 0.6.0 (2026-12-07)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Kicks BOOM, DISTORTED, FM KICK, LOFI, ANALOG DRIFT | gebaut, auto | core/tb_kick.c | T `test_v06`, H |
+| CLAP, TOM, REESE, SUB BOOM, ACID (Ladder, 2× Oversampling), HOOVER; Pegel auf ihre Gruppe eingemessen | gebaut, auto | core/tb_voice.c | T `test_machines`, `test_v06`, H |
+| Rumble als Machines: HALL, ROLLER, RESONATOR, DUB TAPE, SMEAR (teilen die Puffer, +464 B Engine) | gebaut, auto | core/tb_rumble.c, tb_engine.c | T `test_v06`, G (HALL unverändert), H |
+| EDIT-Ebene mit zweiter Seite (OCT+/−), Rumble-Machine-Wahl auf der Rumble-Spur | gebaut, auto | app.c | H |
+| Hörprüfung der neuen Machines | **offen** | – | gemessen (Pegel, Tonhöhe, Stabilität), nicht abgehört |
+
 ## Offen
 
 | Feature | Hinweis |
 |---|---|
-| Swing | Parameter existiert, Engine ignoriert ihn; keine FM-1-Seite |
-| Shaper-Kurvenpunkte am FM-1 editieren | nur Presets (PRESET auf SHAPER, wirkt auf die laufende Form A/B); Punkte im Browser |
-| Undo, Projekt laden/zurücksetzen am FM-1, Spur löschen | offen (Step löschen geht: Step + REC) |
-| Oversampling der Drive-Stufen | derzeit 1×; Post-LP dunkelt ab |
+| Mehrstufiges Undo | eine Stufe: ein Snapshot belegt 8 KB, im Pool sind nach dem Audit rund 11 KB frei |
 | REPEAT in Stereo, länger als 250 ms | Pufferbudget des FM-1; 1/8 unter 120 BPM wird halbiert |
 | FX-Delay länger als 400 ms | dto.; längere synchrone Zeiten werden halbiert |
-| Pattern-/Recall-Wechsel: Trigs mit negativem Microtiming des ersten Steps kommen noch aus dem alten Pattern | dokumentierte Kante (Scheduling ½ Step voraus) |
+| Pattern-/Recall-Wechsel: Trigs mit negativem Microtiming des ersten Steps kommen noch aus dem alten Pattern bzw. zu spät | dokumentierte Kante (Scheduling ½ Step voraus) |
+| Ratchets mit Velocity-Verlauf | Ratchets spielen mit fester Velocity 0,85 |
+| Master-DRIVE als Parallel-Mix | ein eigener Regler fehlt (Parameter, Seite, Projektformat) |
 | Hörprüfung und Feintuning aller Machines und Effekte | braucht Ohren, nicht Tests; CPU-Last der Effekte auf dem Gerät ungemessen |
 | Release-Artefakte mit Prüfsummen, Update/Rollback am Gerät verifiziert | **HW-offen** |
-| CPU-/RAM-Messung am Gerät, Polyphonie-/Effektbudgets | **HW-offen** (8 Stimmen + Hall + 2 Delays ungemessen) |
+| CPU-/RAM-Messung am Gerät, Polyphonie-/Effektbudgets | **HW-offen** (8 Stimmen + Hall + 2 Delays ungemessen; nativ seit dem Audit ~12 % mehr Rechenzeit) |
