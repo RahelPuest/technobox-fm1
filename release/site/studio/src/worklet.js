@@ -4,6 +4,8 @@
 // quantum here. The page sends commands; this sends state about 30 times a second and dumps on request.
 // No allocation in process(): the views onto WASM memory are made once (the memory never grows).
 
+import { K } from './constants.js';
+
 class TechnoboxProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
@@ -48,7 +50,7 @@ class TechnoboxProcessor extends AudioWorkletProcessor {
       case 'load': {
         const n = this.writeBytes(m.bytes);
         const err = n < 0 ? -1 : x.tb_w_parse(n);
-        if (err === 0) { x.tb_w_cmd(13 /* C_LOAD */, 0, 0, 0); x.tb_w_sync(); }
+        if (err === 0) { x.tb_w_cmd(K.C_LOAD, 0, 0, 0); x.tb_w_sync(); }
         this.port.postMessage({ type: 'loaded', err, id: m.id, name: m.name, pending: x.tb_w_load_pending() });
         break;
       }
@@ -119,8 +121,9 @@ class TechnoboxProcessor extends AudioWorkletProcessor {
     if (!this.x || !out || !out[0]) return true;
     const n = out[0].length;
     this.x.tb_w_render(n);
-    out[0].set(this.L.subarray(0, n));
-    if (out[1]) out[1].set(this.R.subarray(0, n));
+    if (n !== this.qn) { this.qn = n; this.qL = this.L.subarray(0, n); this.qR = this.R.subarray(0, n); } // (views made once)
+    out[0].set(this.qL);
+    if (out[1]) out[1].set(this.qR);
     this.frames += n;
     if (this.frames >= this.stateEvery) { this.frames = 0; this.port.postMessage(this.state()); }
     return true;

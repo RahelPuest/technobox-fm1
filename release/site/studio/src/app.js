@@ -46,6 +46,7 @@ const toKnob = (m, id, v) => X.tb_w_to_knob(m, id, v);
 function say(s, kind) { const m = $('msg'); m.textContent = s; m.className = 'msg ' + (kind || ''); }
 function post(msg) { if (node) node.port.postMessage(msg); }
 function request(msg) {
+  if (!node) return new Promise(() => {}); // (no audio: never answered, nothing kept waiting)
   const id = reqId++;
   return new Promise((res) => { waiters.set(id, res); post({ ...msg, id }); });
 }
@@ -58,6 +59,7 @@ function flushSoon() {
   cmdTimer = requestAnimationFrame(() => {
     cmdTimer = 0;
     const list = cmdBuf; cmdBuf = [];
+    if (!node) return; // (no audio yet: nothing to send, no answer to wait for)
     const id = reqId++;
     waiters.set(id, (d) => { ui.dump = d; render(); });
     post({ type: 'cmd', list, dump: id });
@@ -76,9 +78,12 @@ async function startAudio() {
     node.port.onmessage = (ev) => onWorklet(ev.data);
     node.onprocessorerror = () => say('Audio-Fehler im Worklet: die Engine wurde angehalten. Seite neu laden.', 'err');
     node.connect(ctx.destination);
+    // interrupted (a call, the tab in the background on iOS): the button resumes it
+    ctx.onstatechange = () => { if (!ctx || !node) return; const b = $('audio'), run = ctx.state === 'running'; b.disabled = run; b.textContent = run ? 'Audio an' : 'Audio fortsetzen'; };
     await ctx.resume();
   } catch (e) {
     say('Audio konnte nicht starten: ' + (e && e.message || e), 'err');
+    if (ctx) ctx.close().catch(() => {});
     ctx = null; node = null;
   }
 }
@@ -119,7 +124,12 @@ async function loadKit(path, quiet) {
     if (ok && quiet) say('Audio läuft. Demo-Kit geladen – Leertaste oder Play startet.', 'ok');
   } catch (e) { say(`Kit ${path} nicht ladbar: ${e.message}`, 'err'); }
 }
-async function exportText() { return new TextDecoder().decode((await request({ type: 'export' })).bytes); }
+// the project as text; an empty result (the text buffer too small) is an error, never an empty file or save
+async function exportText() {
+  const b = (await request({ type: 'export' })).bytes;
+  if (!b || !b.length) throw new Error('Projekt zu groß für den Export');
+  return new TextDecoder().decode(b);
+}
 function download(name, blob) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -130,7 +140,7 @@ function download(name, blob) {
 
 // offline WAV: a fresh instance of the same wasm, the current project, bars FROM..TO rendered in 128-frame blocks
 async function renderWav() {
-  const from = Math.max(1, $('wavFrom').value | 0), to = Math.max(from, $('wavTo').value | 0), sr = 48000;
+  const from = Math.min(64, Math.max(1, $('wavFrom').value | 0)), to = Math.min(64, Math.max(from, $('wavTo').value | 0)), sr = 48000;
   const t = await exportText();
   const { instance } = await WebAssembly.instantiate(wasmBytes, {});
   const x = instance.exports;
@@ -382,7 +392,14 @@ function buildPerform() {
     });
     $('pats').appendChild(b);
   }
-  $('patClear').addEventListener('click', () => { cmd(K.C_UNDO_MARK, 0, 0, 0); cmd(K.C_PAT_CLEAR, 0, ui.lastPat || 0, 0); say('Pattern geleert (Undo holt es zurück).', 'ok'); setTimeout(() => request({ type: 'dump' }).then((d) => { ui.dump = d; render(); }), 80); });
+  const clearOp = (id, op, a, b, msg) => $(id).addEventListener('click', () => {
+    cmd(K.C_UNDO_MARK, 0, 0, 0); cmd(op, a(), b(), 0); say(msg(), 'ok'); // (the dump after the commands shows it)
+  });
+  clearOp('patInit', K.C_PAT_INIT, () => 0, () => K.TB_PAT_NOW, () => 'Pattern wie neu (Undo holt es zurück).');
+  clearOp('trkClear', K.C_TRK_CLEAR, () => ui.trk, () => K.TC_STEPS, () => `Spur ${ui.trk + 1} geleert (Undo holt sie zurück).`);
+  clearOp('trkLocks', K.C_TRK_CLEAR, () => ui.trk, () => K.TC_LOCKS, () => `Locks der Spur ${ui.trk + 1} gelöscht.`);
+  clearOp('trkInit', K.C_TRK_INIT, () => ui.trk, () => 0, () => `Klang der Spur ${ui.trk + 1} zurückgesetzt.`);
+  clearOp('patClear', K.C_PAT_CLEAR, () => 0, () => K.TB_PAT_NOW, () => 'Pattern geleert (Undo holt es zurück).');
   $('undo').addEventListener('click', () => { cmd(K.C_UNDO, 0, 0, 0); setTimeout(() => request({ type: 'dump' }).then((d) => { ui.dump = d; render(); }), 80); });
   const k = $('perfKnobs');
   [K.PI_THROW_T, K.PI_BAND_T, K.PI_REPEAT_T, K.PI_REPEAT_DIV, K.PI_SLICE_Q, K.PI_REPEAT_Q, K.PI_REL_Q, K.FILL_SHAPE, K.SN_Q, K.PAT_Q]
@@ -549,13 +566,19 @@ function svgPoint(e) {
   const l = Math.max(0, Math.min(1, 1 - ((e.clientY - r.top) / r.height * SVGH - 8) / (SVGH - 16)));
   return { t, l };
 }
+// the engine sorts the points by time after every field written (stable): the time goes first, then the level and
+// the segment go to where the point landed; the page's copy is sorted the same way. Returns the point's new index.
 function setPoint(i, t, l, seg) {
-  const c = ui.editCurve;
+  const c = ui.editCurve, pts = curvePts();
+  let j = 0;
+  pts.forEach((q, k) => { if (k !== i && (k < i ? q.t <= t : q.t < t)) j++; });
   cmd(K.C_CURVE_PT, c, i | (0 << 8), t);
-  cmd(K.C_CURVE_PT, c, i | (1 << 8), l);
-  if (seg !== undefined) cmd(K.C_CURVE_PT, c, i | (2 << 8), seg);
-  // the engine sorts the points: follow the moved one by its time
-  ui.pendingT = t;
+  cmd(K.C_CURVE_PT, c, j | (1 << 8), l);
+  if (seg !== undefined) cmd(K.C_CURVE_PT, c, j | (2 << 8), seg);
+  const p = i < pts.length ? pts.splice(i, 1)[0] : { t, l, seg: seg || 0 };
+  p.t = t; p.l = l; if (seg !== undefined) p.seg = seg;
+  pts.splice(j, 0, p);
+  return j;
 }
 function bindCurve() {
   const svg = $('curve');
@@ -566,9 +589,7 @@ function bindCurve() {
     if (tgt) { drag = ui.pt = Number(tgt.dataset.i); }
     else if (pts.length < 8) {
       const p = svgPoint(e);
-      const i = pts.length;
-      setPoint(i, p.t, p.l, 0);
-      drag = ui.pt = i;
+      drag = ui.pt = setPoint(pts.length, p.t, p.l, 0);
     }
     drawCurve();
     e.preventDefault();
@@ -576,9 +597,8 @@ function bindCurve() {
   svg.addEventListener('pointermove', (e) => {
     if (drag < 0 || !svg.hasPointerCapture(e.pointerId)) return;
     const p = svgPoint(e);
-    const pts = curvePts();
-    if (pts[drag]) { pts[drag].t = p.t; pts[drag].l = p.l; drawCurve(); }
-    setPoint(drag, p.t, p.l);
+    drag = ui.pt = setPoint(drag, p.t, p.l);
+    drawCurve();
   });
   const up = (e) => { drag = -1; if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId); };
   svg.addEventListener('pointerup', up);
@@ -591,10 +611,10 @@ function bindCurve() {
     if (!p) return;
     const d = e.shiftKey ? 0.05 : 0.01;
     const mv = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, d], ArrowDown: [0, -d] }[e.key];
-    if (mv) { setPoint(ui.pt, Math.max(0, Math.min(1, p.t + mv[0])), Math.max(0, Math.min(1, p.l + mv[1]))); e.preventDefault(); e.stopPropagation(); }
+    if (mv) { ui.pt = setPoint(ui.pt, Math.max(0, Math.min(1, p.t + mv[0])), Math.max(0, Math.min(1, p.l + mv[1]))); drawCurve(); e.preventDefault(); e.stopPropagation(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { deletePoint(); e.preventDefault(); }
   });
-  $('ptSeg').addEventListener('change', () => { const p = curvePts()[ui.pt]; if (p) setPoint(ui.pt, p.t, p.l, Number($('ptSeg').value)); });
+  $('ptSeg').addEventListener('change', () => { const p = curvePts()[ui.pt]; if (p) ui.pt = setPoint(ui.pt, p.t, p.l, Number($('ptSeg').value)); });
   $('ptDel').addEventListener('click', deletePoint);
   $('editA').addEventListener('click', () => { ui.editCurve = 0; ui.pt = -1; drawCurve(); });
   $('editB').addEventListener('click', () => { ui.editCurve = 1; ui.pt = -1; drawCurve(); });
@@ -604,9 +624,16 @@ function deletePoint() {
   const pts = curvePts().slice();
   if (ui.pt < 0 || pts.length <= 1) return;
   pts.splice(ui.pt, 1);
-  pts.forEach((p, i) => setPoint(i, p.t, p.l, p.seg));
+  // the points after it move down one: each still in order, so the engine's sort moves nothing
+  pts.forEach((p, i) => {
+    cmd(K.C_CURVE_PT, ui.editCurve, i | (0 << 8), p.t);
+    cmd(K.C_CURVE_PT, ui.editCurve, i | (1 << 8), p.l);
+    cmd(K.C_CURVE_PT, ui.editCurve, i | (2 << 8), p.seg);
+  });
   cmd(K.C_CURVE_N, ui.editCurve, pts.length, 0);
+  curvePts().splice(ui.pt, 1);
   ui.pt = -1;
+  drawCurve();
 }
 
 // ------------------------------------------------------------------------------------------ render --
@@ -745,6 +772,8 @@ function status() {
   ui.lastPat = s.pat;
   if (ui.wasRecall && !s.recallPend) request({ type: 'dump' }).then((d) => { ui.dump = d; render(); });
   ui.wasRecall = s.recallPend;
+  if (ui.wasLoad && !s.loadPend) request({ type: 'dump' }).then((d) => { ui.dump = d; render(); }); // a load landed on the one
+  ui.wasLoad = s.loadPend;
   $('pending').textContent = p.length ? 'wartet: ' + p.join(' · ') : 'keine wartenden Aktionen';
   [...$('tracklist').querySelectorAll('.trk')].forEach((row, t) => {
     row.querySelector('.pend').textContent = s.pend[t] ? '⏱' : '';
@@ -831,17 +860,20 @@ function wire() {
     if (ui.st && ui.st.playing && !confirm('Das laufende Projekt durch dieses Kit ersetzen? (Ungespeicherte Änderungen gehen verloren.)')) return;
     loadKit($('kit').value);
   });
-  $('export').addEventListener('click', async () => download('technobox-projekt.tbx', new Blob([await exportText()], { type: 'text/plain' })));
+  $('export').addEventListener('click', async () => {
+    try { download('technobox-projekt.tbx', new Blob([await exportText()], { type: 'text/plain' })); }
+    catch (e) { say('Export fehlgeschlagen: ' + e.message + '.', 'err'); }
+  });
   $('import').addEventListener('change', async () => {
     const f = $('import').files[0];
     if (!f) return;
-    if (f.size > 250000) { say(`${f.name}: zu groß (${f.size} B). Nichts geändert.`, 'err'); return; }
+    if (f.size > 1048575) { say(`${f.name}: zu groß (${f.size} B). Nichts geändert.`, 'err'); $('import').value = ''; return; }
     await loadText(await f.text(), f.name);
     $('import').value = '';
   });
   $('save').addEventListener('click', async () => {
     try { localStorage.setItem(LS_KEY, await exportText()); say('Im Browser gespeichert.', 'ok'); }
-    catch (e) { say('Speichern im Browser nicht möglich (' + e.message + '). Bitte Export nutzen.', 'warn'); }
+    catch (e) { say('Speichern im Browser nicht möglich (' + e.message + '). Nichts überschrieben.', 'warn'); }
   });
   $('restore').addEventListener('click', async () => {
     let t = null;
@@ -878,9 +910,10 @@ function wire() {
     }
   });
   document.addEventListener('keyup', (e) => {
-    if (e.key === 'f' || e.key === 'F') fillOn(false);
-    if (e.key >= '1' && e.key <= '6') { punch(Number(e.key) - 1, false); punchKeys(); }
-    if (e.key === 'm' || e.key === 'M') { ui.macro = false; cmd(K.C_MACRO, 0, 0, 0); }
+    // only what a key holds lets go (typing digits into a field sends nothing)
+    if ((e.key === 'f' || e.key === 'F') && ui.fill) fillOn(false);
+    if (e.key >= '1' && e.key <= '6' && held.has(Number(e.key) - 1)) { punch(Number(e.key) - 1, false); punchKeys(); }
+    if ((e.key === 'm' || e.key === 'M') && ui.macro) { ui.macro = false; cmd(K.C_MACRO, 0, 0, 0); }
   });
   // focus lost: momentary actions are released
   window.addEventListener('blur', () => { fillOn(false); releaseAll(); });

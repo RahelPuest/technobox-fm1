@@ -186,6 +186,6 @@ export const K = {
   M_HATS: 10,
   TF_RESET_ON_SWITCH: 1,
 };
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 export const SHAPER_PRESETS = ['DUCK', 'SWELL', 'DOUBLE', 'GATE', 'GAPS', 'SLICE', 'FLAT'];
 export const RUMBLE_PRESETS = ['DARK HALL', 'WAREHOUSE', 'DUB', 'GRIND', 'ROLLER', 'TIGHT'];

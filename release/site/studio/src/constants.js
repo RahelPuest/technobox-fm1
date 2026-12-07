@@ -146,6 +146,12 @@ export const K = {
   C_UNDO_MARK: 31,
   C_UNDO: 32,
   C_PAT_CLEAR: 33,
+  C_TRK_CLEAR: 46,
+  C_TRK_INIT: 47,
+  C_PAT_INIT: 48,
+  TC_STEPS: 0,
+  TC_LOCKS: 1,
+  TB_PAT_NOW: 255,
   MUTE_Q: 134,
   C_SCENE_STORE: 34,
   C_SCENE_RECALL: 35,
@@ -180,6 +186,6 @@ export const K = {
   M_HATS: 10,
   TF_RESET_ON_SWITCH: 1,
 };
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 export const SHAPER_PRESETS = ['DUCK', 'SWELL', 'DOUBLE', 'GATE', 'GAPS', 'SLICE', 'FLAT'];
 export const RUMBLE_PRESETS = ['DARK HALL', 'WAREHOUSE', 'DUB', 'GRIND', 'ROLLER', 'TIGHT'];
