@@ -81,7 +81,7 @@ class TechnoboxProcessor extends AudioWorkletProcessor {
         for (let k = 0; k < 4; k++) { const id = x.tb_w_lock_id(t, s, k); if (id !== 255) locks.push({ id, v: x.tb_w_lock_v(t, s, k) }); }
         steps.push({ trig: x.tb_w_step(t, s, 0), acc: x.tb_w_step(t, s, 1), slide: x.tb_w_step(t, s, 2), note: x.tb_w_step(t, s, 3),
           gate: x.tb_w_step(t, s, 4), micro: x.tb_w_step(t, s, 5), rat: x.tb_w_step(t, s, 6), cond: x.tb_w_step(t, s, 7),
-          condN: x.tb_w_step(t, s, 8), condK: x.tb_w_step(t, s, 9), locks });
+          condN: x.tb_w_step(t, s, 8), condK: x.tb_w_step(t, s, 9), ltrig: x.tb_w_step(t, s, K.SFLD_LOCKTRIG), locks });
       }
       tracks.push({ machine: x.tb_w_machine(t), len, reset: x.tb_w_reset_bars(t), flags: x.tb_w_trk_flags(t), p, steps, mute: x.tb_w_mute(t) });
     }
