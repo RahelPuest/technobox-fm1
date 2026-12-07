@@ -4,9 +4,9 @@ export const K = {
   TP_PAN: 1,
   TP_SEND: 2,
   TP_M0: 3,
-  TP_COUNT: 15,
+  TP_COUNT: 16,
   TB_G0: 64,
-  G_END: 145,
+  G_END: 160,
   G_TEMPO: 64,
   G_SWING: 65,
   G_MASTER: 66,
@@ -161,7 +161,7 @@ export const K = {
   PI_BAND: 3,
   PI_REPEAT: 4,
   PI_FREEZE: 5,
-  PI_N: 6,
+  PI_N: 7,
   LG_LOAD: 3,
   LG_PLAY: 4,
   LG_STOP: 5,
@@ -180,6 +180,6 @@ export const K = {
   M_HATS: 10,
   TF_RESET_ON_SWITCH: 1,
 };
-export const VERSION = '0.4.0';
+export const VERSION = '0.6.0';
 export const SHAPER_PRESETS = ['DUCK', 'SWELL', 'DOUBLE', 'GATE', 'GAPS', 'SLICE', 'FLAT'];
 export const RUMBLE_PRESETS = ['DARK HALL', 'WAREHOUSE', 'DUB', 'GRIND', 'ROLLER', 'TIGHT'];
