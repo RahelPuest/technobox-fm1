@@ -127,6 +127,7 @@ test('machines on tracks 3..8, punch-ins by mouse and keyboard, focus loss relea
   expect(lv.rms).toBeGreaterThan(0.02);
   // CUT held by the mouse
   const cut = page.locator('#punches button').first();
+  await cut.scrollIntoViewIfNeeded(); // (the mouse works in viewport coordinates)
   const box = await cut.boundingBox();
   await page.mouse.move(box.x + 10, box.y + 10);
   await page.mouse.down();
