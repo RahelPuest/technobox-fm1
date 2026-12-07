@@ -176,7 +176,7 @@ expect perf 0
 release FX
 wait 50
 expect perf 0
-expect page 7
+expect page 8
 # SEL + FX latches PERFORM; FX ends it
 press SEL
 tap FX
@@ -223,12 +223,12 @@ tapkey b2
 release ARP
 wait 2200
 expect mute2 0
-expect page 7
+expect page 8
 # a short tap on ARP: the LIVE page, never the layer
 tap ARP
 wait 50
 expect layer 0
-expect page 11
+expect page 12
 # PRESET on LIVE chooses a pattern, OCT+ switches to it (no switch on a stray detent)
 turn PRESET 1
 wait 50
@@ -266,6 +266,11 @@ tapkey w15
 release SEQ
 wait 50
 expect len 16
+# (that SEQ press stepped to the page's second row: EUCLID, ROTATE, MUTATE; a tap: the first again)
+expect row 1
+tap SEQ
+wait 50
+expect row 0
 key w5 down
 wait 30
 turn K3 2
@@ -349,7 +354,7 @@ tap ENV
 wait 50
 expect page 5
 expect row 1
-# EDIT again and again: SOUND rows 1/2, 2/2, then TRACK FX (filter, reso, drive, crush / level, pan, send)
+# EDIT again and again: SOUND rows 1..3, then TRACK FX (filter, reso, drive, crush / level, pan, send / the LFO)
 tap EDIT
 wait 50
 expect page 2
@@ -358,6 +363,9 @@ tap EDIT
 wait 50
 expect row 1
 shot sound2.png
+tap EDIT
+wait 50
+expect row 2
 tap EDIT
 wait 50
 expect page 3
@@ -372,7 +380,8 @@ tap EDIT
 release SEL
 wait 50
 expect page 2
-expect row 1
+expect row 2
+tap EDIT
 tap EDIT
 tap EDIT
 tap EDIT
@@ -386,7 +395,7 @@ tap FX
 wait 50
 tap FX
 wait 50
-expect page 8
+expect page 9
 turn K2 10
 turn K3 5
 wait 200
@@ -394,7 +403,7 @@ shot master.png
 expect nan 0
 tap LFO
 wait 50
-expect page 6
+expect page 7
 wait 2700
 shot shaper.png
 tap HOME
@@ -611,7 +620,7 @@ expect rlp 600
 tap GLO
 wait 50
 expect layer 0
-expect page 12
+expect page 13
 # ARP held + K1: MORPH towards the snapshot
 press ARP
 turn K1 20
@@ -1002,7 +1011,7 @@ wait 350
 press REC
 turn PRESET -1
 wait 50
-expect clr_op 5
+expect clr_op 7
 wait 1200
 expect steps_on >0
 wait 1000
@@ -1017,6 +1026,67 @@ release SEL
 wait 200
 expect init_undo 0
 expect steps_on >0
+# 0.7, the SEQ page: SPEED (K4), then the second row: EUCLID (K1) in one gesture, one undo
+turn SELECT 3
+wait 50
+expect track 6
+expect machine 15
+tap SEQ
+wait 50
+expect page 1
+expect row 0
+turn K4 1
+wait 100
+expect speed 2
+turn K4 -1
+wait 100
+expect speed 0
+tap SEQ
+wait 50
+expect row 1
+turn K1 -64
+wait 100
+expect steps_on 0
+turn K1 5
+wait 100
+expect steps_on 5
+shot euclid.png
+press SEL
+tap HOME
+release SEL
+wait 100
+expect steps_on >0
+# COPY TRACK (T7) and PASTE TRACK onto T6: its machine with it
+press ARP
+wait 350
+press REC
+turn PRESET 5
+wait 50
+expect clr_op 5
+wait 1100
+release REC
+release ARP
+wait 100
+expect clip >0
+turn SELECT -1
+wait 50
+expect track 5
+press ARP
+wait 350
+press REC
+turn PRESET 6
+wait 50
+expect clr_op 6
+wait 1100
+release REC
+release ARP
+wait 100
+expect machine 15
+press SEL
+tap HOME
+release SEL
+wait 100
+expect machine <15
 tap PLAY
 wait 1500
 expect nan 0

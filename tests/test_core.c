@@ -2238,6 +2238,184 @@ static void test_v06(void)
 }
 
 /* CLEAR TRACK / CLEAR LOCKS / INIT SOUND / INIT PATTERN: what each touches, and undo brings it back */
+
+/* 0.7: Euclid, track speed, lock trigs, track copy, mutate, the track LFO, ACCENT depth, the Rumble machines' own */
+static void test_seq07(void)
+{
+    static char b1[65536], b2[65536];
+    uint32_t t, t0, n1, n2;
+    int s, r, i, n, ok;
+    float v, a, b;
+    const tb_track_t *t3 = &E.prj.pat[0].trk[3];
+    /* Euclid: 5 over 16, then turned by 2 */
+    fresh();
+    tb_cmd(&E, C_EUCLID, 3, 5, 0);
+    run(0.01f, 0);
+    for (i = n = 0; i < 16; i++)
+        n += (t3->st[i].flags & SF_TRIG) != 0;
+    CHECK(n == 5 && (t3->st[0].flags & SF_TRIG), "EUCLID 5/16: 5 trigs, the first on 1 (%d)", n);
+    tb_cmd(&E, C_EUCLID, 3, 5 | 2 << 8, 0);
+    run(0.01f, 0);
+    for (i = n = 0; i < 16; i++)
+        n += (t3->st[i].flags & SF_TRIG) != 0;
+    CHECK(n == 5 && !(t3->st[0].flags & SF_TRIG) && (t3->st[2].flags & SF_TRIG), "EUCLID turned by 2: the first on 3");
+    tb_cmd(&E, C_EUCLID, 3, 0, 0);
+    run(0.01f, 0);
+    for (i = n = 0; i < 16; i++)
+        n += (t3->st[i].flags & SF_TRIG) != 0;
+    CHECK(n == 0, "EUCLID 0: no trigs");
+
+    /* the speed: 2x, 3/2x, 1/2x against the song's sixteenths (6000 samples at 120 BPM) */
+    {
+        static const uint8_t SP[3] = {SPD_2X, SPD_3_2X, SPD_1_2X};
+        static const uint32_t DT[3] = {3000, 4000, 12000};
+        int k;
+        for (k = 0; k < 3; k++) {
+            fresh();
+            tb_set_param(&E, -1, G_TEMPO, 120);
+            tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+            tb_set_step(&E, TRK_KICK, 1, SFLD_TRIG, 1);
+            tb_set_step(&E, TRK_KICK, 2, SFLD_TRIG, 1);
+            tb_cmd(&E, C_TRK_FLAGS, TRK_KICK, (uint16_t)(SP[k] << TF_SPEED_SHIFT), 0);
+            run(0.01f, 0);
+            E.nlog = 0;
+            tb_cmd(&E, C_PLAY, 0, 0, 0);
+            run(1.0f, 0);
+            ok = log_find(EV_TRIG, TRK_KICK, 0, &t0, &s, &r) && s == 0 && log_find(EV_TRIG, TRK_KICK, 1, &t, &s, &r) && s == 1;
+            CHECK(ok && t - t0 == DT[k], "speed %d: step 2 %u samples after step 1 (want %u)", SP[k], t - t0, DT[k]);
+            ok = log_find(EV_TRIG, TRK_KICK, 2, &t, &s, &r) && s == 2;
+            CHECK(ok && t - t0 == 2 * DT[k], "speed %d: step 3 at %u (want %u)", SP[k], t - t0, 2 * DT[k]);
+        }
+        /* written and read back */
+        n1 = tb_project_write(&E.prj, b1, sizeof b1);
+        CHECK(strstr(b1, " x1/2\n") != 0, "the speed is written (x1/2)");
+        CHECK(tb_project_parse(&E, b1, n1) == 0 && tb_track_speed(E.prj.pat[0].trk[0].flags) == SPD_1_2X, "and read back");
+    }
+
+    /* a lock trig: its locks act, nothing sounds */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 3, M_RIM, 0);
+    tb_set_step(&E, 3, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 3, 4, SFLD_LOCKTRIG, 1);
+    tb_cmd(&E, C_LOCK, 3, (uint16_t)(4 | TP_LEVEL << 6), 0.2f);
+    run(0.01f, 0);
+    E.nlog = 0;
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.6f, 0);
+    CHECK(log_find(EV_TRIG, 3, 0, &t, &s, &r) && s == 0 && !log_find(EV_TRIG, 3, 1, &t, &s, &r),
+          "lock trig: no hit on its step");
+    CHECK(tb_eff(&E, 3, TP_LEVEL) == 0.2f, "lock trig: its LEVEL lock acts (%g)", tb_eff(&E, 3, TP_LEVEL));
+    n1 = tb_project_write(&E.prj, b1, sizeof b1);
+    CHECK(strstr(b1, "st 3 4 lt") != 0 && tb_project_parse(&E, b1, n1) == 0 &&
+              (E.prj.pat[0].trk[3].st[4].flags & SF_LOCKTRIG), "lock trig written and read back");
+
+    /* track copy: track 3 (machine, sound, steps, locks) onto track 5; onto the kick only the steps */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 3, M_RIM, 0);
+    for (i = 0; i < 16; i += 4) {
+        tb_set_step(&E, 3, i, SFLD_TRIG, 1);
+        tb_cmd(&E, C_LOCK, 3, (uint16_t)(i | TP_M0 << 6), 0.3f);
+    }
+    tb_set_step(&E, 6, 2, SFLD_TRIG, 1);
+    tb_cmd(&E, C_LOCK, 6, (uint16_t)(2 | TP_M0 << 6), 0.5f);
+    tb_set_param(&E, 3, TP_DRV, 0.4f);
+    run(0.01f, 0);
+    n = E.prj.nlock;
+    tb_cmd(&E, C_UNDO_MARK, 0, 0, 0);
+    tb_cmd(&E, C_TRK_PASTE, 5, 0 << 3 | 3, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.pat[0].trk[5].machine == M_RIM && E.prj.pat[0].trk[5].p[TP_DRV] == 0.4f && (E.prj.pat[0].trk[5].st[8].flags & SF_TRIG) &&
+              tb_lock_get(&E.prj, 0, 5, 8, TP_M0, &v) && tb_lock_get(&E.prj, 0, 3, 8, TP_M0, &a) && v == a && E.prj.nlock == n + 4 && tb_lock_get(&E.prj, 0, 6, 2, TP_M0, &v),
+          "PASTE: machine, sound, steps and locks; the next track's lock stays (%d -> %d; m %d drv %g st %d v %g)", n, E.prj.nlock,
+          E.prj.pat[0].trk[5].machine, E.prj.pat[0].trk[5].p[TP_DRV], E.prj.pat[0].trk[5].st[8].flags, v);
+    tb_cmd(&E, C_TRK_PASTE, TRK_KICK, 0 << 3 | 3, 0);
+    run(0.01f, 0);
+    CHECK((E.prj.pat[0].trk[0].st[4].flags & SF_TRIG) && E.prj.pat[0].trk[0].machine == tb_default_machine(0) &&
+              !tb_lock_get(&E.prj, 0, 0, 4, TP_M0, &v), "PASTE onto the kick: its steps only");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.pat[0].trk[5].machine != M_RIM && E.prj.nlock == n && !(E.prj.pat[0].trk[0].st[4].flags & SF_TRIG), "PASTE undone");
+
+    /* mutate: something changes, undo takes it back */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 3, M_ACID, 0);
+    tb_cmd(&E, C_EUCLID, 3, 8, 0);
+    run(0.01f, 0);
+    n1 = tb_project_write(&E.prj, b1, sizeof b1);
+    tb_cmd(&E, C_UNDO_MARK, 0, 0, 0);
+    tb_cmd(&E, C_MUTATE, 3, 100, 0);
+    run(0.01f, 0);
+    n2 = tb_project_write(&E.prj, b2, sizeof b2);
+    CHECK(n1 != n2 || memcmp(b1, b2, n1) != 0, "MUTATE changes the track");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    n2 = tb_project_write(&E.prj, b2, sizeof b2);
+    CHECK(n1 == n2 && memcmp(b1, b2, n1) == 0, "MUTATE undone");
+
+    /* the track LFO: a square on PAN at a sixteenth: one side, then the other */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, 3, TP_LFO_DEST, TP_PAN);
+    tb_set_param(&E, 3, TP_LFO_SHAPE, 4);
+    tb_set_param(&E, 3, TP_LFO_RATE, 0);
+    run(0.01f, 0);
+    a = tb_eff(&E, 3, TP_PAN);
+    tb_set_param(&E, 3, TP_LFO_DEPTH, 0.25f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.02f, 0); /* (960 samples into the first sixteenth: the square's first half) */
+    a = tb_eff(&E, 3, TP_PAN);
+    run(0.0625f, 0);
+    b = tb_eff(&E, 3, TP_PAN);
+    CHECK(a > 0.4f && b < -0.4f, "LFO square on PAN: %g then %g", a, b);
+    tb_set_param(&E, 3, TP_LFO_DEPTH, 0.0f);
+    run(0.01f, 0);
+    CHECK(tb_eff(&E, 3, TP_PAN) == 0.0f && E.lfo_v[3] == 0.0f, "LFO depth 0: off");
+    tb_set_param(&E, 3, TP_LFO_DEPTH, -0.5f);
+    tb_set_param(&E, 3, TP_ACC, 0.25f);
+    tb_set_param(&E, -1, R_RO_SUB, 0.7f);
+    run(0.01f, 0);
+    n1 = tb_project_write(&E.prj, b1, sizeof b1);
+    CHECK(tb_project_parse(&E, b1, n1) == 0 && E.prj.pat[0].trk[3].p[TP_LFO_DEPTH] == -0.5f && E.prj.pat[0].trk[3].p[TP_LFO_SHAPE] == 4.0f &&
+              E.prj.pat[0].trk[3].p[TP_ACC] == 0.25f && E.prj.g[R_RO_SUB - TB_G0] == 0.7f, "LFO, ACCENT, SUB written and read back");
+
+    /* ACCENT 0: an accented kick sounds as a plain one */
+    for (i = 0; i < 2; i++) {
+        fresh();
+        tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+        tb_set_step(&E, TRK_KICK, 0, SFLD_ACCENT, i);
+        tb_set_param(&E, TRK_KICK, TP_ACC, 0.0f);
+        tb_set_param(&E, -1, R_MACH, RM_ROLLER);
+        tb_cmd(&E, C_PLAY, 0, 0, 0);
+        if (i == 0)
+            a = run(0.5f, 0);
+        else
+            b = run(0.5f, 0);
+    }
+    CHECK(a == b && a > 0.0f, "ACCENT 0: accented and plain the same (%g, %g)", a, b);
+
+    /* the Rumble machines' own: ROLLER's SUB and RESONATOR's DETUNE change the sound; SMEAR backwards stays bounded */
+    {
+        static const int RM[3] = {RM_ROLLER, RM_RESON, RM_SMEAR};
+        static const int ID[3] = {R_RO_SUB, R_RS_DETUNE, R_SM_REV};
+        int k;
+        float pk;
+        for (k = 0; k < 3; k++) {
+            for (i = 0; i < 2; i++) {
+                fresh();
+                kick_steps((const int[]){0, 4, 8, 12}, 4);
+                tb_set_param(&E, -1, R_MACH, RM[k]);
+                tb_set_param(&E, -1, ID[k], i ? 1.0f : 0.0f);
+                tb_cmd(&E, C_PLAY, 0, 0, 0);
+                if (i == 0)
+                    a = run(2.0f, &pk);
+                else
+                    b = run(2.0f, &pk);
+            }
+            CHECK(a != b && E.nan_count == 0 && pk <= 1.0f, "Rumble machine %d: its own control is heard (%g vs %g)", RM[k], a, b);
+        }
+    }
+}
+
 static void test_clear_init(void)
 {
     const tb_track_t *t3, *t4;
@@ -2381,6 +2559,7 @@ int main(int argc, char **argv)
     test_v05();
     test_v06();
     test_clear_init();
+    test_seq07();
     test_audit2();
     {
         int i;

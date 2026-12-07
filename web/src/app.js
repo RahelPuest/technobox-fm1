@@ -245,6 +245,25 @@ function choice(parent, id, label) {
   return l;
 }
 
+// a select for a track's enum parameter (the LFO's): its base value
+function trackChoice(parent, t, id, label) {
+  const l = document.createElement('label');
+  l.className = 'choice';
+  l.textContent = label + ' ';
+  const s = document.createElement('select');
+  P[id].choices.forEach((c, i) => { const o = document.createElement('option'); o.value = i; o.textContent = c; s.appendChild(o); });
+  s.addEventListener('change', () => setParam(t, id, Number(s.value)));
+  l.appendChild(s);
+  parent.appendChild(l);
+  l.draw = () => {
+    const d = tr(t);
+    if (id === K.TP_LFO_DEST && d && d.machine) /* P1..P8 by the machine's names */
+      [...s.options].forEach((o, i) => { if (i >= 3 && i <= 10) o.textContent = machines[d.machine].labels[i - 3]; });
+    s.value = String(Math.round(d ? d.p[id] : P[id].def));
+  };
+  return l;
+}
+
 // --------------------------------------------------------------------------------- the page model --
 const g = (id) => ui.dump ? ui.dump.g[id - K.TB_G0] : P[id].def;
 const tr = (t) => ui.dump ? ui.dump.tracks[t] : null;
@@ -329,6 +348,12 @@ function buildMachine() {
     drawers.push(trackKnob(k, t, K.TP_RES, 'RESO'));
     drawers.push(trackKnob(k, t, K.TP_DRV, 'DRIVE'));
     drawers.push(trackKnob(k, t, K.TP_CRUSH, 'CRUSH'));
+    drawers.push(trackKnob(k, t, K.TP_ACC, 'ACCENT'));
+    // the track's LFO: in note values, on the song's steps
+    drawers.push(trackChoice(k, t, K.TP_LFO_RATE, 'LFO RATE'));
+    drawers.push(trackChoice(k, t, K.TP_LFO_SHAPE, 'LFO WAVE'));
+    drawers.push(trackKnob(k, t, K.TP_LFO_DEPTH, 'LFO DEPTH'));
+    drawers.push(trackChoice(k, t, K.TP_LFO_DEST, 'LFO ZIEL'));
   } else {
     $('machineRow').hidden = true;
     $('machTitle').textContent = 'RUMBLE-SPUR';
@@ -440,6 +465,8 @@ function releaseAll() {
 
 // the Rumble as on the FM-1: one page of eight, SPACE for the room and the repeats; the rest behind EXPERT
 const RTABS = {
+  MACHINE: [['c', K.R_MACH], ['k', K.R_MA], ['k', K.R_MB], ['k', K.R_TUNE], ['k', K.R_RO_WAVE], ['k', K.R_RO_SUB], ['k', K.R_RS_DETUNE],
+    ['k', K.R_TP_FLUT], ['k', K.R_SM_REV]],
   SPACE: [['c', K.R_ROUTE], ['c', K.R_DSYNC], ['k', K.R_FB], ['k', K.R_WIDTH], ['k', K.R_HP], ['k', K.R_RES], ['k', K.R_GHOST],
     ['k', K.R_IN_DRIVE], ['c', K.R_HALL], ['c', K.R_PSYNC], ['k', K.R_PREDELAY], ['k', K.R_DAMP]],
   EXPERT: [['c', K.R_TAP], ['c', K.R_TAP_POST], ['k', K.R_DTIME], ['k', K.R_FBLP], ['c', K.R_IN_TYPE],
@@ -473,6 +500,17 @@ function buildDetail() {
   d.innerHTML = '';
   [...$('rtabs').children].forEach((b) => b.setAttribute('aria-selected', String(b.textContent === ui.rtab)));
   const list = RTABS[ui.rtab];
+  if (ui.rtab === 'MACHINE') { // the machine's own: its names for A, B, TUNE; what it does not use hidden
+    const m = Math.round(g(K.R_MACH));
+    const own = { [K.R_RO_WAVE]: 1, [K.R_RO_SUB]: 1, [K.R_RS_DETUNE]: 2, [K.R_TP_FLUT]: 3, [K.R_SM_REV]: 4 };
+    const ab = [K.R_MA, K.R_MB, K.R_TUNE];
+    d.drawers = list.filter(([, id]) => (id in own ? own[id] === m : !ab.includes(id) || xs(X.tb_w_rmlabel(m, ab.indexOf(id))) !== '-'))
+      .map(([kind, id]) => (kind === 'c' ? choice(d, id, P[id].label)
+        : globalKnob(d, id, ab.includes(id) ? xs(X.tb_w_rmlabel(m, ab.indexOf(id))) : P[id].label)));
+    d.mach = m;
+    d.drawers.forEach((x) => x.draw());
+    return;
+  }
   d.drawers = list.map(([kind, id]) => (kind === 'c' ? choice(d, id, P[id].label) : globalKnob(d, id)));
   d.drawers.forEach((x) => x.draw());
 }
@@ -650,6 +688,7 @@ function render() {
   $('len').value = d.len;
   $('reset').value = d.reset;
   $('pswitch').checked = !!(d.flags & K.TF_RESET_ON_SWITCH);
+  $('tspeed').value = String((d.flags & K.TF_SPEED) >> K.TF_SPEED_SHIFT);
   if (ui.trk !== 1) {
     if ($('machine').value !== String(d.machine) || ui.builtFor !== `${ui.trk}:${d.machine}`) { ui.builtFor = `${ui.trk}:${d.machine}`; buildMachine(); }
     $('machine').value = String(d.machine);
@@ -701,12 +740,13 @@ function render() {
     $('sNoteV').textContent = noteName(st.note) + (d.machine === K.M_HATS ? (st.note === 46 ? ' (offen)' : ' (geschlossen, 46 = offen)') : '');
     $('sGate').value = st.gate;
     $('sSlide').checked = !!st.slide;
+    $('sLtrig').checked = !!st.ltrig;
     const ll = $('lockList');
     ll.innerHTML = st.locks.length ? '' : '<span class="hint">keine Locks – im Lock-Modus einen Regler bewegen (max. 4)</span>';
     st.locks.forEach((l) => {
       const c = document.createElement('span');
       c.className = 'lockchip';
-      c.textContent = `${P[l.id] ? (l.id >= K.TP_M0 && l.id < K.TP_COUNT ? machines[d.machine].labels[l.id - K.TP_M0] : P[l.id].label) : l.id}: ${text(l.id, l.v, d.machine)} `;
+      c.textContent = `${P[l.id] ? (l.id >= K.TP_M0 && l.id <= K.TP_M0 + 7 ? machines[d.machine].labels[l.id - K.TP_M0] : P[l.id].label) : l.id}: ${text(l.id, l.v, d.machine)} `;
       const x = document.createElement('button');
       x.textContent = '✕';
       x.setAttribute('aria-label', 'Lock entfernen');
@@ -719,6 +759,7 @@ function render() {
   pDrawers.forEach((k) => k.draw());
   rDrawers.forEach((k) => k.draw());
   shDrawers.forEach((k) => k.draw());
+  if (ui.rtab === 'MACHINE' && $('rumbleDetail').mach !== Math.round(g(K.R_MACH))) buildDetail(); // another machine: its controls
   ($('rumbleDetail').drawers || []).forEach((k) => k.draw());
   // rumble toggles
   const tg = (id, on) => $(id).setAttribute('aria-pressed', String(!!on));
@@ -852,7 +893,23 @@ function wire() {
   $('sNote').addEventListener('change', () => sf(K.SFLD_NOTE, Number($('sNote').value)));
   $('sGate').addEventListener('change', () => sf(K.SFLD_GATE, Number($('sGate').value)));
   $('sSlide').addEventListener('change', () => sf(K.SFLD_SLIDE, $('sSlide').checked ? 1 : 0));
-  $('pswitch').addEventListener('change', () => cmd(K.C_TRK_FLAGS, ui.trk, $('pswitch').checked ? K.TF_RESET_ON_SWITCH : 0, 0));
+  const trkFlags = () => ($('pswitch').checked ? K.TF_RESET_ON_SWITCH : 0) | (Number($('tspeed').value) << K.TF_SPEED_SHIFT);
+  $('pswitch').addEventListener('change', () => cmd(K.C_TRK_FLAGS, ui.trk, trkFlags(), 0));
+  $('tspeed').addEventListener('change', () => cmd(K.C_TRK_FLAGS, ui.trk, trkFlags(), 0));
+  $('sLtrig').addEventListener('change', () => sf(K.SFLD_LOCKTRIG, $('sLtrig').checked ? 1 : 0));
+  $('euGo').addEventListener('click', () => {
+    cmd(K.C_UNDO_MARK, 0, 0, 0);
+    cmd(K.C_EUCLID, ui.trk, (Number($('euK').value) & 255) | ((Number($('euR').value) & 63) << 8), 0);
+    say(`Euclid ${$('euK').value} auf Spur ${ui.trk + 1}.`, 'ok');
+  });
+  $('mutate').addEventListener('click', () => { cmd(K.C_UNDO_MARK, 0, 0, 0); cmd(K.C_MUTATE, ui.trk, 30, 0); say(`Spur ${ui.trk + 1} variiert (Undo holt sie zurück).`, 'ok'); });
+  $('trkCopy').addEventListener('click', () => { ui.clip = { pat: ui.st ? ui.st.pat : 0, trk: ui.trk }; say(`Spur ${ui.trk + 1} gemerkt.`, 'ok'); });
+  $('trkPaste').addEventListener('click', () => {
+    if (!ui.clip) { say('Erst eine Spur kopieren.', 'err'); return; }
+    cmd(K.C_UNDO_MARK, 0, 0, 0);
+    cmd(K.C_TRK_PASTE, ui.trk, (ui.clip.pat << 3) | ui.clip.trk, 0);
+    say(`Spur ${ui.clip.trk + 1} auf Spur ${ui.trk + 1} eingefügt (Undo holt sie zurück).`, 'ok');
+  });
   $('sClose').addEventListener('click', () => { ui.step = -1; $('lockMode').checked = false; render(); });
   $('lockMode').addEventListener('change', render);
   $('kit').addEventListener('change', () => {

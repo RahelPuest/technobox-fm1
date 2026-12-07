@@ -21,6 +21,7 @@ typedef struct {
     /* the note */
     float hz, hz_target, glide_c; /* pitch now / target, the glide coefficient */
     float vel, acc;
+    float accd;                   /* the track's ACCENT depth (1: an accent as it always was) */
     float life;                   /* LIFE (set by the engine): a few cents of pitch variation per hit */
     float kgain;                  /* the key-follow level trim of the note playing */
     uint8_t on, gate, open;       /* sounding, gate held, NOISE HATS open */

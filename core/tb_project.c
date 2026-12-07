@@ -8,11 +8,12 @@
  *   pat 0                             the pattern the following trk / tp / st lines belong to
  *   cur 0                             the pattern that plays
  *   mute 2 1
- *   trk 0 k909 16 0 [r]               track, machine, length, reset after N bars (0 = free); r: a pattern switch
- *                                     restarts the track (else its phase runs on)
+ *   trk 0 k909 16 0 [r] [x2]          track, machine, length, reset after N bars (0 = free); r: a pattern switch
+ *                                     restarts the track (else its phase runs on); x2, x3/2, x3/4, x1/2, x1/4: its
+ *                                     speed against the song's sixteenths
  *   tp 0 m0 48                        a track parameter
  *   st 0 4 t a n=36 g=50 u=-10 r=2 c=e4.4 L=send:0.8 L=sh_ab:1
- *                                     a step: t trig, a accent, s slide, n note, g gate %, u micro %, r ratchets,
+ *                                     a step: t trig, a accent, s slide, lt lock trig (no sound, the locks act), n note, g gate %, u micro %, r ratchets,
  *                                     c condition (f fill, nf not fill, eN.K the K-th of every N, pNN a chance in %,
  *                                     pre / npre: the track's last condition held / did not), v the ratchets' ramp
  *                                     (up, dn: velocity; pu, pd: a semitone a hit), L lock id:value
@@ -29,6 +30,8 @@
  * parser returns the line number), then into the project. Numbers are read without libc (no double on the FM-1).
  * A pattern without a "pat" section is the default pattern; the writer leaves those out. */
 #include "tb_engine.h"
+
+static const char *const SPEED_TOK[SPD_N] = {"x1", "x2", "x3/2", "x3/4", "x1/2", "x1/4"};
 
 /* the parse: the project it writes (0 on the checking pass), the machines as they stand (the checking pass has no
  * project to read them from), the locks counted */
@@ -187,6 +190,10 @@ static int parse_step(pc_t *c, int pat, tok_t *tk, int nt)
         }
         if (tok_eq(a, "s")) {
             st->flags |= SF_SLIDE;
+            continue;
+        }
+        if (tok_eq(a, "lt")) {
+            st->flags |= SF_LOCKTRIG;
             continue;
         }
         if (a.n < 3 || (a.s[1] != '=' && !(a.n > 2 && a.s[0] == 'L' && a.s[1] == '=')))
@@ -464,10 +471,24 @@ static int parse_line(pc_t *c, const char *text, uint32_t n)
         char nm[24];
         int m, k;
         tb_track_t *tr;
-        if ((nt != 5 && nt != 6) || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK || !name_of(tk[2], nm, sizeof nm) ||
+        int fl = 0;
+        if (nt < 5 || nt > 7 || !inum(tk[1], &t) || t < 0 || t >= TB_NTRK || !name_of(tk[2], nm, sizeof nm) ||
             (m = tb_machine_by_name(nm)) < 0 || !inum(tk[3], &ln) || ln < 1 || ln > TB_NSTEP || !inum(tk[4], &rb) ||
-            rb < 0 || rb > 16 || (nt == 6 && !tok_eq(tk[5], "r")))
+            rb < 0 || rb > 16)
             return (int)c->line;
+        for (k = 5; k < nt; k++) { /* r: restart on a switch; x2, x3/2, x3/4, x1/2, x1/4: the speed */
+            int sp;
+            if (tok_eq(tk[k], "r") && !(fl & TF_RESET_ON_SWITCH)) {
+                fl |= TF_RESET_ON_SWITCH;
+                continue;
+            }
+            for (sp = 1; sp < SPD_N; sp++)
+                if (tok_eq(tk[k], SPEED_TOK[sp]))
+                    break;
+            if (sp >= SPD_N || (fl & TF_SPEED))
+                return (int)c->line;
+            fl |= sp << TF_SPEED_SHIFT;
+        }
         /* the kick takes a kick machine, the RUMBLE lane none, the machine tracks any other */
         if ((t == TRK_KICK) != (tb_machine_desc(m)->kind == MK_KICK) || (t == TRK_RUMBLE && m != M_NONE))
             return (int)c->line;
@@ -486,7 +507,7 @@ static int parse_line(pc_t *c, const char *text, uint32_t n)
         }
         tr->len = (uint8_t)ln;
         tr->reset_bars = (uint8_t)rb;
-        tr->flags = (uint8_t)(nt == 6 ? TF_RESET_ON_SWITCH : 0);
+        tr->flags = (uint8_t)fl;
     } else if (tok_eq(tk[0], "tp")) {
         int32_t t;
         int id;
@@ -846,7 +867,13 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
             w_i(&w, tr->len);
             w_s(&w, " ");
             w_i(&w, tr->reset_bars);
-            w_s(&w, (tr->flags & TF_RESET_ON_SWITCH) ? " r\n" : "\n");
+            if (tr->flags & TF_RESET_ON_SWITCH)
+                w_s(&w, " r");
+            if (tb_track_speed(tr->flags) != SPD_1X) {
+                w_s(&w, " ");
+                w_s(&w, SPEED_TOK[tb_track_speed(tr->flags)]);
+            }
+            w_s(&w, "\n");
             for (i = 0; i < TP_COUNT; i++) {
                 float mn, mx, df;
                 uint8_t cv;
@@ -881,6 +908,8 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
                     w_s(&w, " a");
                 if (st->flags & SF_SLIDE)
                     w_s(&w, " s");
+                if (st->flags & SF_LOCKTRIG)
+                    w_s(&w, " lt");
                 if (st->note != 36) {
                     w_s(&w, " n=");
                     w_i(&w, st->note);

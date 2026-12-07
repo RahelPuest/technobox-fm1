@@ -104,6 +104,10 @@ typedef struct tb_rumble_s {
     uint8_t mach, mach_was;
     float ma, mb, root_hz;
     float ro_ph, ro_duck, ro_sus, ro_amp, ro_duck_c, ro_sus_c; /* ROLLER */
+    float ro_wave, ro_sub, ro_ph2;                             /* ROLLER: the saw's share, the sub octave and its phase */
+    float tp_flut;                                             /* DUB TAPE: the flutter's depth */
+    float sm_rev;                                              /* SMEAR: the share of reversed grains */
+    uint8_t gr_dir;                                            /* SMEAR: bit i: grain i plays backwards */
     float rs_len[3], rs_g[3], rs_w[3], rs_lp[3], rs_lp_c;       /* RESONATOR (lines in fdn[]) */
     int32_t rs_off[3], rs_wp[3];
     float tp_ph[2], tp_lp_c, tp_hp, tp_hp_c, tp_wear;          /* DUB TAPE (line in dly[]) */
@@ -132,6 +136,7 @@ typedef struct {
     float bandcut; /* 0..1: BAND CUT punch-in */
     int mach;      /* RM_*: the Rumble machine */
     float ma, mb;  /* its two controls, 0..1 */
+    float ro_wave, ro_sub, rs_detune, tp_flut, sm_rev; /* each machine's own (0.7) */
     float root_hz; /* ROLLER, RESONATOR: the pitch (the kick's PITCH, R_TUNE and TRANSPOSE on it); SMEAR: the grains'
                     * rate as a ratio x 100 Hz */
 } tb_rumble_par_t;

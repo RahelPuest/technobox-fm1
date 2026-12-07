@@ -27,6 +27,12 @@ enum {
     TP_DRV,        /* 0..1 drive (soft saturation, level compensated) */
     TP_CRUSH,      /* 0..1 bit and sample-rate reduction */
     TP_DUCK,       /* 0..1 ducked by the kick (a side chain: down at each kick hit, back over about a step) */
+    /* added in 0.7: neutral defaults keep older projects as they sounded */
+    TP_ACC,        /* 0..1 how much an accent does (1: as before; 0: an accented step plays as any other) */
+    TP_LFO_RATE,   /* enum TB_LFO_RATES: the track's LFO in note values, in time with the song */
+    TP_LFO_SHAPE,  /* enum SINE, TRI, SAW DN, SAW UP, SQUARE, RANDOM (a new value each cycle) */
+    TP_LFO_DEPTH,  /* -1..1 of the target's range; 0 off */
+    TP_LFO_DEST,   /* the target: a track parameter id TP_LEVEL..TP_CRUSH */
     TP_COUNT
 };
 #define TB_NMP 8 /* machine parameters per machine */
@@ -142,6 +148,12 @@ enum {
     R_MA,            /* 0..1 the Rumble machine's first control (its name per machine: tb_rumble_mlabel) */
     R_MB,            /* 0..1 its second */
     R_TUNE,          /* -12..12 st: ROLLER, RESONATOR (on the kick's PITCH), SMEAR (the grains' pitch) */
+    /* added in 0.7: each Rumble machine's own controls (neutral defaults: as 0.6 sounded) */
+    R_RO_WAVE,       /* 0..1 ROLLER: the saw over the sine (0.5 as before; 0 a pure sine, 1 all saw) */
+    R_RO_SUB,        /* 0..1 ROLLER: a sine an octave below */
+    R_RS_DETUNE,     /* 0..1 RESONATOR: the fifth and the octave pulled apart (up to about 30 cents): a chorus */
+    R_TP_FLUT,       /* 0..1 DUB TAPE: the flutter (0.5 as before), apart from the slow WOW */
+    R_SM_REV,        /* 0..1 SMEAR: the share of grains played backwards */
     G_END
 };
 #define TB_NGLOBAL (G_END - TB_G0)

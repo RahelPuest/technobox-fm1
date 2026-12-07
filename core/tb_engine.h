@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.6.1"
+#define TB_VERSION_STR "0.7.0"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -39,7 +39,7 @@
 #define TB_NMOT 8      /* motion lanes: a parameter's knob recorded over 64 sixteenths */
 #define TB_MOT_LEN 64
 #ifndef TB_UNDO_BYTES
-#define TB_UNDO_BYTES 10240 /* the undo history: compact states (only the steps that are not plain), as many as fit */
+#define TB_UNDO_BYTES 12288 /* the undo history: compact states (only the steps that are not plain), as many as fit */
 #endif
 
 /* tracks: 0 the kick, 1 the RUMBLE lane (its trigs drive the shaper's STEP mode, its locks the Rumble), 2..7 the
@@ -47,7 +47,8 @@
 enum { TRK_KICK = 0, TRK_RUMBLE = 1 };
 
 /* flags: bits 3..5 the ratchets' ramp (RAMP_*: velocity up / down, pitch up / down a semitone a hit) */
-enum { SF_TRIG = 1, SF_ACCENT = 2, SF_SLIDE = 4, SF_RAMP_SHIFT = 3, SF_RAMP = 7 << 3 };
+enum { SF_TRIG = 1, SF_ACCENT = 2, SF_SLIDE = 4, SF_RAMP_SHIFT = 3, SF_RAMP = 7 << 3,
+       SF_LOCKTRIG = 64 /* (no SF_TRIG) the step's locks take effect on the step, nothing sounds */ };
 enum { RAMP_NONE = 0, RAMP_UP, RAMP_DOWN, RAMP_PUP, RAMP_PDOWN, RAMP_N };
 enum { CND_ALWAYS = 0, CND_FILL = 1, CND_NOTFILL = 2, CND_EVERY = 3 /* cond_n, cond_k: the k-th of every n */,
        CND_PROB = 4 /* cond_n/16: the chance (4 = 25 %, 8 = 50 %, 12 = 75 %), drawn anew each pass */,
@@ -62,7 +63,11 @@ typedef struct {
 typedef struct { uint16_t key; uint8_t id, pad; float v; } tb_lock_t;
 static inline uint16_t tb_lock_key(int pat, int trk, int step) { return (uint16_t)(pat << 9 | trk << 6 | step); }
 
-enum { TF_RESET_ON_SWITCH = 1 }; /* tb_track_t.flags: a pattern switch restarts this track (else its phase runs on) */
+/* tb_track_t.flags: TF_RESET_ON_SWITCH: a pattern switch restarts this track (else its phase runs on); TF_SPEED: the
+ * track's speed (SPD_*: its steps against the song's sixteenths) */
+enum { TF_RESET_ON_SWITCH = 1, TF_SPEED_SHIFT = 1, TF_SPEED = 7 << 1 };
+enum { SPD_1X = 0, SPD_2X, SPD_3_2X, SPD_3_4X, SPD_1_2X, SPD_1_4X, SPD_N };
+static inline int tb_track_speed(uint8_t flags) { int s = (flags & TF_SPEED) >> TF_SPEED_SHIFT; return s < SPD_N ? s : SPD_1X; }
 typedef struct {
     uint8_t machine, len, reset_bars, flags;
     float p[TP_COUNT];
@@ -115,7 +120,7 @@ typedef struct {
 enum { Q_NOW = 0, Q_BEAT = 1, Q_BAR = 2, Q_STEP = 3 };
 
 typedef struct { uint32_t at, g; uint8_t type, trk, step, rat; } tb_evt_t;
-enum { EV_TRIG = 1, EV_BOUNDARY = 2, EV_OFF = 3 };
+enum { EV_TRIG = 1, EV_BOUNDARY = 2, EV_OFF = 3, EV_LOCKS = 4 /* a lock trig */ };
 
 typedef struct { uint8_t op, a; uint16_t b; float v; } tb_cmd_t;
 enum {
@@ -168,13 +173,19 @@ enum {
                             * also the Rumble's sway still) */
     C_TRK_CLEAR,           /* a: track of the playing pattern, b: TC_STEPS (its steps and locks) or TC_LOCKS (the locks only) */
     C_TRK_INIT,            /* a: track of the playing pattern: its sound back to its machine's defaults (steps stay) */
-    C_PAT_INIT             /* b: pattern (TB_PAT_NOW: the playing one): as a new project has it (the kit, lengths, sounds; no steps, no locks) */
+    C_PAT_INIT,            /* b: pattern (TB_PAT_NOW: the playing one): as a new project has it (the kit, lengths, sounds; no steps, no locks) */
+    /* (C_UNDO_MARK first to undo these) */
+    C_EUCLID,              /* a: track, b: hits | rotation << 8: its trigs spread as evenly as they go over its length (the
+                            * steps' notes and locks stay) */
+    C_TRK_PASTE,           /* a: track of the playing pattern, b: pattern << 3 | track it is copied from: a track of the same
+                            * kind whole (machine, sound, length, steps, locks), another kind its steps only */
+    C_MUTATE               /* a: track, b: 1..100 how much: its steps varied (accents, notes, ratchets, a trig more or less) */
 };
 enum { TC_STEPS = 0, TC_LOCKS };
 #define TB_PAT_NOW 0xFFu /* C_PAT_CLEAR / C_PAT_INIT: the pattern playing when the command is applied (as C_UNDO_MARK) */
 enum { TS_LEFT = 0, TS_RIGHT, TS_REVERSE };
 /* step fields for C_STEP */
-enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR, SFLD_RAMP };
+enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR, SFLD_RAMP, SFLD_LOCKTRIG };
 /* the punch-in bank */
 enum { PI_CUT = 0, PI_SLICE, PI_THROW, PI_BAND, PI_REPEAT, PI_FREEZE, PI_TAPE, PI_N };
 /* log entry types (besides EV_TRIG) */
@@ -216,6 +227,9 @@ typedef struct {
     float until;             /* samples from now to that step's boundary */
     float step_len;          /* samples per sixteenth */
     float play_steps;        /* song position in steps (wraps at 512) */
+    float lfo_pos;           /* the track LFOs' clock in steps (wraps at 1536: every rate's cycle fits); from the start's
+                              * step when playing, running on when stopped */
+    float lfo_v[TB_NTRK];    /* each track's LFO now, times its depth (per block; 0: off) */
     uint32_t cur_step;       /* the global step whose boundary passed last */
     tb_trkrt_t rt[TB_NTRK];
     /* events, sorted by time */

@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.6.1, 2026-12-07.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.7.0, 2026-12-07.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -150,6 +150,21 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | EDIT-Ebene mit zweiter Seite (OCT+/−), Rumble-Machine-Wahl auf der Rumble-Spur | gebaut, auto | app.c | H |
 | Hörprüfung der neuen Machines | **offen** | – | gemessen (Pegel, Tonhöhe, Stabilität), nicht abgehört |
 | CLEAR / INIT (ARP + REC, PRESET wählt): CLEAR PATTERN/TRACK/LOCKS, INIT SOUND/PATTERN/ALL; Undo, INIT ALL über den Slot zurück | gebaut, auto | tb_engine.c (C_TRK_CLEAR, C_TRK_INIT, C_PAT_INIT), app.c, web/ | T `test_clear_init`, H |
+
+## 0.7.0 (2026-12-07)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| EUCLID (Treffer, Rotation) auf der SEQ-Seite, Reihe 2; eine Geste = ein Undo | gebaut, auto | tb_engine.c C_EUCLID, app.c | T `test_seq07`, H |
+| Spur kopieren / einfügen (CLEAR/INIT-Menü: COPY TRACK, PASTE TRACK); gleiche Art ganz, sonst nur Steps | gebaut, auto | tb_engine.c C_TRK_PASTE, app.c | T `test_seq07`, H |
+| Spur-Geschwindigkeit 1/4×, 1/2×, 3/4×, 1×, 3/2×, 2× (Track-Flags, `trk … x2`) | gebaut, auto | tb_engine.c sched_trigs, tb_project.c | T `test_seq07` (sample-genau), G (1× unverändert), H |
+| VARY (Mutate): Akzente, Noten (Oktave/Quinte/Quarte), Ratchets, Trigs, Microtiming | gebaut, auto | tb_engine.c C_MUTATE | T `test_seq07`, H |
+| Lock-Trigs: Step ohne Ton, seine Locks gelten ab dort (`st … lt`) | gebaut, auto | tb_engine.c EV_LOCKS | T `test_seq07` |
+| LFO pro Spur (RATE in Notenwerten, 6 Wellen, DEPTH lockbar, Ziel: jeder Spur-Parameter); TRACK FX, Reihe 3 | gebaut, auto | tb_engine.c lfo_update, tb_eff | T `test_seq07`, G |
+| ACCENT-Tiefe pro Spur (1 = wie bisher), lockbar | gebaut, auto | tb_voice.c accv, tb_engine.c fire | T `test_seq07` (0: Akzent = ohne), G |
+| Eigene Regler der Rumble-Machines: ROLLER WAVE/SUB, RESONATOR DETUNE, DUB TAPE FLUTTER, SMEAR REVERSE; RUMBLE-Seite 3 MACHINE blendet Ungenutztes aus | gebaut, auto | tb_rumble.c, app.c, web/ | T `test_seq07`, G (Grundwerte = 0.6), H |
+| Speicher: +3,4 KB Projekt im Pool; OLED-Bildpuffer (7,2 KB) dafür vom Pool in .bss; Undo-Puffer 12 KB | gebaut | oled.c, tb_engine.h | Device-Build: Pool 331/344 KB, .bss 94/96 KB |
+| Hörprüfung LFO, Speed, Rumble-Regler | **offen** | – | gemessen, nicht abgehört |
 
 ## Offen
 

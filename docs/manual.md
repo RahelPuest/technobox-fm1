@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.6.1)
+# TECHNOBOX – Bedienungsanleitung (0.7.0)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -70,6 +70,69 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   k-ter von n Durchläufen). Spurlänge 1–64, Reset nach N Takten (0 = frei laufend; so läuft 15 gegen 16).
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
+
+## Neu in 0.7.0 (2026-12-07): Sequencer und Klang
+
+### Sequencer
+
+Die **SEQ-Seite** hat jetzt zwei Reihen. Ein weiterer Tipp auf SEQ wechselt zur zweiten Reihe.
+
+| Reihe | K1 | K2 | K3 | K4 |
+|---|---|---|---|---|
+| 1 | LEN | RESET | PAT SW | **SPEED**: 1/4×, 1/2×, 3/4×, 1×, 3/2× (Triolen), 2× |
+| 2 | **HITS**: Euclid, Treffer über die Länge verteilt | **ROT**: das Euclid-Muster drehen | **VARY**: nach rechts drehen verändert die Spur ein wenig | – |
+
+- **SPEED** bezieht sich auf die Sechzehntel des Songs. 2× spielt eine 16er-Spur in einem halben Takt, 1/2× in zwei
+  Takten, 3/2× in Sechzehntel-Triolen.
+- **HITS** setzt die Trigs der Spur neu. Noten und Locks der Steps bleiben erhalten.
+- **VARY** ändert zufällig Akzente, Noten (Oktave, Quinte oder Quarte, nur bei Bass und Synth), Ratchets und das
+  Microtiming. Ab und zu kommt ein Trig dazu oder fällt weg.
+- Drehungen an HITS, ROT oder VARY mit weniger als 1,5 s Pause zählen als eine Geste. **SEL + HOME** nimmt eine
+  ganze Geste auf einmal zurück.
+
+Mit einem **gehaltenen Step** hat die SEQ-Seite eine dritte Reihe mit **LTRIG (Lock-Trig)**. Ein Step mit LTRIG und
+ohne Trig spielt keinen Ton. Seine Locks gelten aber ab diesem Step, zum Beispiel ein Filter, der mitten in einer
+langen Note umschaltet.
+
+**Spur kopieren:** Das CLEAR/INIT-Menü (ARP + REC halten, PRESET drehen) hat zwei neue Einträge:
+
+| Aktion | Was passiert |
+|---|---|
+| COPY TRACK | merkt sich die gewählte Spur im laufenden Pattern |
+| PASTE TRACK | schreibt sie auf die gewählte Spur, auch in einem anderen Pattern |
+
+Zwischen zwei Machine-Spuren (T3–T8) wird alles übernommen: Machine, Klang, Länge, Steps und Locks. Auf die Kick
+oder die Rumble-Spur gehen nur die Steps. PASTE nimmt die Quelle so, wie sie beim Einfügen ist. SEL + HOME macht
+das Einfügen rückgängig.
+
+### Klang
+
+- **LFO pro Spur:** TRACK FX, Reihe 3 (EDIT so oft tippen, bis die dritte Reihe kommt).
+
+  | Regler | Werte |
+  |---|---|
+  | RATE | 1/16 bis 16 Takte, im Tempo |
+  | WAVE | SINE, TRI, SAW DN, SAW UP, SQUARE, RANDOM |
+  | DEPTH | −1…1; 0 = aus; lockbar |
+  | DEST | LEVEL, PAN, SEND, die acht Machine-Parameter (mit ihren Namen), FILTER, RESO, DRIVE, CRUSH |
+
+  Der LFO läuft auch im Stopp und startet bei PLAY im Takt.
+- **ACCENT** (SOUND-Seite, Reihe 3) bestimmt, wie stark ein Akzent auf dieser Spur wirkt. 1 ist das bisherige
+  Verhalten, 0 heißt: ein Akzent klingt wie ein normaler Step. Der Wert ist lockbar.
+- **RUMBLE → MACHINE** ist eine dritte Seite (ENV dreimal tippen). Reihe 1 enthält die Machine und ihre Regler,
+  Unbenutztes ist ausgeblendet. Reihe 2 enthält die eigenen Regler der Machine:
+
+  | Machine | Eigene Regler |
+  |---|---|
+  | ROLLER | WAVE (Sinus bis Sägezahn), SUB (Sinus eine Oktave tiefer) |
+  | RESONATOR | DETUNE (Quinte und Oktave auseinander, ein Chorus) |
+  | DUB TAPE | FLUTTER (das schnelle Flattern über dem WOW) |
+  | SMEAR | REVERSE (Anteil rückwärts gespielter Grains) |
+
+  Alle Grundwerte klingen wie 0.6.1.
+
+Im Browser gibt es die neuen Regler im Machine-Bereich (ACCENT, LFO) und unter dem Rumble-Tab MACHINE. Alte
+Projekte laden unverändert. Projekte mit den neuen Funktionen lesen erst Versionen ab 0.7.0.
 
 ## Neu in 0.6.1 (2026-12-07): CLEAR / INIT, Code-Audit
 

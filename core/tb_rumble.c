@@ -277,6 +277,10 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
     r->ma = tb_clampf(p->ma, 0.0f, 1.0f);
     r->mb = tb_clampf(p->mb, 0.0f, 1.0f);
     r->root_hz = tb_clampf(p->root_hz, 10.0f, 2000.0f);
+    r->ro_wave = tb_clampf(p->ro_wave, 0.0f, 1.0f);
+    r->ro_sub = tb_clampf(p->ro_sub, 0.0f, 1.0f);
+    r->sm_rev = tb_clampf(p->sm_rev, 0.0f, 1.0f);
+    r->tp_flut = tb_clampf(p->tp_flut, 0.0f, 1.0f) * 0.0024f; /* (0.5: 0.0012, as 0.6 had it) */
     switch (r->mach) {
     case RM_ROLLER: /* DUCK 30..480 ms (how long a hit pushes the tone down), DECAY 0.3..9.6 s (how long it rolls) */
         r->ro_duck_c = tb_t60_coef(0.03f * tb_exp2f(r->ma * 4.0f), sr);
@@ -289,6 +293,8 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
         r->rs_cap = cap; /* (the combs' length, read every sample: worked out here) */
         for (i = 0; i < 3; i++) {
             float len = tb_clampf(sr / (r->root_hz * RAT[i]), 8.0f, (float)(cap - 4));
+            if (p->rs_detune > 0.0f && i) /* DETUNE: the fifth up, the octave down, up to ~30 cents */
+                len = tb_clampf(len * (1.0f + (i == 1 ? -0.018f : 0.018f) * tb_clampf(p->rs_detune, 0.0f, 1.0f)), 8.0f, (float)(cap - 4));
             r->rs_off[i] = off;
             off += cap;
             r->rs_len[i] = len;
@@ -337,7 +343,13 @@ static float roller(tb_rumble_t *r)
         float u = (t - 1.0f) / inc;
         s -= u * u + 2.0f * u + 1.0f;
     }
-    s = s * 0.5f + tb_sin_turns(t) * 0.6f; /* half a saw over the sine: round, with enough on top for GRIT */
+    s = s * r->ro_wave + tb_sin_turns(t) * 0.6f; /* (WAVE 0.5) half a saw over the sine: round, enough on top for GRIT */
+    if (r->ro_sub > 0.0f) { /* SUB: a sine an octave below */
+        s += tb_sin_turns(r->ro_ph2) * 0.8f * r->ro_sub;
+        r->ro_ph2 += inc * 0.5f;
+        if (r->ro_ph2 >= 1.0f)
+            r->ro_ph2 -= 1.0f;
+    }
     t += inc;
     if (t >= 1.0f)
         t -= 1.0f;
@@ -388,7 +400,7 @@ static float tape(tb_rumble_t *r, float x)
         r->tp_ph[0] -= 1.0f;
     if (r->tp_ph[1] >= 1.0f)
         r->tp_ph[1] -= 1.0f;
-    d = r->dly_t * (1.0f + r->ma * (0.006f * tb_sin_turns(r->tp_ph[0]) + 0.0012f * tb_sin_turns(r->tp_ph[1])));
+    d = r->dly_t * (1.0f + r->ma * (0.006f * tb_sin_turns(r->tp_ph[0]) + r->tp_flut * tb_sin_turns(r->tp_ph[1])));
     y = dly_read(r, tb_clampf(d, 2.0f, (float)(TB_DLY_MAX - 4)));
     /* the loop: darker each time round (WEAR), no mud below 70 Hz, saturated (gain never above 1) */
     fbk = tb_op_lp(&r->fb_lp, y, r->tp_lp_c);
@@ -424,8 +436,19 @@ static float smear(tb_rumble_t *r, float x)
                 r->gr_seed = r->gr_seed * 1664525u + 1013904223u;
                 r->gr_back[i] = len * tb_maxf(r->gr_rate, 1.0f) + 64.0f +
                                   r->gr_spread * (float)(r->gr_seed >> 8) * (1.0f / 16777216.0f);
+                r->gr_dir &= (uint8_t)~(1u << i);
+                if (r->sm_rev > 0.0f) { /* REVERSE: this grain backwards (from near the write, away from it) */
+                    uint32_t q = r->gr_seed * 2654435761u;
+                    if ((float)(q >> 8) * (1.0f / 16777216.0f) < r->sm_rev) {
+                        r->gr_dir |= (uint8_t)(1u << i);
+                        r->gr_back[i] -= len * tb_maxf(r->gr_rate, 1.0f);
+                    }
+                }
             }
-            back = r->gr_back[i] - g * len * (r->gr_rate - 1.0f);
+            if (r->gr_dir >> i & 1u)
+                back = r->gr_back[i] + g * len * (r->gr_rate + 1.0f);
+            else
+                back = r->gr_back[i] - g * len * (r->gr_rate - 1.0f);
             y += dly_read(r, tb_clampf(back, 2.0f, (float)(TB_DLY_MAX - 4))) * w * w;
             g += inv;
             r->gr_pos[i] = g >= 1.0f ? 0.0f : g;

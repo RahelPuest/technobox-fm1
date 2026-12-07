@@ -98,6 +98,11 @@ static const help_t HELP_PARAM[] = {
     {"r_psync", "pre-delay in notes (OFF: PREDLY in ms)"},
     {"morph_to", "what MORPH glides to: the snapshot or a scene"},
     {"duck", "ducked by the kick: down at each hit, back in a step"},
+    {"acc", "how much an accent does on this track; 0 none"},
+    {"lfo_rate", "the track LFO's speed in note values, on the beat"},
+    {"lfo_shape", "the track LFO's wave; RANDOM: a new value each cycle"},
+    {"lfo_depth", "how far the LFO moves its target; 0 off, - inverted"},
+    {"lfo_dest", "what the track LFO moves"},
     {"ms_dmix", "DRIVE's mix with the clean bus: below 1 parallel"},
     {"fx_duck", "the FX delay ducked by the kick"},
     {"k_layer", "a short top on the kick: click, noise or rim"},
@@ -113,6 +118,11 @@ static const help_t HELP_PARAM[] = {
     {"r_ma", "the Rumble machine's first control (its name above)"},
     {"r_mb", "the Rumble machine's second control"},
     {"r_tune", "the Rumble's pitch on the kick's, in semitones"},
+    {"r_ro_wave", "ROLLER: sine to saw; more is brighter and grittier"},
+    {"r_ro_sub", "ROLLER: a sine an octave below"},
+    {"r_rs_detune", "RESONATOR: fifth and octave pulled apart, a chorus"},
+    {"r_tp_flut", "DUB TAPE: the fast flutter on top of the wow"},
+    {"r_sm_rev", "SMEAR: how many grains play backwards"},
     {0, 0}};
 
 /* machine parameters, by label (the same word means the same on every machine) */

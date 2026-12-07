@@ -78,6 +78,7 @@ EXPORT int tb_w_step(int t, int s, int field)
     case SFLD_COND: return st->cond;
     case SFLD_COND_N: return st->cond_n;
     case SFLD_COND_K: return st->cond_k;
+    case SFLD_LOCKTRIG: return (st->flags & SF_LOCKTRIG) != 0;
     default: return 0;
     }
 }
@@ -156,6 +157,7 @@ EXPORT float tb_w_to_knob(int machine, int id, float v) { return tb_tparam_to_kn
 EXPORT int tb_w_nmachines(void) { return M_COUNT; }
 EXPORT uint32_t tb_w_mname(int m) { return put(tb_machine_desc(m)->name); }
 EXPORT uint32_t tb_w_mlabel(int m) { return put(tb_machine_desc(m)->label); }
+EXPORT uint32_t tb_w_rmlabel(int m, int which) { return put(tb_rumble_mlabel(m, which)); }
 EXPORT int tb_w_mkind(int m) { return tb_machine_desc(m)->kind; }
 EXPORT uint32_t tb_w_mplabel(int m, int i) { return put(tb_machine_desc(m)->p[i & 7].label); }
 EXPORT uint32_t tb_w_version(void) { return put(TB_VERSION_STR); }

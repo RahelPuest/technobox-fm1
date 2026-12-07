@@ -9,7 +9,7 @@
 #define OW 120
 #define OH 120
 #define HW 240
-static uint8_t hb[HW][HW / 8] PLAT_POOL;
+static uint8_t hb[HW][HW / 8]; /* (in .bss: 0.7's track parameters took the pool's room; only the CPU reads it) */
 static uint8_t hc[HW / 4][HW / 8];   /* colour indices, two cells a byte (high nibble: the even cell) */
 static uint32_t band_sum[10];
 static uint8_t ob_valid;

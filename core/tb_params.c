@@ -30,6 +30,9 @@ static const char *const CH_MTO[] = {"SNAP", "SCENE 1", "SCENE 2", "SCENE 3", "S
 static const char *const CH_LAYER[] = {"OFF", "CLICK", "NOISE", "RIM"};
 static const char *const CH_RISE[] = {"OFF", "1 BAR", "2 BARS", "4 BARS", "8 BARS"};
 static const char *const CH_TAPE[] = {"1/8", "1/4", "1/2"};
+static const char *const CH_LRATE[] = {"1/16", "1/8", "1/4T", "1/4", "1/4D", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS", "16 BARS"};
+static const char *const CH_LSHAPE[] = {"SINE", "TRI", "SAW DN", "SAW UP", "SQUARE", "RANDOM"};
+static const char *const CH_LDEST[] = {"LEVEL", "PAN", "SEND", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "FLTR", "RESO", "DRIVE", "CRUSH"};
 
 #define C(nm, lb, mn, mx, df, cv, lk, un) {nm, lb, mn, mx, df, PK_CONT, cv, lk, 0, 0, un}
 #define E(nm, lb, df, lk, ch) {nm, lb, 0.0f, (float)(sizeof ch / sizeof ch[0]) - 1.0f, df, PK_ENUM, PC_LIN, lk, (uint8_t)(sizeof ch / sizeof ch[0]), ch, ""}
@@ -53,6 +56,11 @@ static const tb_param_desc_t TRACK[TP_COUNT] = {
     C("drv", "DRIVE", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
     C("crush", "CRUSH", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
     C("duck", "DUCK", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
+    C("acc", "ACCENT", 0.0f, 1.0f, 1.0f, PC_LIN, 1, ""),
+    E("lfo_rate", "LFO RATE", 6.0f, 0, CH_LRATE),
+    E("lfo_shape", "LFO WAVE", 0.0f, 0, CH_LSHAPE),
+    C("lfo_depth", "LFO DPTH", -1.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
+    E("lfo_dest", "LFO DEST", 11.0f, 0, CH_LDEST),
 };
 
 static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
@@ -152,6 +160,11 @@ static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
     C("r_ma", "R A", 0.0f, 1.0f, 0.5f, PC_LIN, 1, ""),
     C("r_mb", "R B", 0.0f, 1.0f, 0.5f, PC_LIN, 1, ""),
     I("r_tune", "R TUNE", -12.0f, 12.0f, 0.0f, 1, "st"),
+    C("r_ro_wave", "WAVE", 0.0f, 1.0f, 0.5f, PC_LIN, 1, ""),
+    C("r_ro_sub", "SUB", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
+    C("r_rs_detune", "DETUNE", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
+    C("r_tp_flut", "FLUTTER", 0.0f, 1.0f, 0.5f, PC_LIN, 1, ""),
+    C("r_sm_rev", "REVERSE", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
 };
 
 /* the Rumble machines' names for R_MA, R_MB, R_TUNE ("-": the machine does not use it) */
@@ -370,6 +383,13 @@ void tb_param_text(int id, float v, char *buf, int machine)
         }
         value_text(v, p->min, p->max, p->unit, buf);
         return;
+    }
+    if (id == TP_LFO_DEST) { /* a machine parameter by its machine's name */
+        int k = tb_floori(v + 0.5f);
+        if (k >= 3 && k <= 10 && machine > M_NONE && machine < M_COUNT) {
+            put_s(buf, tb_machine_desc(machine)->p[k - 3].label);
+            return;
+        }
     }
     if (id == TP_FLT || id == MS_FLT) { /* the DJ filter: OFF, LP or HP and its cutoff */
         if (v > -TB_DJ_DEAD && v < TB_DJ_DEAD) {
