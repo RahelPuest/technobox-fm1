@@ -116,10 +116,12 @@ static void pat_range(const tb_project_t *p, int pat, int *a, int *b)
     *b = lk_lower(p, (pat + 1) << 9, 0);
 }
 /* a pattern's locks replaced by a kept set (keys of pattern 0) */
-static void lk_restore(tb_project_t *p, int pat, const tb_lock_t *l, int n)
+static void lk_restore(tb_project_t *p, int pat, const tb_lock_t *l, int n, int cut)
 {
     int a, b, i;
     pat_range(p, pat, &a, &b);
+    if (cut && n > 0) /* the set was cut short: only the locks up to its last are replaced, those after it stay */
+        b = lk_lower(p, l[n - 1].key | pat << 9, l[n - 1].id + 1);
     lk_remove(p, a, b);
     n = lk_open(p, a, n);
     for (i = 0; i < n; i++) {
@@ -128,10 +130,11 @@ static void lk_restore(tb_project_t *p, int pat, const tb_lock_t *l, int n)
     }
 }
 /* a pattern's locks into a kept set (as many as it holds) */
-static uint16_t lk_keep(const tb_project_t *p, int pat, tb_lock_t *l)
+static uint16_t lk_keep(const tb_project_t *p, int pat, tb_lock_t *l, uint8_t *cut)
 {
     int a, b, i;
     pat_range(p, pat, &a, &b);
+    *cut = (uint8_t)(b - a > TB_SNAP_LOCKS);
     for (i = 0; i < b - a && i < TB_SNAP_LOCKS; i++) {
         l[i] = p->lock[a + i];
         l[i].key &= 0x1FF;
@@ -160,6 +163,8 @@ static void track_defaults(tb_track_t *t, int machine)
     for (i = 0; i < TP_M0; i++)
         t->p[i] = tb_param_desc(i)->def;
     track_machine_defaults(t, machine);
+    for (i = TP_M7 + 1; i < TP_COUNT; i++)
+        t->p[i] = 0.0f; /* the track FX off */
     for (i = 0; i < TB_NSTEP; i++)
         step_clear(&t->st[i]);
 }
@@ -213,6 +218,18 @@ int tb_pattern_used(const tb_project_t *p, int pat)
     return 0;
 }
 uint8_t tb_default_machine(int t) { return KIT[t & 7]; }
+/* a track's sound as a new project has it on that machine (the kick's send as the default kit has it) */
+static void track_sound_defaults(tb_track_t *t, int trk_i, int machine)
+{
+    int i;
+    for (i = 0; i < TP_M0; i++)
+        t->p[i] = tb_param_desc(i)->def;
+    track_machine_defaults(t, machine);
+    for (i = TP_M7 + 1; i < TP_COUNT; i++)
+        t->p[i] = 0.0f; /* the track FX off */
+    if (trk_i == TRK_KICK)
+        t->p[TP_SEND] = 0.6f;
+}
 
 /* ------------------------------------------------------------------ setup --- */
 static void rt_reset(tb_engine_t *e)
@@ -475,6 +492,13 @@ float tb_eff(const tb_engine_t *e, int t, int id)
 int tb_track_pos(const tb_engine_t *e, int t) { return (t >= 0 && t < TB_NTRK) ? e->rt[t].pos : 0; }
 
 /* --------------------------------------------------------- command queue --- */
+/* the queue's entry written before its index is published (and read after): no compiler may reorder the two
+ * (the FM-1's render is an interrupt on the same core: a compiler fence is enough) */
+#if defined(__GNUC__) || defined(__clang__)
+#define CMD_FENCE() __asm__ __volatile__("" ::: "memory")
+#else
+#define CMD_FENCE() ((void)0)
+#endif
 int tb_cmd(tb_engine_t *e, uint8_t op, uint8_t a, uint16_t b, float v)
 {
     uint32_t w = e->cmd_w, nw = (w + 1u) % TB_NCMD;
@@ -484,6 +508,7 @@ int tb_cmd(tb_engine_t *e, uint8_t op, uint8_t a, uint16_t b, float v)
     e->cmd[w].a = a;
     e->cmd[w].b = b;
     e->cmd[w].v = v;
+    CMD_FENCE();
     e->cmd_w = nw; /* published after the entry is written */
     return 1;
 }
@@ -598,6 +623,8 @@ static void sched_trigs(tb_engine_t *e, uint32_t G, float base, int again)
             if (G & 1u) /* SWING: the off-sixteenths later (50 % straight, 66 % a triplet feel, 75 % dotted) */
                 b0 += (tb_clampf(GB(e, G_SWING), 50.0f, 75.0f) - 50.0f) * 0.02f * e->step_len;
             for (k = 0; k < n; k++) {
+                if (again && b0 + sp * (float)k < 0.0f)
+                    continue; /* (before the boundary: played already, from the pattern before) */
                 ev_push(e, at_offset(e, b0 + sp * (float)k), G, EV_TRIG, t, (int)p, k);
                 if (t >= 2 && !(s->flags & SF_SLIDE)) /* a gate closes at its length; a slide holds into the next */
                     ev_push(e, at_offset(e, b0 + sp * (float)k + sp * (float)s->gate * 0.01f), G, EV_OFF, t, (int)p, k);
@@ -609,8 +636,10 @@ static void sched_trigs(tb_engine_t *e, uint32_t G, float base, int again)
 static void schedule_step(tb_engine_t *e)
 {
     uint32_t G = e->gstep;
-    sched_trigs(e, G, e->until, 0);
+    /* the boundary first: at the same sample it goes before the step's trigs (a switch there is heard on the step,
+     * not after its first hit), and a full queue drops a trig, never the boundary */
     ev_push(e, at_offset(e, e->until), G, EV_BOUNDARY, 0, 0, 0);
+    sched_trigs(e, G, e->until, 0);
     e->gstep = G + 1u;
     e->until += e->step_len;
 }
@@ -619,9 +648,15 @@ static void schedule_step(tb_engine_t *e)
 static void reschedule(tb_engine_t *e, uint32_t G)
 {
     uint32_t i, j = 0;
+    uint8_t pend[TB_NTRK] = {0}; /* the hits of G not yet played (a negative micro played some before the boundary) */
     for (i = 0; i < e->nev; i++)
-        if (!(e->ev[i].g == G && (e->ev[i].type == EV_TRIG || e->ev[i].type == EV_OFF)))
+        if (e->ev[i].g == G && e->ev[i].type == EV_TRIG && e->ev[i].trk < TB_NTRK)
+            pend[e->ev[i].trk] |= (uint8_t)(1u << (e->ev[i].rat & 7u));
+    for (i = 0; i < e->nev; i++) { /* their trigs and gate ends go; a played hit keeps its gate end */
+        const tb_evt_t *v = &e->ev[i];
+        if (!(v->g == G && (v->type == EV_TRIG || (v->type == EV_OFF && v->trk < TB_NTRK && (pend[v->trk] >> (v->rat & 7u) & 1u)))))
             e->ev[j++] = e->ev[i];
+    }
     e->nev = j;
     sched_trigs(e, G, 0.0f, 1);
 }
@@ -657,7 +692,7 @@ static void take_snap(tb_engine_t *e)
 {
     tb_snap_t *s = e->snap;
     e_copy(&s->pat, &e->prj.pat[e->prj.cur_pat], sizeof s->pat);
-    s->nlock = lk_keep(&e->prj, e->prj.cur_pat, s->lock);
+    s->nlock = lk_keep(&e->prj, e->prj.cur_pat, s->lock, &s->lk_cut);
     e_copy(s->g, e->prj.g, sizeof s->g);
     e_copy(s->curve, e->prj.curve, sizeof s->curve);
     e_copy(s->mute, e->prj.mute, sizeof s->mute);
@@ -940,7 +975,7 @@ static void apply_recall(tb_engine_t *e)
     for (i = 0; i < sizeof LIVE_G; i++)
         keep[i] = e->prj.g[LIVE_G[i]];
     e_copy(&e->prj.pat[s->pat_idx], &s->pat, sizeof s->pat); /* into the pattern it came from, which plays */
-    lk_restore(&e->prj, s->pat_idx, s->lock, s->nlock);
+    lk_restore(&e->prj, s->pat_idx, s->lock, s->nlock, s->lk_cut);
     e->prj.cur_pat = e->pat_next = s->pat_idx;
     e->pat_pend = 0;
     e_copy(e->prj.g, s->g, sizeof s->g);
@@ -1162,6 +1197,14 @@ static void trk_shift(tb_engine_t *e, int t, int how)
         e->rt[t].lk_id[i] = 0xFF;
 }
 
+/* a track's locks in force let go (their steps cleared: else they would hold until a trig that may never come) */
+static void rt_locks_off(tb_engine_t *e, int t)
+{
+    int i;
+    for (i = 0; i < TB_NLOCK; i++)
+        e->rt[t].lk_id[i] = 0xFF;
+}
+
 /* ------------------------------------------------------------- MIDI clock --- */
 static void play_from(tb_engine_t *e, uint32_t g0)
 {
@@ -1257,6 +1300,7 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         case SFLD_CLEAR:
             step_clear(st);
             tb_lock_del(&e->prj, e->prj.cur_pat, c->a, s, -1);
+            rt_locks_off(e, c->a);
             break;
         default: break;
         }
@@ -1438,7 +1482,7 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         }
         break;
     case C_MOTION: {
-        int id = c->b, t = c->a == 0xFF ? 0xFF : c->a;
+        int id = c->b, t = id >= TB_G0 ? 0xFF : c->a; /* (a global's lane is the global one, whatever track sent it) */
         if (!e->playing || (id >= TB_G0 ? id >= G_END : (t >= TB_NTRK || id >= TP_COUNT))) {
             tb_cmd_t p = *c;
             p.op = C_PARAM;
@@ -1452,7 +1496,8 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         int k;
         for (k = 0; k < TB_NMOT; k++) {
             tb_motion_t *m = &e->prj.mot[k];
-            if (m->used && (c->a == 0xFE || (m->trk == c->a && (c->b == 0xFFFF || m->id == c->b))))
+            int a = c->b != 0xFFFF && c->b >= TB_G0 ? 0xFF : c->a;
+            if (m->used && (c->a == 0xFE || (m->trk == a && (c->b == 0xFFFF || m->id == c->b))))
                 m->used = 0;
         }
         mot_any_update(e);
@@ -1490,14 +1535,49 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         e->eco = (uint8_t)(c->b > 2 ? 2 : c->b);
         e->rumble.eco = (uint8_t)(e->eco >= 2);
         break;
-    case C_PAT_CLEAR: /* a pattern's steps and locks (its sounds, lengths and settings stay) */
-        if (c->b < TB_NPAT) {
-            int t, i, a, b;
+    case C_TRK_CLEAR: /* a track's locks, with TC_STEPS its steps too (its sound, length and settings stay) */
+        if (c->a < TB_NTRK) {
+            int i, p = e->prj.cur_pat, a = lk_lower(&e->prj, tb_lock_key(p, c->a, 0), 0),
+                   b = lk_lower(&e->prj, tb_lock_key(p, c->a, 0) + 64, 0);
+            lk_remove(&e->prj, a, b);
+            rt_locks_off(e, c->a);
+            if (c->b == TC_STEPS)
+                for (i = 0; i < TB_NSTEP; i++)
+                    step_clear(&trk(e, c->a)->st[i]);
+        }
+        break;
+    case C_TRK_INIT: /* a track's sound: its machine's defaults, the track FX and send as new */
+        if (c->a < TB_NTRK)
+            track_sound_defaults(trk(e, c->a), c->a, trk(e, c->a)->machine);
+        break;
+    case C_PAT_INIT: /* a pattern as a new project has it (b TB_PAT_NOW: the playing one) */
+        if (c->b < TB_NPAT || c->b == TB_PAT_NOW) {
+            int t, a, b, pat = c->b == TB_PAT_NOW ? e->prj.cur_pat : c->b;
+            for (t = 0; t < TB_NTRK; t++) {
+                track_defaults(&e->prj.pat[pat].trk[t], KIT[t]);
+                if (t == TRK_KICK)
+                    e->prj.pat[pat].trk[t].p[TP_SEND] = 0.6f;
+            }
+            pat_range(&e->prj, pat, &a, &b);
+            lk_remove(&e->prj, a, b);
+            if (pat == e->prj.cur_pat) {
+                sync_machines(e);
+                for (t = 0; t < TB_NTRK; t++)
+                    rt_locks_off(e, t);
+            }
+        }
+        break;
+    case C_PAT_CLEAR: /* a pattern's steps and locks (its sounds, lengths and settings stay; b TB_PAT_NOW: the playing one) */
+        if (c->b < TB_NPAT || c->b == TB_PAT_NOW) {
+            int t, i, a, b, pat = c->b == TB_PAT_NOW ? e->prj.cur_pat : c->b;
             for (t = 0; t < TB_NTRK; t++)
                 for (i = 0; i < TB_NSTEP; i++)
-                    step_clear(&e->prj.pat[c->b].trk[t].st[i]);
-            pat_range(&e->prj, c->b, &a, &b);
+                    step_clear(&e->prj.pat[pat].trk[t].st[i]);
+            pat_range(&e->prj, pat, &a, &b);
             lk_remove(&e->prj, a, b);
+            if (pat == e->prj.cur_pat)
+                for (t = 0; t < TB_NTRK; t++)
+                    rt_locks_off(e, t);
         }
         break;
     case C_NOTE_OFF:
@@ -1597,6 +1677,7 @@ static void drain(tb_engine_t *e)
 {
     uint32_t r = e->cmd_r;
     while (r != e->cmd_w) {
+        CMD_FENCE();
         apply_cmd(e, &e->cmd[r]);
         r = (r + 1u) % TB_NCMD;
         e->cmd_r = r;
@@ -2257,7 +2338,12 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             oL += (tp - oL) * e->tape_mix;
             oR += (tp - oR) * e->tape_mix;
         }
-        /* the master bus: 20 Hz high-pass (always), then DJ filter, shelves, drive, glue */
+        /* the master bus: 20 Hz high-pass (always), then DJ filter, shelves, drive, glue; a NaN stopped before its
+         * filters (their state would hold it: silence for good) */
+        if (!(oL == oL) || !(oR == oR)) {
+            e->nan_count++;
+            oL = oR = 0.0f;
+        }
         oL = tb_svf_hp(&e->ms_dc[0], &e->ms_dc_c, oL);
         oR = tb_svf_hp(&e->ms_dc[1], &e->ms_dc_c, oR);
         if (ms_on) {
@@ -2319,9 +2405,14 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
            * signal gets 1 ms later; the gain holds over the look-ahead, then releases in ~80 ms */
             float a = oL * e->master_now, b = oR * e->master_now, pk, need;
             int32_t rd;
-            if (!(a == a) || !(b == b)) {
+            if (!(a == a) || !(b == b)) { /* (from the master bus itself: its states start again) */
                 e->nan_count++;
                 a = b = 0.0f;
+                e_zero(e->ms_dc, sizeof e->ms_dc);
+                e_zero(e->ms_f, sizeof e->ms_f);
+                e_zero(e->ms_lo, sizeof e->ms_lo);
+                e_zero(e->ms_hi, sizeof e->ms_hi);
+                e_zero(e->ms_os, sizeof e->ms_os);
             }
             pk = tb_maxf(tb_absf(a), tb_absf(b));
             if (!e->eco) {

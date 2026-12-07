@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 OUT=build/web-dist
 rm -rf "$OUT" && mkdir -p "$OUT/src" "$OUT/kits"
 cc -std=c99 -o build/gen_constants tools/gen_constants.c core/*.c -lm
-./build/gen_constants > web/src/constants.js
+./build/gen_constants > build/constants.js.tmp && mv build/constants.js.tmp web/src/constants.js
 emcc -std=c99 -O2 -ffp-contract=off -Wall -Wno-unused-parameter -Wno-unused-function --no-entry -sSTANDALONE_WASM \
   -sINITIAL_MEMORY=4194304 -sSTACK_SIZE=65536 -sALLOW_MEMORY_GROWTH=0 -sERROR_ON_UNDEFINED_SYMBOLS=1 \
   -o "$OUT/technobox.wasm" web/wasm/tb_wasm.c core/*.c

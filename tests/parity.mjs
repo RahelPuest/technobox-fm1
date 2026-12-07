@@ -3,6 +3,7 @@
 // technobox.wasm in 128-frame blocks. Usage: node tests/parity.mjs WASM KIT REF.f32 SR
 // Tolerance: 1e-5 absolute (see docs/testing.md); bit-identical output is expected and reported.
 import fs from 'node:fs';
+import { K } from '../web/src/constants.js';
 const [wasmPath, kit, ref, srs] = process.argv.slice(2);
 const sr = Number(srs || 48000);
 const { instance } = await WebAssembly.instantiate(fs.readFileSync(wasmPath), {});
@@ -12,8 +13,8 @@ const text = fs.readFileSync(kit);
 new Uint8Array(x.memory.buffer, x.tb_w_text(), text.length).set(text);
 const err = x.tb_w_parse(text.length);
 if (err) { console.error(`parse error line ${err}`); process.exit(1); }
-x.tb_w_cmd(13 /* C_LOAD */, 0, 0, 0);
-x.tb_w_cmd(4 /* C_PLAY */, 0, 0, 0);
+x.tb_w_cmd(K.C_LOAD, 0, 0, 0);
+x.tb_w_cmd(K.C_PLAY, 0, 0, 0);
 const refv = new Float32Array(fs.readFileSync(ref).buffer.slice(0));
 const frames = refv.length / 2;
 let done = 0, maxd = 0, same = 0;

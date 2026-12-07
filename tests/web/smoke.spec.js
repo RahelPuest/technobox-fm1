@@ -169,6 +169,10 @@ test('16 patterns: switch, copy with shift, clear and undo', async ({ page }, in
   await expect.poll(trigs).toBe(0);
   await page.locator('#undo').click();
   await expect.poll(trigs).toBe(n1);
+  await page.locator('#trkClear').click();                     // the selected track's steps (its grid) gone, undoable
+  await expect.poll(trigs).toBe(0);
+  await page.locator('#undo').click();
+  await expect.poll(trigs).toBe(n1);
   await pats.nth(4).click();                                    // an empty pattern
   await expect(pats.nth(4)).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(trigs).toBe(0);

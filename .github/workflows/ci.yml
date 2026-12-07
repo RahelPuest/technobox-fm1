@@ -32,7 +32,7 @@ jobs:
           make browser
       - name: Host simulator (fm1-base)
         run: |
-          sudo apt-get install -y libfribidi0 libraqm0
+          sudo apt-get update && sudo apt-get install -y libfribidi0 libraqm0
           pip install Pillow==11.3.0 fonttools==4.59.0
           make host
       - uses: actions/upload-artifact@v4

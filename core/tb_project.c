@@ -285,9 +285,9 @@ static int parse_step(pc_t *c, int pat, tok_t *tk, int nt)
             }
             if (id < 0 || !tb_param_desc(id)->lockable || !pvalue(id, val_t, &fv))
                 return 0;
-            if (c->p) {
-                if (!tb_lock_put(c->p, pat, t, s, id, id < TP_COUNT ? tb_tparam_clamp(machine, id, fv) : tb_param_clamp(id, fv)))
-                    return 0;
+            if (c->p) { /* (a fifth lock on a step given in two lines: dropped, as live; the check pass let it through,
+                         * so an error here would leave the project half read) */
+                (void)tb_lock_put(c->p, pat, t, s, id, id < TP_COUNT ? tb_tparam_clamp(machine, id, fv) : tb_param_clamp(id, fv));
             } else if (++c->nlock > TB_NLOCKS) {
                 return 0; /* more locks than the project holds */
             }
@@ -504,7 +504,7 @@ static int parse_line(pc_t *c, const char *text, uint32_t n)
     } else if (tok_eq(tk[0], "curve")) {
         int32_t ci, n;
         int k;
-        tb_curve_t cu;
+        tb_curve_t cu = {0}; /* (the points after n: zero, the same on every platform) */
         if (nt < 3 || !inum(tk[1], &ci) || ci < 0 || ci > 1 || !inum(tk[2], &n) || n < 1 || n > TB_SH_NPT || nt != 3 + n)
             return (int)c->line;
         cu.n = (uint8_t)n;
@@ -851,6 +851,8 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
                 float mn, mx, df;
                 uint8_t cv;
                 tb_tparam_range(tr->machine, i, &mn, &mx, &df, &cv);
+                if (t == TRK_KICK && i == TP_SEND)
+                    df = 0.6f; /* (the kick's send starts at 0.6 in a new project: a 0 must be written) */
                 if (tr->p[i] == df || (tr->machine == M_NONE && i >= TP_M0))
                     continue;
                 w_s(&w, "tp ");
@@ -909,13 +911,15 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
                 else if (st->cond == CND_NOTFILL)
                     w_s(&w, " c=nf");
                 else if (st->cond == CND_PROB) {
+                    /* (as the parser takes it: 1..15 sixteenths) */
                     w_s(&w, " c=p");
-                    w_i(&w, st->cond_n * 100 / 16);
-                } else if (st->cond == CND_EVERY) {
+                    w_i(&w, (st->cond_n < 1 ? 1 : st->cond_n > 15 ? 15 : st->cond_n) * 100 / 16);
+                } else if (st->cond == CND_EVERY) { /* (as the engine plays it: n 1..16, k 1..n) */
+                    int n = st->cond_n ? (st->cond_n > 16 ? 16 : st->cond_n) : 1, k = st->cond_k ? st->cond_k : 1;
                     w_s(&w, " c=e");
-                    w_i(&w, st->cond_n);
+                    w_i(&w, n);
                     w_s(&w, ".");
-                    w_i(&w, st->cond_k);
+                    w_i(&w, (k - 1) % n + 1);
                 }
                 for (i = 0; i < nl; i++) {
                     int id = lid[i];

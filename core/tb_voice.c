@@ -120,12 +120,34 @@ void tb_voice_init(tb_voice_t *v, float sr, uint32_t seed)
     tb_voice_set_machine(v, M_NONE);
 }
 
+/* the filter, resonator and line states silent (a machine change, a NaN): no state of one machine is another's,
+ * and FB STAB's write point stays inside its half of the line (WIRE runs it over all of it) */
+static void v_zero(void *p, uint32_t n)
+{
+    uint8_t *b = (uint8_t *)p;
+    while (n--)
+        *b++ = 0;
+}
+static void voice_state_clear(tb_voice_t *v)
+{
+    v_zero(v->z, sizeof v->z);
+    v_zero(v->res, sizeof v->res);
+    v_zero(v->f, sizeof v->f);
+    v_zero(v->lad, sizeof v->lad);
+    v_zero(&v->dc, sizeof v->dc);
+    v_zero(v->ldc, sizeof v->ldc);
+    v_zero(v->line, sizeof v->line);
+    v->lw = 0;
+    v->pk = 0.0f;
+}
+
 void tb_voice_set_machine(tb_voice_t *v, int m)
 {
     int i;
     const tb_machine_desc_t *d = tb_machine_desc(m);
     v->machine = (d->kind == MK_PERC || d->kind == MK_BASS || d->kind == MK_SYNTH) ? m : M_NONE;
     v->on = 0;
+    voice_state_clear(v);
     for (i = 0; i < TB_NMP; i++)
         v->p[i] = d->p[i].def;
     tb_voice_params(v, v->p);
@@ -404,10 +426,8 @@ void tb_voice_trigger(tb_voice_t *v, int note, float vel, float acc, int legato)
 void tb_voice_release(tb_voice_t *v) { v->gate = 0; }
 void tb_voice_panic(tb_voice_t *v)
 {
-    int i;
     v->on = 0;
-    for (i = 0; i < TB_VLINE; i++)
-        v->line[i] = 0.0f;
+    voice_state_clear(v); /* (after a NaN every state, not only the line) */
 }
 
 /* the voice's output; silent and cheap when off */
@@ -671,7 +691,7 @@ float tb_voice_tick(tb_voice_t *v)
     }
     case M_FBSTAB: {
         float l1 = sr / v->hz, l2 = sr / (v->hz * tb_exp2f(p[2] * (1.0f / 12.0f))), c, fb, x, y1, y2, rp;
-        int32_t half = TB_VLINE / 2, w = v->lw, i;
+        int32_t half = TB_VLINE / 2, w = v->lw < TB_VLINE / 2 ? v->lw : 0, i;
         while (l1 > (float)(half - 4))
             l1 *= 0.5f;
         while (l2 > (float)(half - 4))

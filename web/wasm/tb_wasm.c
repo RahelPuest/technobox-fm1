@@ -6,7 +6,7 @@
 #include "../../core/tb_engine.h"
 
 #define EXPORT __attribute__((visibility("default"), used))
-#define TEXT_CAP 262144
+#define TEXT_CAP 1048576 /* a full project (16 dense patterns, every lock) is ~0.4 MB of text */
 
 static tb_engine_t E;
 static float BL[1024], BR[1024];

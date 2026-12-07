@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.6.0"
+#define TB_VERSION_STR "0.6.1"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -104,6 +104,7 @@ typedef struct {
     uint8_t valid, pat_idx;  /* pat_idx: the pattern it was taken from (a recall goes back there) */
     tb_pattern_t pat;
     uint16_t nlock;
+    uint8_t lk_cut;          /* the pattern had more locks than fit: a recall replaces only those kept */
     tb_lock_t lock[TB_SNAP_LOCKS]; /* keys with pattern 0 */
     float g[TB_NGLOBAL];
     tb_curve_t curve[2];
@@ -149,7 +150,7 @@ enum {
     C_PAT_COPY,            /* b: the pattern the playing one is copied into (with its locks) */
     C_UNDO_MARK,           /* keep the project as it is now (before a destructive edit) */
     C_UNDO,                /* a waiting scene/recall: taken back; else back to the kept pattern and globals (again: forward) */
-    C_PAT_CLEAR,           /* b: pattern: its steps and locks cleared (its sounds and lengths kept) */
+    C_PAT_CLEAR,           /* b: pattern (TB_PAT_NOW: the playing one): its steps and locks cleared (sounds, lengths kept) */
     C_SCENE_STORE,         /* b: scene 0..3: the sound as it is now */
     C_SCENE_RECALL,        /* b: scene 0..3, quantized by SN_Q; the waiting one again: taken back */
     C_RUMBLE_PRESET,       /* b: preset: the Rumble's character set (TB_RPRESETS) */
@@ -163,9 +164,14 @@ enum {
                             * it came, in 10 us */
     C_EXT_START,           /* MIDI start (b 0) or continue (b 1): plays from the next tick */
     C_SPP,                 /* b: MIDI song position (sixteenths) */
-    C_ECO                  /* b: 0..2 the CPU guard's level (1: drives and the limiter's look between samples simpler, 2:
+    C_ECO,                 /* b: 0..2 the CPU guard's level (1: drives and the limiter's look between samples simpler, 2:
                             * also the Rumble's sway still) */
+    C_TRK_CLEAR,           /* a: track of the playing pattern, b: TC_STEPS (its steps and locks) or TC_LOCKS (the locks only) */
+    C_TRK_INIT,            /* a: track of the playing pattern: its sound back to its machine's defaults (steps stay) */
+    C_PAT_INIT             /* b: pattern (TB_PAT_NOW: the playing one): as a new project has it (the kit, lengths, sounds; no steps, no locks) */
 };
+enum { TC_STEPS = 0, TC_LOCKS };
+#define TB_PAT_NOW 0xFFu /* C_PAT_CLEAR / C_PAT_INIT: the pattern playing when the command is applied (as C_UNDO_MARK) */
 enum { TS_LEFT = 0, TS_RIGHT, TS_REVERSE };
 /* step fields for C_STEP */
 enum { SFLD_TRIG = 0, SFLD_ACCENT, SFLD_SLIDE, SFLD_NOTE, SFLD_GATE, SFLD_MICRO, SFLD_RATCHET, SFLD_COND, SFLD_COND_N, SFLD_COND_K, SFLD_CLEAR, SFLD_RAMP };

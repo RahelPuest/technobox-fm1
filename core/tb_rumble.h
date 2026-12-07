@@ -41,6 +41,7 @@ enum { RM_HALL = 0, RM_ROLLER, RM_RESON, RM_TAPE, RM_SMEAR, RM_N };
 enum { HC_ROOM = 0, HC_PLATE, HC_HALL };
 
 typedef struct tb_rumble_s {
+    int32_t rs_cap;              /* RESONATOR: each comb's line length (sr/14 + 4) */
     float sr, inv_sr;
     /* pre-delay */
     int16_t pre[TB_PRE_MAX];     /* scale 1/8192 */

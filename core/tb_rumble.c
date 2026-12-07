@@ -17,9 +17,16 @@ static float dly_read(const struct tb_rumble_s *r, float d);
 #define TP_OUT 1.45f
 #define GR_OUT 2.0f /* the hall's return level (set against the 4-line hall it replaced: the same loudness) */
 
+/* (word-wise where it can: a machine change clears ~130 KB inside one render block) */
 static void r_zero(void *p, uint32_t n)
 {
     char *b = (char *)p;
+    if (!((uintptr_t)b & 3u)) {
+        uint32_t *w = (uint32_t *)p;
+        for (; n >= 4u; n -= 4u)
+            *w++ = 0u;
+        b = (char *)w;
+    }
     while (n--)
         *b++ = 0;
 }
@@ -229,7 +236,23 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
     }
     r->plp_on = (uint8_t)(p->postlp_hz < 19999.0f);
     tb_svf_set(&r->plp_c, p->postlp_hz, 0.6f, sr);
-    r->route = (uint8_t)(p->route > RT_MULTI ? RT_REVERB : p->route);
+    { /* another route: a stage that did not run before starts empty (its old tail must not come back) */
+        uint8_t rt = (uint8_t)(p->route > RT_MULTI ? RT_REVERB : p->route);
+        if (rt != r->route && (p->mach <= RM_HALL || p->mach >= RM_N)) { /* (the other machines use the lines their way) */
+            if (r->route == RT_DELAY) { /* the hall did not run */
+                r_zero(r->fdn, sizeof r->fdn);
+                r_zero(r->ap, sizeof r->ap);
+                r_zero(r->pre, sizeof r->pre);
+                r_zero(r->fdn_lp, sizeof r->fdn_lp);
+            }
+            if (r->route == RT_REVERB) { /* the delay did not run */
+                r_zero(r->dly, sizeof r->dly);
+                r->fb_lp.y = 0.0f;
+                r_zero(r->mb_f, sizeof r->mb_f);
+            }
+        }
+        r->route = rt;
+    }
     r->feed_target = (p->sendcut || p->freeze) ? 0.0f : 1.0f;
     r->ret_target = p->mute ? 0.0f : tb_clampf(p->level, 0.0f, 1.5f);
     r->cut_target = 1.0f - tb_clampf(p->cut, 0.0f, 1.0f);
@@ -242,6 +265,8 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
         r_zero(r->fdn, sizeof r->fdn);
         r_zero(r->dly, sizeof r->dly);
         r_zero(r->fdn_lp, sizeof r->fdn_lp);
+        r_zero(r->ap, sizeof r->ap);
+        r_zero(r->pre, sizeof r->pre);
         r->ro_duck = r->ro_sus = r->ro_amp = 0.0f;
         r_zero(r->rs_lp, sizeof r->rs_lp);
         r->tp_hp = r->gr_y = r->fb_lp.y = 0.0f;
@@ -261,6 +286,7 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
         static const float RAT[3] = {1.0f, 1.5f, 2.0f};
         float t60 = 0.3f * tb_exp2f(r->ma * 4.74f);
         int32_t cap = (int32_t)(sr / 14.0f) + 4, off = 0;
+        r->rs_cap = cap; /* (the combs' length, read every sample: worked out here) */
         for (i = 0; i < 3; i++) {
             float len = tb_clampf(sr / (r->root_hz * RAT[i]), 8.0f, (float)(cap - 4));
             r->rs_off[i] = off;
@@ -283,7 +309,7 @@ void tb_rumble_params(tb_rumble_t *r, const tb_rumble_par_t *p)
         r->gr_len = 0.02f * tb_exp2f(r->ma * 3.64f) * sr;
         r->gr_rate = r->root_hz * 0.01f;
         r->gr_spread = r->mb * 0.25f * sr;
-        r->gr_fb = r->frozen ? 0.97f : r->mb * 0.8f;
+        r->gr_fb = r->frozen ? 0.8f : r->mb * 0.8f; /* (four grains in phase sum to 2: x 0.6 x 0.8 stays below 1) */
         break;
     default:
         break;
@@ -323,7 +349,7 @@ static float roller(tb_rumble_t *r)
 static float comb_read(const tb_rumble_t *r, int i)
 {
     float rp = (float)r->rs_wp[i] - r->rs_len[i], fr, a, b;
-    int32_t cap = (int32_t)(r->sr / 14.0f) + 4, i0, i1;
+    int32_t cap = r->rs_cap, i0, i1;
     if (rp < 0.0f)
         rp += (float)cap;
     i0 = (int32_t)rp;
@@ -338,7 +364,7 @@ static float comb_read(const tb_rumble_t *r, int i)
 static float resonator(tb_rumble_t *r, float x)
 {
     float y = 0.0f;
-    int32_t cap = (int32_t)(r->sr / 14.0f) + 4;
+    int32_t cap = r->rs_cap;
     int i;
     for (i = 0; i < 3; i++) {
         float o = comb_read(r, i), w;
@@ -380,12 +406,12 @@ static float tape(tb_rumble_t *r, float x)
 }
 static float smear(tb_rumble_t *r, float x)
 {
-    float y = 0.0f, len = r->gr_len;
+    float y = 0.0f, len = r->gr_len, inv = 1.0f / len;
     int i;
     for (i = 0; i < 4; i++) {
         float g = r->gr_pos[i];
         if (g < 0.0f) { /* waiting to start (staggered), or a new grain: where it reads from */
-            g += 1.0f / len;
+            g += inv;
             if (g >= 0.0f)
                 g = 0.0f;
             r->gr_pos[i] = g;
@@ -401,7 +427,7 @@ static float smear(tb_rumble_t *r, float x)
             }
             back = r->gr_back[i] - g * len * (r->gr_rate - 1.0f);
             y += dly_read(r, tb_clampf(back, 2.0f, (float)(TB_DLY_MAX - 4))) * w * w;
-            g += 1.0f / len;
+            g += inv;
             r->gr_pos[i] = g >= 1.0f ? 0.0f : g;
         }
     }

@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.6.0)
+# TECHNOBOX – Bedienungsanleitung (0.6.1)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -70,6 +70,34 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   k-ter von n Durchläufen). Spurlänge 1–64, Reset nach N Takten (0 = frei laufend; so läuft 15 gegen 16).
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
+
+## Neu in 0.6.1 (2026-12-07): CLEAR / INIT, Code-Audit
+
+Dazu ein vollständiges Code-Audit: Ein quantisierter Pattern-Wechsel spielt den ersten Step nicht mehr doppelt,
+Motion-Spuren und die Pattern-Kette werden gespeichert, Kick-Send 0 und alle Trig-Bedingungen überstehen Speichern
+und Laden, SMEAR mit FREEZE schaukelt sich nicht mehr auf, ein ROUTE-Wechsel bringt keine alte Fahne zurück, ein
+Punch-in bleibt unter GLO/EDIT nicht mehr hängen; im Browser setzt die Shaper-Kurve den richtigen Punkt.
+
+### CLEAR / INIT
+
+**ARP halten + REC halten** öffnet CLEAR / INIT. Zuerst steht CLEAR PATTERN in der Kopfzeile. Wer weiter REC hält,
+wählt mit **PRESET** eine andere Aktion. **REC 1 s halten** führt die gewählte Aktion aus, bei INIT ALL sind es 2 s.
+Jedes Drehen startet die Haltezeit neu; wer früher loslässt, löst nichts aus. Ziel ist immer das laufende Pattern
+(P01 …) bzw. die gewählte Spur (T1–T8).
+
+| Aktion | Was passiert | Zurück |
+|---|---|---|
+| CLEAR PATTERN | Steps und Locks aller Spuren weg; Klänge, Machines und Längen bleiben | SEL + HOME |
+| CLEAR TRACK | Steps und Locks der Spur weg; Klang, Machine und Länge bleiben | SEL + HOME |
+| CLEAR LOCKS | nur die Locks der Spur weg, die Trigs bleiben | SEL + HOME |
+| INIT SOUND | die Parameter der Machine auf ihre Grundwerte, Level/Pan/Send wie neu, Spur-FX aus; Machine und Steps bleiben | SEL + HOME |
+| INIT PATTERN | das laufende Pattern wie in einem neuen Projekt: Standard-Kit, Länge 16, keine Steps, keine Locks | SEL + HOME |
+| INIT ALL | ein neues, leeres Projekt im aktuellen Slot, nur im Stopp | SEL + HOME, solange nichts geändert wurde |
+
+INIT ALL speichert ein geändertes Projekt vorher in seinen Slot. Bis zur ersten Änderung am neuen Projekt holt
+SEL + HOME das alte zurück. Danach überschreibt der Autosave den Slot. Motion-Spuren, Szenen und die Pattern-Kette
+bleiben bei allen Aktionen außer INIT ALL erhalten. Im Browser gibt es dafür die Knöpfe Pattern init, Spur leeren,
+Spur-Locks weg und Sound init.
 
 ## Neu in 0.6.0 (2026-12-07): neue Machines, das Rumble als Machines
 
@@ -231,7 +259,8 @@ abgehört** – bitte vor einem Release anhören.
 - **16 Patterns pro Projekt.** Jedes Pattern hat eigene Steps, Locks, Machines, Klänge und Spurlängen.
   **ARP halten** öffnet die PATTERN-Ebene: weiße Tasten 1–16 wechseln das Pattern (wann: PAT Q, sofort, auf dem
   Beat oder der Eins; das wartende blinkt), **SEL + weiße Taste** kopiert das laufende Pattern dorthin, **REC**
-  leert das laufende Pattern (Klänge und Längen bleiben; SEL + HOME holt es zurück), schwarze Tasten 1–8 schalten
+  1 s halten leert das laufende Pattern (Klänge und Längen bleiben; SEL + HOME holt es zurück; mit PRESET weitere
+  CLEAR-/INIT-Aktionen, siehe CLEAR / INIT), schwarze Tasten 1–8 schalten
   die Spuren stumm (SEL: Solo), **OCT−** Recall, **SEL + OCT+** Snapshot speichern; K1 MORPH, K2 PAT Q, K3 MUTE Q,
   K4 SWING. Bilder mit Inhalt leuchten gedimmt, das laufende hell. Den SONG-Modus gibt es nicht mehr; die
   ARP-Seite heißt LIVE (Quantisierungen, Fill, Makro; PRESET blättert dort durch die Patterns).
@@ -361,7 +390,8 @@ für das Pattern (OCT+ wechselt dorthin, nach PAT Q). Ein Laden lässt sich mit 
 
 **ARP gehalten (PATTERN):** weiße 1–16 die Patterns, SEL + weiße: das laufende dorthin kopieren – auf ein Pattern mit
 Steps erst beim zweiten Druck innerhalb von 2 s (die Taste blinkt schnell; SEL + HOME holt das überschriebene
-zurück); **REC 1 s halten**: das laufende leeren (kürzer: nichts); schwarze 1–8 Mutes, **SEL + schwarze 1–8: Solo**
+zurück); **REC 1 s halten**: das laufende leeren (kürzer: nichts; PRESET bei gehaltenem REC wählt CLEAR TRACK, CLEAR
+LOCKS, INIT SOUND, INIT PATTERN oder INIT ALL); schwarze 1–8 Mutes, **SEL + schwarze 1–8: Solo**
 (alle anderen stumm, nach MUTE Q; nochmal: alle zurück), schwarze 9–11 die Rumble-Schalter. K1 **MORPH** – der Klang
 gleitet vom jetzigen Stand zum Snapshot (stetige Werte blenden, Schalter und Auswahlen wechseln auf halbem Weg; Tempo,
 Master und Live-Einstellungen bleiben). Mit SEL + OCT+ einen Snapshot speichern, wegschrauben, mit MORPH
@@ -400,7 +430,7 @@ damit ein Dreh in der Tonart bleibt; COUNT (BURST) und VOICING (CHORD STAB) gehe
 | ENV | RUMBLE (R SND, DECAY, TONE, R LVL / DUCK, S.LEN, GRIT, SIZE) → SPACE (ROUTE, SYNC, FEEDBK, WIDTH / HP, RESO, GHOST, PRE DRV / CHARACTR, PRE SYNC, PREDLY, DAMP); PRESET: Rumble-Preset, OCT+ lädt | – |
 | LFO | SHAPER (mit Kurve; PRESET wählt ein Kurven-Preset, OCT+ lädt es) | – |
 | FX | FX DELAY → MASTER (FLTR, RESO, LOW, HIGH / DRIVE, GLUE, MASTER) → PUNCH (Ziele, Quantisierung) → ACCENT | **PERFORM**: weiße 1–6 die Punch-ins CUT, SLICE, THROW, BAND, REPEAT, FREEZE (ein wartender blinkt); 7 Fill; 8 Makro; 9–11 Loop 2/4/8 der gewählten Spur – alles gehalten; schwarze 1–8 Spur, 9–11 Rumble-Schalter; K1–K4 die Live-Regler: Master-DJ-Filter, R SND (Send der Kick in den Rumble), Rumble-TONE, THROW-Stärke (die Ziele der Punch-ins stehen auf der PUNCH-Seite). FX loslassen lässt alles los (auch einen Loop, der noch auf seinen Step wartet) |
-| ARP | LIVE: MUTE Q, RECALL Q, PAT Q, Fill-Send / Fill-Shape, Makro-Stärke, MORPH, MORPH TO; PRESET wählt ein Pattern, OCT+ wechselt | **PATTERN**: weiße 1–16 Pattern (PAT Q), SEL + weiße: das laufende dorthin kopieren (auf eins mit Steps: zweimal), REC 1 s halten: das laufende leeren; schwarze 1–8 Spur stumm/laut (wann: MUTE Q, sofort/Beat/Eins; nochmal vor dem Wechsel: zurückgenommen), SEL + schwarze: Solo, 9–11 Rumble-Schalter; SEL + OCT+ Snapshot speichern, OCT− Recall; K1 MORPH, K2 MORPH TO, K3 PAT Q, K4 SWING |
+| ARP | LIVE: MUTE Q, RECALL Q, PAT Q, Fill-Send / Fill-Shape, Makro-Stärke, MORPH, MORPH TO; PRESET wählt ein Pattern, OCT+ wechselt | **PATTERN**: weiße 1–16 Pattern (PAT Q), SEL + weiße: das laufende dorthin kopieren (auf eins mit Steps: zweimal), REC 1 s halten: das laufende leeren (PRESET dabei: CLEAR/INIT-Menü); schwarze 1–8 Spur stumm/laut (wann: MUTE Q, sofort/Beat/Eins; nochmal vor dem Wechsel: zurückgenommen), SEL + schwarze: Solo, 9–11 Rumble-Schalter; SEL + OCT+ Snapshot speichern, OCT− Recall; K1 MORPH, K2 MORPH TO, K3 PAT Q, K4 SWING |
 | GLO | GLOBAL: SWING, LIFE, R LEVEL, FX LEVEL / TEMPO, MASTER | **MUTE · SZENEN**: weiße oder schwarze 1–8 Spur stumm/laut (MUTE Q), SEL + Taste Solo, weiße 16 alle zurück, schwarze 9–11 Rumble-Schalter; weiße 9–12 Szene abrufen (RECALL Q; nochmal: zurückgenommen), SEL + weiße 9–12 speichern; K1 MORPH, K2 MORPH TO, K3 MUTE Q, K4 RECALL Q |
 | REC | GRID an/aus (bei LIVE REC: Aufnahme aus) | + PLAY: LIVE REC an/aus |
 | SAVE · PLAY | Projekt in den Flash; beim Spielen beim nächsten Stopp (der Flash unterbricht den Ton) · Start/Stop (lässt alles los, beendet LIVE REC) | – |

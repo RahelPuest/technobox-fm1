@@ -902,6 +902,121 @@ shot rumble-machines.png
 release EDIT
 wait 50
 expect rmach 1
+# CLEAR / INIT: ARP + REC held, PRESET (REC still held) chooses, the hold does it; SEL + HOME takes it back
+tap REC
+wait 50
+press SEL
+tapkey b3
+release SEL
+wait 50
+expect track 3
+expect steps_on >0
+tap EDIT
+wait 50
+expect page 2
+key w0 down
+wait 30
+turn K1 3
+wait 100
+key w0 up
+wait 50
+expect trk_locks >0
+tap REC
+wait 50
+# let go too early: nothing
+press ARP
+wait 350
+press REC
+wait 400
+release REC
+release ARP
+wait 100
+expect trk_locks >0
+# CLEAR LOCKS: the trigs stay
+press ARP
+wait 350
+press REC
+turn PRESET 2
+wait 50
+expect clr_op 2
+shot clear-menu.png
+wait 1100
+release REC
+release ARP
+wait 100
+expect trk_locks 0
+expect steps_on >0
+# CLEAR TRACK, undone
+press ARP
+wait 350
+press REC
+turn PRESET 1
+wait 1100
+release REC
+release ARP
+wait 100
+expect steps_on 0
+press SEL
+tap HOME
+release SEL
+wait 100
+expect steps_on >0
+# INIT SOUND: the machine's parameters back to their defaults
+turn K1 4
+wait 100
+expect snd_def 0
+press ARP
+wait 350
+press REC
+turn PRESET 3
+wait 1100
+release REC
+release ARP
+wait 100
+expect snd_def 1
+expect steps_on >0
+# INIT PATTERN: no steps, the sounds as new
+press SEL
+tap HOME
+release SEL
+wait 100
+expect snd_def 0
+press ARP
+wait 350
+press REC
+turn PRESET 4
+wait 1100
+release REC
+release ARP
+wait 100
+expect steps_on 0
+expect snd_def 1
+press SEL
+tap HOME
+release SEL
+wait 100
+expect steps_on >0
+# INIT ALL (2 s, stopped): a new project; SEL + HOME loads the one before back from its slot
+press ARP
+wait 350
+press REC
+turn PRESET -1
+wait 50
+expect clr_op 5
+wait 1200
+expect steps_on >0
+wait 1000
+release REC
+release ARP
+wait 200
+expect steps_on 0
+expect init_undo 1
+press SEL
+tap HOME
+release SEL
+wait 200
+expect init_undo 0
+expect steps_on >0
 tap PLAY
 wait 1500
 expect nan 0

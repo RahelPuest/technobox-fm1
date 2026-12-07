@@ -2237,6 +2237,121 @@ static void test_v06(void)
           "project: the 0.6 machines and the Rumble machine read back (err %d)", i);
 }
 
+/* CLEAR TRACK / CLEAR LOCKS / INIT SOUND / INIT PATTERN: what each touches, and undo brings it back */
+static void test_clear_init(void)
+{
+    const tb_track_t *t3, *t4;
+    float v;
+    int i, n;
+    fresh();
+    tb_cmd(&E, C_MACHINE, 3, M_RIM, 0);
+    for (i = 0; i < 16; i += 4) {
+        tb_set_step(&E, 3, i, SFLD_TRIG, 1);
+        tb_set_step(&E, 4, i + 1, SFLD_TRIG, 1);
+        tb_cmd(&E, C_LOCK, 3, (uint16_t)(i | TP_M0 << 6), 0.3f);
+        tb_cmd(&E, C_LOCK, 4, (uint16_t)((i + 1) | TP_M0 << 6), 0.3f);
+    }
+    tb_set_param(&E, 3, TP_M1, 0.9f);
+    tb_set_param(&E, 3, TP_DRV, 0.5f);
+    tb_cmd(&E, C_LEN, 3, 12, 0);
+    run(0.01f, 0);
+    t3 = &E.prj.pat[0].trk[3];
+    t4 = &E.prj.pat[0].trk[4];
+    n = E.prj.nlock;
+    tb_cmd(&E, C_TRK_CLEAR, 3, TC_LOCKS, 0);
+    run(0.01f, 0);
+    CHECK(E.prj.nlock == n - 4 && (t3->st[4].flags & SF_TRIG) && tb_lock_get(&E.prj, 0, 4, 5, TP_M0, &v),
+          "CLEAR LOCKS: the track's 4 locks gone, its trigs and the next track's locks stay (%d -> %d)", n, E.prj.nlock);
+    tb_cmd(&E, C_UNDO_MARK, 0, 0, 0);
+    tb_cmd(&E, C_TRK_CLEAR, 3, TC_STEPS, 0);
+    run(0.01f, 0);
+    for (i = n = 0; i < TB_NSTEP; i++)
+        n += (t3->st[i].flags & SF_TRIG) != 0;
+    CHECK(n == 0 && (t4->st[1].flags & SF_TRIG) && t3->len == 12 && t3->machine == M_RIM && t3->p[TP_M1] == 0.9f,
+          "CLEAR TRACK: its steps gone; the next track, its length, machine and sound stay");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK((t3->st[4].flags & SF_TRIG) != 0, "CLEAR TRACK undone");
+    tb_cmd(&E, C_TRK_INIT, 3, 0, 0);
+    run(0.01f, 0);
+    {
+        float mn, mx, df;
+        uint8_t cv;
+        tb_tparam_range(M_RIM, TP_M1, &mn, &mx, &df, &cv);
+        CHECK(t3->machine == M_RIM && t3->p[TP_M1] == df && t3->p[TP_DRV] == 0.0f && (t3->st[4].flags & SF_TRIG),
+              "INIT SOUND: the machine's defaults, the track FX off; machine and steps stay");
+    }
+    tb_cmd(&E, C_UNDO_MARK, 0, 0, 0);
+    tb_cmd(&E, C_PAT_INIT, 0, 0, 0);
+    run(0.01f, 0);
+    for (i = n = 0; i < TB_NSTEP; i++)
+        n += (t3->st[i].flags & SF_TRIG) != 0 || (t4->st[i].flags & SF_TRIG) != 0;
+    CHECK(n == 0 && E.prj.nlock == 0 && t3->machine == tb_default_machine(3) && t3->len == 16 &&
+              E.voice[1].machine == t3->machine && !tb_pattern_used(&E.prj, 0),
+          "INIT PATTERN: as a new project's pattern, the voice follows its machine");
+    tb_cmd(&E, C_UNDO, 0, 0, 0);
+    run(0.01f, 0);
+    CHECK(t3->machine == M_RIM && (t4->st[1].flags & SF_TRIG) && E.prj.nlock == 4, "INIT PATTERN undone (%d locks)", E.prj.nlock);
+}
+
+/* the audit 2026-12-07 (2): a switch on the bar plays the bar's first step once; saved kick send 0 and odd trig
+ * conditions read back; WIRE -> FB STAB stays inside its line; frozen SMEAR stays bounded */
+static void test_audit2(void)
+{
+    static char buf[200000];
+    uint32_t i, n;
+    int hits = 0, err;
+    float pk;
+    fresh();
+    E.prj.pat[0].trk[TRK_KICK].st[0].flags |= SF_TRIG;
+    E.prj.pat[1].trk[TRK_KICK].st[0].flags |= SF_TRIG;
+    tb_set_param(&E, -1, PAT_Q, 2);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.2f, 0);
+    tb_cmd(&E, C_PATTERN, 0, 1, 0);
+    run(4.0f, 0);
+    for (i = 0; i < E.nlog && i < TB_NLOG; i++)
+        hits += E.log[i].type == EV_TRIG && E.log[i].trk == TRK_KICK && E.log[i].g == 16u;
+    CHECK(E.prj.cur_pat == 1 && hits == 1, "a switch on the bar: its first step plays once (%d hits)", hits);
+    /* save and load: kick send 0, an every-N with k > n, a chance of 16/16 */
+    fresh();
+    tb_set_param(&E, TRK_KICK, TP_SEND, 0.0f);
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 1, SFLD_TRIG, 1);
+    run(0.01f, 0);
+    E.prj.pat[0].trk[2].st[0].cond = CND_EVERY;
+    E.prj.pat[0].trk[2].st[0].cond_n = 2;
+    E.prj.pat[0].trk[2].st[0].cond_k = 3;
+    E.prj.pat[0].trk[2].st[1].cond = CND_PROB;
+    E.prj.pat[0].trk[2].st[1].cond_n = 16;
+    n = tb_project_write(&E.prj, buf, sizeof buf);
+    fresh();
+    err = tb_project_parse(&E, buf, n);
+    CHECK(n > 0 && err == 0 && E.prj.pat[0].trk[TRK_KICK].p[TP_SEND] == 0.0f && E.prj.pat[0].trk[2].st[0].cond_k == 1,
+          "save / load: kick send 0 stays 0, odd trig conditions read back (err %d)", err);
+    /* WIRE ringing, then FB STAB on the same track: no write past the voice's line (its write point starts again) */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 3, M_WIRE, 0);
+    tb_set_step(&E, 3, 0, SFLD_TRIG, 1);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.3f, 0);
+    E.voice[1].lw = TB_VLINE - 10; /* (where WIRE may have left it) */
+    tb_cmd(&E, C_MACHINE, 3, M_FBSTAB, 0);
+    run(1.0f, &pk);
+    CHECK(E.voice[1].lw < TB_VLINE / 2 && E.nan_count == 0, "WIRE -> FB STAB: the write point inside its half (%d)", (int)E.voice[1].lw);
+    /* SMEAR frozen with no spread: the carpet holds, it does not run away */
+    fresh();
+    tb_set_param(&E, -1, R_MACH, RM_SMEAR);
+    tb_set_param(&E, -1, R_MB, 0.0f);
+    tb_set_step(&E, TRK_KICK, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, TRK_KICK, 8, SFLD_TRIG, 1);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.0f, 0);
+    tb_set_param(&E, -1, R_FREEZE, 1);
+    run(4.0f, &pk);
+    CHECK(E.nan_count == 0 && pk < 1.5f && E.rumble.meter_out < 3.0f, "frozen SMEAR bounded (peak %g, rumble %g)", pk, E.rumble.meter_out);
+}
+
 int main(int argc, char **argv)
 {
     const char *kit = argc > 1 ? argv[1] : "kits/01-first-cut.tbx";
@@ -2265,6 +2380,8 @@ int main(int argc, char **argv)
     test_audit_1207();
     test_v05();
     test_v06();
+    test_clear_init();
+    test_audit2();
     {
         int i;
         static const char *kits[] = {"kits/02-dry-hypnotic.tbx", "kits/03-industrial-fm.tbx", "kits/04-freeze-slice.tbx", "kits/05-roller.tbx"};

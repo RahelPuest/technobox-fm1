@@ -157,6 +157,8 @@ static const struct { uint8_t btn, n, pg[GRP_MAX]; } GROUP[] = {
     {B_GLO, 1, {PG_GLOBAL}},
 };
 #define NGROUP ((int)(sizeof GROUP / sizeof GROUP[0]))
+/* a millisecond time not yet reached (wrap-safe: plat_ms wraps after 49.7 days) */
+#define MS_BEFORE(now, t) ((int32_t)((uint32_t)(now) - (uint32_t)(t)) < 0)
 static const char *const TRK_NAME[TB_NTRK] = {"KICK", "RUMBLE", "T3", "T4", "T5", "T6", "T7", "T8"};
 static const char *const PI_NAME[PI_N] = {"CUT", "SLICE", "THROW", "BAND", "REPEAT", "FREEZE", "TAPE"};
 #define NONE -1
@@ -233,11 +235,14 @@ static struct {
     uint32_t linger_until;
     int8_t copy_k;         /* ARP + SEL + white onto a pattern with content: the key pressed once (a second copies) */
     uint32_t copy_t;
-    uint8_t rec_clear;     /* ARP + REC down: the playing pattern is cleared when REC is held 1 s */
+    uint8_t rec_clear;     /* ARP + REC down: the CLEAR / INIT choice (clr_op) is done when REC is held 1 s (INIT ALL 2 s) */
+    uint8_t clr_op;        /* CL_*: what ARP + REC clears; PRESET while REC is held chooses (the hold starts again) */
+    uint8_t init_undo;     /* INIT ALL done, the project before it in its slot: SEL + HOME loads it back (till a change) */
     uint32_t rec_t0;
     uint8_t save_pend;     /* SAVE while playing: the save waits for the stop */
     uint8_t save_fail;     /* the last save failed: no autosave until the project changes */
     uint32_t fail_hash;
+    uint32_t hash_now;     /* prj_hash as prj_dirty last took it (every 500 ms) */
     uint32_t pop_t;        /* the knob turned last: its help shows after it rests */
     char msg[2][24];
     uint32_t msg_until;
@@ -350,7 +355,7 @@ static int seq_step(void)
 {
     if (ui.held >= 0)
         return ui.held;
-    return ui.page == PG_SEQ && ui.linger >= 0 && plat_ms() < ui.linger_until ? ui.linger : -1;
+    return ui.page == PG_SEQ && ui.linger >= 0 && MS_BEFORE(plat_ms(), ui.linger_until) ? ui.linger : -1;
 }
 static int page_id(int r, int k)
 {
@@ -706,7 +711,7 @@ static void scene_key(int k, int sel)
         tb_cmd(&eng, C_SCENE_STORE, 0, (uint16_t)k, 0);
         app_say(SN[k], "STORED");
     } else if (!eng.prj.scene[k].valid) {
-        app_say(SN[k], "EMPTY  SEL+KEY STORES");
+        app_say(SN[k], "EMPTY SEL+KEY STORES");
     } else if (eng.scene_pend == k + 1) { /* again before it lands: called off (the engine drops it) */
         tb_cmd(&eng, C_SCENE_RECALL, 0, (uint16_t)k, 0);
         app_say(SN[k], "CALLED OFF");
@@ -784,7 +789,7 @@ static void mach_key(int w, int b)
     }
     undo_mark();
     tb_cmd(&eng, C_MACHINE, ui.trk, (uint16_t)m, 0);
-    app_say(m == M_NONE ? "TRACK EMPTY" : tb_machine_desc(m)->label, "LOADED  SEL+HOME UNDO");
+    app_say(m == M_NONE ? "EMPTY" : tb_machine_desc(m)->label, "IN  SEL+HOME UNDO"); /* (one line in the layer) */
 }
 /* SEL + REC: the track's sound varied inside its sweet spot: each parameter between where it is and its default,
  * plus a random step, never the outer 5 %; TUNE and GLIDE stay (the key, the slides) */
@@ -810,7 +815,7 @@ static void randomize_sound(void)
         k = k < 0.05f ? 0.05f : (k > 0.95f ? 0.95f : k);
         tb_set_param(&eng, ui.trk, TP_M0 + i, tb_tparam_from_knob(m, TP_M0 + i, k));
     }
-    app_say("RANDOM", "SWEET SPOT  SEL+HOME UNDO");
+    app_say("RANDOM", "SWEETSPOT SEL+HOME UNDO");
 }
 static void set_page(int pg)
 {
@@ -1035,6 +1040,7 @@ static void white_pat(int k, int sel)
     app_say(t, k == eng.prj.cur_pat ? "PLAYS" : when_text(PAT_Q));
 }
 
+static void clr_show(void);
 static void select_track(int k)
 {
     if (k == ui.trk)
@@ -1042,8 +1048,13 @@ static void select_track(int k)
     ui.trk = (uint8_t)k;
     ui.spage = 0;
     ui.browse = BR_NONE;
+    ui.linger = -1; /* (the step edited last belongs to the track before) */
     held_end();
     app_say("TRACK", trk_label(k));
+    if (ui.rec_clear) { /* ARP + REC held: the new target shown, the hold starts again */
+        ui.rec_t0 = plat_ms();
+        clr_show();
+    }
 }
 
 /* black keys in GRID and PERFORM: 1..8 the track, 9..11 the Rumble's toggles (ARP and GLO held: 1..8 mutes, 9..11
@@ -1069,23 +1080,26 @@ static uint32_t prj_hash(void)
     uint32_t h = 2166136261u, i, n = (uint32_t)((const uint8_t *)&eng.prj.lock[eng.prj.nlock] - b); /* the locks in use */
     for (i = 0; i < n; i++)
         h = (h ^ b[i]) * 16777619u;
-    b = (const uint8_t *)eng.prj.scene; /* and the scenes (after the lock list) */
-    for (i = 0; i < sizeof eng.prj.scene; i++)
+    b = (const uint8_t *)eng.prj.scene; /* and the rest after the lock list: scenes, the chain, the motion lanes */
+    n = (uint32_t)((const uint8_t *)(&eng.prj + 1) - b);
+    for (i = 0; i < n; i++)
         h = (h ^ b[i]) * 16777619u;
     return h;
 }
 static int prj_dirty(void)
 {
-    static uint32_t t, h;
+    static uint32_t t;
     uint32_t now = plat_ms();
     if (now - t >= 500u || !t) {
         t = now | 1u;
-        h = prj_hash();
+        ui.hash_now = prj_hash();
         if (!ui.saved_hash && eng.cmd_r == eng.cmd_w && !eng.load_pending)
-            ui.saved_hash = h; /* the project as it came up (loaded or the demo) is clean */
+            ui.saved_hash = ui.hash_now; /* the project as it came up (loaded or the demo) is clean */
     }
-    return h != ui.saved_hash;
+    return ui.hash_now != ui.saved_hash;
 }
+/* changed since saved or loaded, now (not the half-second-old answer of prj_dirty): before a project is replaced */
+static int prj_changed(void) { return ui.saved_hash && prj_hash() != ui.saved_hash; }
 static int blink(void);
 static int fast_blink(void) { return (plat_ms() / 100u) & 1u; }
 /* black 9..11: SEND CUT, RETURN MUTE, FREEZE lit when on, dim when off (in every layer that has them) */
@@ -1228,7 +1242,7 @@ static void lights(uint32_t btn)
         lb |= 1u << B_PLAY;
     if (ui.save_pend ? fast_blink() : (prj_dirty() && blink())) /* unsaved: SAVE blinks; waiting for the stop: fast */
         lb |= 1u << B_SAVE;
-    if (ui.browse && plat_ms() < ui.browse_until && blink()) /* a PRESET choice armed: OCT+ loads, OCT- keeps */
+    if (ui.browse && MS_BEFORE(plat_ms(), ui.browse_until) && blink()) /* a PRESET choice armed: OCT+ loads, OCT- keeps */
         lb |= 1u << B_OCTUP | 1u << B_OCTDN;
     plat_lights(lb | btn, lk & ~dk, db & ~(lb | btn), dk, 1);
 }
@@ -1316,6 +1330,7 @@ static void do_save(int autosave)
     if (r == 0) {
         ui.saved_hash = prj_hash();
         ui.save_fail = 0;
+        ui.init_undo = 0; /* (the slot holds this one now) */
         app_say(autosave ? "SAVED" : "SAVE", autosave ? "AUTOSAVE" : "DONE");
     } else { /* no autosave again until the project changes (each try stops the sound) */
         ui.save_fail = 1;
@@ -1398,11 +1413,40 @@ static void chain_add(int w)
     ui.lay_used = 1;
 }
 
+/* the project replaced by slot sl's (-1: a new, empty one). The engine silenced first: PANIC applied (the render
+ * drains the queue; a MIDI start queued before it shows as playing then), because the parse writes the project the
+ * render reads. 0 done; -2 playing; else the parse's error (nothing changed) */
+static int project_replace(int sl)
+{
+    uint32_t t0 = plat_ms(), n;
+    int err;
+    tb_cmd(&eng, C_PANIC, 0, 0, 0);
+    for (n = 0; eng.cmd_r != eng.cmd_w && n < 1000000u && plat_ms() - t0 < 100u; n++)
+        ; /* (the simulator renders between the main loop's steps: there it just runs out) */
+    if (eng.playing)
+        return -2;
+    err = sl >= 0 ? project_load(sl) : tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u);
+    if (err)
+        return err;
+    tb_cmd(&eng, C_LOAD, 0, 0, 0);
+    ui.saved_hash = 0; /* (the project as it came up is clean) */
+    ui.save_fail = 0;
+    ui.chain_n = 0;
+    ui.init_undo = 0;
+    ui.spage = 0;
+    ui.linger = -1;
+    ui.browse = BR_NONE;
+    ui.copy_k = -1;
+    ui.pat_hold = -1;
+    held_end();
+    return 0;
+}
+
 /* another project slot: stopped only (the flash stops the sound); this one saved first if it changed */
 static void slot_switch(int v)
 {
     char t[8] = {'S', 'L', 'O', 'T', ' ', 0, 0, 0};
-    int used = slot_used(v);
+    int used = slot_used(v), r;
     t[5] = (char)('1' + v);
     if (v == slot_now) {
         app_say(t, "PLAYS ALREADY");
@@ -1412,25 +1456,118 @@ static void slot_switch(int v)
         app_say(t, "STOP FIRST");
         return;
     }
-    if (prj_dirty()) {
-        int r = project_save();
+    if (prj_changed()) {
+        r = project_save();
         if (r != 0) {
-            app_say("SLOT", r == -1 ? "THIS ONE TOO BIG: NOT SAVED" : "SAVE FAILED: STAYED");
+            app_say("SLOT", r == -1 ? "TOO BIG: NOT SAVED" : "SAVE FAILED: STAYED");
             return;
         }
     }
-    tb_cmd(&eng, C_PANIC, 0, 0, 0);
-    if (used ? project_load(v) != 0 : tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u) != 0) {
-        app_say(t, "DAMAGED: NOT LOADED");
+    r = project_replace(used ? v : -1);
+    if (r != 0) {
+        app_say(t, r == -2 ? "STOP FIRST" : "DAMAGED: NOT LOADED");
         return;
     }
-    tb_cmd(&eng, C_LOAD, 0, 0, 0);
     slot_now = (uint8_t)v;
     slot_remember();
-    ui.saved_hash = 0; /* (the project as it came up is clean) */
-    ui.save_fail = 0;
-    ui.chain_n = 0;
     app_say(t, used ? "LOADED" : "EMPTY: A NEW PROJECT");
+}
+
+/* INIT ALL: a new project in this slot, stopped; the one before saved first if it changed, so that SEL + HOME can
+ * load it back until the new one is changed or saved (then the slot holds the new one) */
+static void init_all(void)
+{
+    int r;
+    if (eng.playing) {
+        app_say("INIT ALL", "STOP FIRST");
+        return;
+    }
+    if (prj_changed()) {
+        r = project_save();
+        if (r != 0) {
+            app_say("INIT ALL", r == -1 ? "TOO BIG: NOT DONE" : "SAVE FAILED");
+            return;
+        }
+    }
+    r = project_replace(-1);
+    if (r != 0) {
+        app_say("INIT ALL", "STOP FIRST");
+        return;
+    }
+    ui.init_undo = (uint8_t)slot_used(slot_now);
+    app_say("INIT ALL", ui.init_undo ? "SEL+HOME: OLD BACK" : "NEW PROJECT");
+}
+/* SEL + HOME after INIT ALL (nothing changed since): the project before it, from its slot */
+static void init_all_undo(void)
+{
+    int r;
+    if (eng.playing) { /* (the way back stays: stop, then SEL + HOME) */
+        app_say("INIT ALL", "STOP FIRST");
+        return;
+    }
+    r = project_replace(slot_now);
+    if (r != 0) {
+        if (r != -2)
+            ui.init_undo = 0;
+        app_say("INIT ALL", r == -2 ? "STOP FIRST" : "OLD ONE DAMAGED");
+        return;
+    }
+    app_say("INIT ALL", "TAKEN BACK");
+}
+
+/* ARP + REC held: CLEAR / INIT; PRESET (REC still held) chooses, the hold does it (the header holds ~27 characters) */
+enum { CL_PAT = 0, CL_TRK, CL_LOCKS, CL_SOUND, CL_PINIT, CL_ALL, CL_N };
+static const char *const CL_NAME[CL_N] = {"CLEAR PATTERN", "CLEAR TRACK", "CLEAR LOCKS", "INIT SOUND", "INIT PATTERN",
+                                          "INIT ALL"};
+static const char *const CL_DONE[CL_N] = {"CLEARED", "CLEARED", "NO LOCKS", "SOUND NEW", "AS NEW", ""};
+/* what it works on: the playing pattern (P01) or the selected track (T1..T8) */
+static void clr_target(char *t)
+{
+    if (ui.clr_op == CL_PAT || ui.clr_op == CL_PINIT) {
+        pat_text(t, eng.prj.cur_pat);
+    } else if (ui.clr_op == CL_ALL) {
+        t[0] = 0;
+    } else {
+        t[0] = 'T';
+        t[1] = (char)('1' + ui.trk);
+        t[2] = 0;
+    }
+}
+static void clr_show(void)
+{
+    char t[24], n[4];
+    t[0] = 0;
+    text_cat(t, CL_NAME[ui.clr_op]);
+    clr_target(n);
+    if (n[0]) {
+        text_cat(t, " ");
+        text_cat(t, n);
+    }
+    app_say(t, ui.clr_op == CL_ALL ? "HOLD 2S" : "HOLD 1S");
+    ui.msg_until = plat_ms() + 4000u;
+}
+static void clr_do(void)
+{
+    char n[4], t[24];
+    if (ui.clr_op == CL_ALL) {
+        init_all();
+        return;
+    }
+    undo_mark();
+    if (ui.clr_op == CL_PAT)
+        tb_cmd(&eng, C_PAT_CLEAR, 0, TB_PAT_NOW, 0);
+    else if (ui.clr_op == CL_TRK || ui.clr_op == CL_LOCKS)
+        tb_cmd(&eng, C_TRK_CLEAR, ui.trk, ui.clr_op == CL_TRK ? TC_STEPS : TC_LOCKS, 0);
+    else if (ui.clr_op == CL_SOUND)
+        tb_cmd(&eng, C_TRK_INIT, ui.trk, 0, 0);
+    else
+        tb_cmd(&eng, C_PAT_INIT, 0, TB_PAT_NOW, 0);
+    clr_target(n);
+    t[0] = 0;
+    text_cat(t, n);
+    text_cat(t, " ");
+    text_cat(t, CL_DONE[ui.clr_op]);
+    app_say(t, "SEL+HOME UNDO");
 }
 
 static void input(void)
@@ -1455,7 +1592,8 @@ static void input(void)
                 tb_cmd(&eng, C_CLOCK, 0, (uint16_t)(age > 65535u ? 65535u : age), iv > 0.25f ? 0.0f : iv);
             continue;
         }
-        ui.act_t = now; /* playing from outside is playing: no autosave under it */
+        if (st == 0xFAu || st == 0xFBu || st == 0xFCu || (st & 0xE0u) == 0x80u)
+            ui.act_t = now; /* transport and notes: playing from outside, no autosave under it (not Active Sensing) */
         if (st == 0xFAu || st == 0xFBu) /* start, continue: with CLK IN on the next tick (continue: at the song position) */
             tb_cmd(&eng, ext ? C_EXT_START : C_PLAY, 0, (uint16_t)(st == 0xFBu), 0);
         else if (st == 0xF2u)
@@ -1476,28 +1614,40 @@ static void input(void)
     /* a held FX / ARP / EDIT / GLO becomes its layer after 300 ms, or at once with a key (unless keys were sounding
      * when it went down: then the next key still plays) or a knob (a latched PERFORM waits under it) */
     if (ui.lay_pend && (now - ui.lay_t0 >= 300u || ((keys & ~ui.keys) && !ui.lay_busy) || any_enc ||
-                        (ui.lay_pend == LY_SONG && (btn & ~ui.btn & (1u << B_REC | 1u << B_OCTUP | 1u << B_OCTDN))))) {
+                        (ui.lay_pend == LY_SONG && (btn & ~ui.btn & (1u << B_REC | 1u << B_OCTUP | 1u << B_OCTDN))) ||
+                        (ui.lay_pend == LY_MACH && (btn & ~ui.btn & (1u << B_OCTUP | 1u << B_OCTDN))))) {
         layer_leave();
         layer_begin(ui.lay_pend);
         ui.lay_pend = 0;
         keys_release_all();
     }
-    if (ui.linger >= 0 && ui.held < 0 && (now >= ui.linger_until || ui.page != PG_SEQ)) { /* the lingering step gone */
+    if (ui.linger >= 0 && ui.held < 0 && (!MS_BEFORE(now, ui.linger_until) || ui.page != PG_SEQ)) { /* the lingering step gone */
         ui.linger = -1;
         if (ui.held < 0 && ui.row >= nrows())
             ui.row = 0;
         ui.redraw = 1;
     }
-    if (ui.rec_clear && (ui.layer != LY_SONG || !(btn >> B_REC & 1u))) { /* ARP + REC let go before the second */
+    if (ui.rec_clear && (ui.layer != LY_SONG || !(btn >> B_REC & 1u))) { /* ARP + REC let go too early: nothing */
         ui.rec_clear = 0;
-        app_say("CLEAR", "HOLD REC 1 S");
-    } else if (ui.rec_clear && now - ui.rec_t0 >= 1000u) { /* held 1 s: the playing pattern cleared (undoable) */
-        char n[4];
+        app_say(CL_NAME[ui.clr_op], "NOT DONE: HOLD");
+    } else if (ui.rec_clear && now - ui.rec_t0 >= (ui.clr_op == CL_ALL ? 2000u : 1000u)) { /* held: done (undoable) */
         ui.rec_clear = 0;
-        undo_mark();
-        tb_cmd(&eng, C_PAT_CLEAR, 0, eng.prj.cur_pat, 0);
-        pat_text(n, eng.prj.cur_pat);
-        app_say(n, "CLEARED  SEL+HOME UNDO");
+        clr_do();
+    }
+    if (ui.init_undo && ui.saved_hash && prj_dirty()) /* the new project changed: the old one is no longer kept */
+        ui.init_undo = 0;
+    { /* another pattern plays (a switch, the chain, an undo, a load): a held step ends there (its release toggles
+       * nothing in the new one), the step page stays inside the track's length */
+        static uint8_t pat_was = 0xFF;
+        if (eng.prj.cur_pat != pat_was) {
+            if (pat_was != 0xFF) {
+                held_end();
+                ui.linger = -1;
+            }
+            pat_was = eng.prj.cur_pat;
+        }
+        if (!(btn >> B_SEQ & 1u) && ui.spage && ui.spage * 16 >= trk_len())
+            ui.spage = (uint8_t)((trk_len() - 1) / 16);
     }
     for (k = 0; k < NKEYS; k++) {
         uint32_t bit = 1u << k;
@@ -1511,6 +1661,12 @@ static void input(void)
             key_play((int)k, 0, 0);
             continue;
         }
+        if (up && w >= 0 && (ui.perf_keys >> w & 1u)) { /* a PERFORM key: its punch-in ends, whatever layer is up now */
+            white_perf(w, 0);
+            continue;
+        }
+        if (down && sel)
+            ui.sel_used = 1; /* (SEL with a key: a combination, its release no page step) */
         if (ui.layer == LY_NONE && ui.held < 0 && w >= 0 && (btn >> B_SEQ & 1u)) { /* SEQ held + white: the track ends there */
             if (down) {
                 char t[8];
@@ -1593,17 +1749,14 @@ static void input(void)
         }
         if (sel && down)
             ui.sel_used = 1;
-        if (k == B_REC && ui.layer == LY_SONG) { /* in the PATTERN layer: REC held 1 s clears the playing pattern */
+        if (k == B_REC && ui.layer == LY_SONG) { /* in the PATTERN layer: REC held 1 s clears (PRESET: what) */
             if (down) {
-                char n[4], t[24];
                 ui.lay_used = 1;
+                ui.rec_used = 1; /* (its release, after ARP's, is no GRID tap) */
                 ui.rec_clear = 1;
                 ui.rec_t0 = now;
-                pat_text(n, eng.prj.cur_pat);
-                t[0] = 0;
-                text_cat(t, "HOLD 1 S: CLEAR ");
-                text_cat(t, n);
-                app_say("REC", t);
+                ui.clr_op = CL_PAT;
+                clr_show();
             }
             continue;
         }
@@ -1676,6 +1829,10 @@ static void input(void)
             continue;
         if (k == B_HOME && sel) { /* SEL + HOME: a waiting scene / recall called off, else undo (again: redo) */
             ui.sel_used = 1;
+            if (ui.init_undo && !eng.scene_pend && !eng.recall_pend && (!ui.saved_hash || prj_hash() == ui.saved_hash)) {
+                init_all_undo();
+                continue;
+            }
             if (eng.scene_pend || eng.recall_pend)
                 app_say("CALLED OFF", eng.scene_pend ? "THE SCENE" : "THE RECALL");
             else
@@ -1756,11 +1913,12 @@ static void input(void)
                 ui.lay_used = 1;
                 ui.mach_pg = (uint8_t)(k == B_OCTUP);
                 ui.redraw = 1;
-            } else if (sel && k == B_OCTUP && ui.held < 0) { /* SEL + OCT+: redo (forward again after undos) */
+            } else if (sel && k == B_OCTUP && ui.held < 0 && !(ui.browse && MS_BEFORE(now, ui.browse_until))) {
+                /* SEL + OCT+: redo (forward again after undos; not while a PRESET choice waits for its OCT+) */
                 ui.sel_used = 1;
                 app_say("REDO", eng.redo_ok ? "SEL+HOME: BACK AGAIN" : "NOTHING TO REDO");
                 tb_cmd(&eng, C_REDO, 0, 0, 0);
-            } else if (ui.browse && now < ui.browse_until) { /* a PRESET choice: OCT+ loads it, OCT- drops it */
+            } else if (ui.browse && MS_BEFORE(now, ui.browse_until)) { /* a PRESET choice: OCT+ loads it, OCT- drops it */
                 if (k == B_OCTUP) {
                     if (ui.browse == BR_SLOT) {
                         slot_switch(ui.browse_v);
@@ -1857,6 +2015,10 @@ static void input(void)
             ui.sel_used = 1;
         if (ui.held >= 0) { /* a held step: its note */
             q_turn(Q_NOTE, e);
+        } else if (ui.rec_clear) { /* ARP + REC held: what CLEAR / INIT does (the hold starts again) */
+            ui.clr_op = (uint8_t)((ui.clr_op + CL_N + dir) % CL_N);
+            ui.rec_t0 = now;
+            clr_show();
         } else if ((btn >> B_SEQ & 1u) && ui.layer == LY_NONE) { /* SEQ held + PRESET: the track reversed */
             if (!ui.seq_marked) {
                 undo_mark();
@@ -1936,7 +2098,7 @@ static void input(void)
     /* autosave (as JUNGLE OS / TONIC): stopped, hands off and the whole output silent for 3 s, the project changed;
      * after a failed save only once the project changed again */
     if (!eng.playing && now - ui.act_t > 3000u && eng.peak_l + eng.peak_r < 0.001f && prj_dirty() &&
-        !(ui.save_fail && prj_hash() == ui.fail_hash)) {
+        !(ui.save_fail && ui.hash_now == ui.fail_hash)) {
         do_save(1);
         ui.act_t = now;
     }
@@ -2753,7 +2915,7 @@ static void draw(void)
         o_page();
         o_keys();
     }
-    if (now < ui.msg_until) {
+    if (MS_BEFORE(now, ui.msg_until)) {
         if (ui.msg_pop)
             o_popup();
         else
@@ -2802,9 +2964,9 @@ void app_frame(void)
     input();
     cpu_guard(now);
     ann_tick(now);
-    if (eng.cur_step != last_step || (ui.msg_until && now >= ui.msg_until)) {
+    if (eng.cur_step != last_step || (ui.msg_until && !MS_BEFORE(now, ui.msg_until))) {
         last_step = eng.cur_step;
-        if (now >= ui.msg_until)
+        if (!MS_BEFORE(now, ui.msg_until))
             ui.msg_until = 0;
         ui.redraw = 1;
     }
@@ -2830,6 +2992,25 @@ int app_expect(const char *what, int *got)
     }
     else if (!strcmp(what, "page"))
         *got = ui.page;
+    else if (!strcmp(what, "clr_op"))
+        *got = ui.clr_op;
+    else if (!strcmp(what, "init_undo"))
+        *got = ui.init_undo;
+    else if (!strcmp(what, "trk_locks")) { /* the selected track's locks in the playing pattern */
+        int i, n = 0;
+        for (i = 0; i < TB_NSTEP; i++)
+            n += step_nlocks(ui.trk, i);
+        *got = n;
+    } else if (!strcmp(what, "snd_def")) { /* the selected track's machine parameters all at their defaults */
+        int i, d = 1;
+        float mn, mx, df;
+        uint8_t cv;
+        for (i = TP_M0; i <= TP_M7; i++) {
+            tb_tparam_range(cur_trk()->machine, i, &mn, &mx, &df, &cv);
+            d &= cur_trk()->p[i] == df;
+        }
+        *got = d;
+    }
     else if (!strcmp(what, "trkfx_flt_milli"))
         *got = (int)(tb_param_get(&eng, ui.trk, TP_FLT) * 1000.0f);
     else if (!strcmp(what, "steps_on")) { /* the selected track's trigs */

@@ -18,9 +18,14 @@ ENV_SH="${FM1_ENV:-$ROOT/../jungle_os/tools/env.sh}"
 command -v emcc >/dev/null || { echo "make_site: no emcc (Emscripten) for the browser emulator" >&2; exit 1; }
 APP="$ROOT/firmware/technobox"
 OUT=release/site
-python3 base/tools/build.py "$APP" --release "$V" | grep -E '^  (ok|FAIL)|^package|rror' || true
-python3 base/tools/build.py "$APP" --web --release "$V" | grep -E '^emu|rror' || true
 PKG="$APP/build/technobox-$V.fwsc"
+rm -f "$PKG" # (a package left by an earlier build never passes as this one)
+LOG="$(mktemp)"
+trap 'rm -f "$LOG"' EXIT
+python3 base/tools/build.py "$APP" --release "$V" > "$LOG" 2>&1 || { cat "$LOG" >&2; echo "make_site: device build failed" >&2; exit 1; }
+grep -E '^  (ok|FAIL)|^package|rror' "$LOG" || true
+python3 base/tools/build.py "$APP" --web --release "$V" > "$LOG" 2>&1 || { cat "$LOG" >&2; echo "make_site: emulator build failed" >&2; exit 1; }
+grep -E '^emu|rror' "$LOG" || true
 [ -f "$PKG" ] || { echo "make_site: no $PKG" >&2; exit 1; }
 mkdir -p release
 cp "$PKG" release/
