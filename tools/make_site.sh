@@ -42,6 +42,11 @@ rm -rf "$OUT/emu/o2" "$OUT/studio" && cp -R build/web-dist "$OUT/studio"
 # the pages show the shown name, not the file stem (identifiers, storage keys and file names left as they are)
 find "$OUT" \( -name '*.html' -o -name 'app.js' \) ! -path "$OUT/studio/*" -exec \
     perl -pi -e 's/(?<!id: ")technobox(?![-\w.\/]|\.fwsc)/TECHNOBOX/g' {} +
+# the emulator's files under their content's hash: a browser holding an older app.wasm (GitHub Pages: 10 minutes, a
+# browser's own cache longer) loads the new one at once
+H="$(shasum -a 256 "$OUT/emu/app.wasm" | cut -c1-12)"
+perl -pi -e "s/fetch\(\"app\.wasm\"\)/fetch(\"app.wasm?v=$H\")/; s/addModule\(\"(app_worklet|worklet)\.js\"\)/addModule(\"\$1.js?v=$H\")/g; s/import\(\"\.\/app\.js\"\)/import(\".\/app.js?v=$H\")/" "$OUT/emu/index.html"
+grep -q "app.wasm?v=$H" "$OUT/emu/index.html" || { echo "make_site: the emulator's cache key not set" >&2; exit 1; }
 touch "$OUT/.nojekyll"
 (cd release && shasum -a 256 *.fwsc > SHA256SUMS)
 echo "make_site: release/site ready for $V"
