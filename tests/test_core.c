@@ -619,6 +619,101 @@ static void test_finish(void)
     CHECK(tb_scene_skip(MS_FINISH), "the scenes and MORPH leave FINISH alone");
 }
 
+/* 0.9: the 303 machine, notes held over steps, each track's duck by the kick or a beat, the 303 line */
+static void test_09(void)
+{
+    float pk, r, e1, e2;
+    int i, n = 0, same = 1, diff = 0;
+    tb_step_t a[16];
+    /* the 303: sounds, bounded at every extreme, no NaN */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 130);
+    tb_cmd(&E, C_MACHINE, 2, M_TB303, 0);
+    for (i = 0; i < 16; i++) {
+        tb_set_step(&E, 2, i, SFLD_TRIG, 1);
+        tb_set_step(&E, 2, i, SFLD_NOTE, (float)(36 + (i * 5) % 13));
+        if (i % 3 == 0)
+            tb_set_step(&E, 2, i, SFLD_ACCENT, 1);
+        if (i % 4 == 1)
+            tb_set_step(&E, 2, i, SFLD_SLIDE, 1);
+    }
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    r = run(2.0f, &pk);
+    CHECK(r > 0.02f && pk < 1.0f && E.nan_count == 0, "303: a line sounds (rms %g, peak %g)", r, pk);
+    tb_set_param(&E, 2, TP_M2, 1.0f);
+    tb_set_param(&E, 2, TP_M3, 1.0f);
+    tb_set_param(&E, 2, TP_M5, 1.0f);
+    tb_set_param(&E, 2, TP_M6, 1.0f);
+    tb_set_param(&E, 2, TP_M1, 5000.0f);
+    r = run(2.0f, &pk);
+    CHECK(pk < 1.0f && E.nan_count == 0, "303: RESO, ENV MOD, ACCENT, DISTORT full: bounded (rms %g, peak %g)", r, pk);
+    tb_set_param(&E, 2, TP_SEND, 0.0f);
+    tb_set_param(&E, 2, TP_M7, 0.0f);
+    run(3.0f, 0);
+    e1 = (float)fabs(E.fx_lp);
+    tb_set_param(&E, 2, TP_M7, 1.0f);
+    run(1.0f, 0);
+    CHECK(fabsf(E.fx_lp) > e1 + 1e-4f, "303 DELAY: it sends into the FX delay (%g after %g)", fabsf(E.fx_lp), e1);
+    /* a note held 14 steps, another 16 from step 4: the first's end leaves the second sounding */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120); /* a step: 0.125 s */
+    tb_cmd(&E, C_MACHINE, 2, M_PULSE, 0);
+    tb_cmd(&E, C_LEN, 2, 32, 0);
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 0, SFLD_GATE, 212);
+    run(0.01f, 0);
+    CHECK(E.prj.pat[0].trk[2].st[0].gate == 212 && fabsf(tb_gate_steps(212) - 14.0f) < 1e-6f, "a gate of 14 steps is kept");
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.2f, 0);
+    CHECK(E.voice[0].gate, "a 14-step note still held after 9.6 steps (on %d gate %d)", E.voice[0].on, E.voice[0].gate);
+    run(0.6f, 0);
+    CHECK(!E.voice[0].gate, "and let go after 14 steps");
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 2, M_PULSE, 0);
+    tb_cmd(&E, C_LEN, 2, 32, 0);
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 0, SFLD_GATE, 212);
+    tb_set_step(&E, 2, 4, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 4, SFLD_GATE, 214);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.9f, 0);
+    CHECK(E.voice[0].gate, "an earlier note's long gate does not close a later note");
+    /* the duck by a beat: up at each quarter, down again before the next */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 2, M_DRONE, 0);
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_param(&E, 2, TP_DUCK, 1.0f);
+    tb_set_param(&E, 2, TP_DK_SRC, (float)DK_4);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.52f, 0);
+    e1 = E.tdk_env[2];
+    run(0.45f, 0);
+    e2 = E.tdk_env[2];
+    CHECK(e1 > 0.8f && e2 < 0.3f, "DUCK by 1/4: down at the beat (%g), back before the next (%g)", e1, e2);
+    tb_set_param(&E, 2, TP_DK_REL, 4.0f);
+    run(0.07f + 0.45f, 0);
+    CHECK(E.tdk_env[2] > e2 * 2.0f, "a longer RETURN: still down (%g)", E.tdk_env[2]);
+    /* the 303 line: the same seed the same line, another seed another; mostly trigs at 75 % */
+    fresh();
+    tb_cmd(&E, C_ACID, 3, 5 | ACS_PHRYG << 10, 0.75f);
+    run(0.01f, 0);
+    for (i = 0; i < 16; i++) {
+        a[i] = E.prj.pat[0].trk[3].st[i];
+        n += (a[i].flags & SF_TRIG) != 0;
+    }
+    tb_cmd(&E, C_ACID, 3, 5 | ACS_PHRYG << 10, 0.75f);
+    run(0.01f, 0);
+    for (i = 0; i < 16; i++)
+        same &= memcmp(&a[i], &E.prj.pat[0].trk[3].st[i], sizeof a[i]) == 0;
+    tb_cmd(&E, C_ACID, 3, 6 | ACS_PHRYG << 10, 0.75f);
+    run(0.01f, 0);
+    for (i = 0; i < 16; i++)
+        diff |= memcmp(&a[i], &E.prj.pat[0].trk[3].st[i], sizeof a[i]) != 0;
+    CHECK(same && diff && n >= 8 && n <= 16, "303 LINE: repeatable by its seed, another seed another (%d trigs)", n);
+}
+
 /* the keys: a track played live (stopped and playing), its gate, and live recording into the nearest sixteenth */
 static void test_live(void)
 {
@@ -2587,6 +2682,7 @@ int main(int argc, char **argv)
     test_slide();
     test_effects();
     test_finish();
+    test_09();
     test_live();
     test_punchins();
     test_snapshot_pattern_loop();

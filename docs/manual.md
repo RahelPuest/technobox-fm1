@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.8.0)
+# TECHNOBOX – Bedienungsanleitung (0.9.0)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -70,6 +70,31 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   k-ter von n Durchläufen). Spurlänge 1–64, Reset nach N Takten (0 = frei laufend; so läuft 15 gegen 16).
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
+
+## Neu in 0.9.0 (2026-12-08): 303, Ducking für jede Spur, lange Noten
+
+- **303** (neue Bass-Machine, EDIT halten, OCT+, weiß 13): Säge in ein resonantes Ladder-Filter mit den sechs
+  Reglern des Originals – TUNE, CUTOFF, RESO, ENV MOD, DECAY, ACCENT –, der Slide fest auf 60 ms wie beim Original.
+  Danach **DIST** (ein Verzerrer) und **DELAY** (Send in das FX-Delay; dessen Zeit auf FX › DELAY). Ein Accent
+  öffnet das Filter über einen „Kondensator“: Accents hintereinander klettern höher (der typische 303-Wow).
+- **SEQ, Reiter 303** (SEQ dreimal tippen; Spuren 3–8):
+  - **LINE** nach rechts drehen: eine neue Acid-Linie über die Spurlänge – Noten der Skala auf C, Accents und Slides
+    in Paaren, ein paar Pausen. Jeder Dreh eine neue; SEL + HOME holt die vorige zurück. Locks bleiben.
+  - **SCALE**: MINOR, PHRYG, DORIAN, PENTA, OCTAVE. **DENS**: wie viele Steps spielen (20–100 %).
+  - **KEYS**: was eine GRID-Taste setzt – TRIG (wie immer), ACCENT oder SLIDE (setzt auch den Trig). Die Tasten
+    leuchten dann für Accents bzw. Slides. So gibt man eine Linie ein wie an der 303: erst Noten, dann Accents,
+    dann Slides.
+- **Ducking für jede Spur** (LFO, Reiter DUCK; Spuren 3–8): **DUCK** wie tief, **SOURCE** wogegen – KICK (die
+  gehörte Kick, wie bisher) oder ein fester Schlag 1/16, 1/8, 1/4, 1/2 im Takt des Songs (pumpt auch ohne Kick),
+  **RETURN** wie schnell es zurückkommt (0,25×–4×). DUCK ist dafür von ENV › AMP auf die LFO-Taste gewandert.
+- **Notenlänge bis 16 Steps:** GATE (Step halten, SEQ, Reiter STEP, K4) geht in 5 % bis 200 %, dann in ganzen
+  Steps bis 16 („3 ST“ … „16 ST“). Eine spätere Note wird vom Ende einer früheren, langen nicht mehr abgeschnitten.
+- **Bildschirm:** Die Zellen sind größer und luftiger, die Reiter stehen mittig zwischen Kopf und Zellen, die
+  „NXT/THN“-Zeilen sind weg.
+- **Acid-Demo:** Slot 2 lädt, solange er leer ist, das Kit „Acid Duck“ (303, ein Drone im Viertel geduckt, ein
+  Chord-Stab gegen die Kick); auch als `kits/06-acid-duck.tbx`. Im Studio: Knopf **303-Linie** mit Skala, und
+  DUCK, DUCK GEGEN, DUCK RETURN pro Spur.
+- Projekte mit 303, DUCK SOURCE/RETURN oder Noten über 2 Steps lesen erst Versionen ab 0.9.0.
 
 ## Neu in 0.8.0 (2026-12-08): Bedienung, Bildschirm, FINISH
 
@@ -225,7 +250,7 @@ Rumble-Machines.
 | **MIDI-Clock ein/aus** | GLO, Seite CLOCK: K1 CLK IN (folgt Clock, Start/Continue/Stop, Song Position), K2 CLK OUT (sendet F8/FA/FC über USB, Standard an). Mit CLK IN beginnt Start auf dem nächsten Tick, das Tempo folgt dem Mittel der letzten 24 Ticks. |
 | **Pattern-Kette** | ARP gehalten (Pattern-Ebene): eine Pattern-Taste halten, weitere antippen. Jede Taste ist ein Glied von 4 Takten; dieselbe Taste nochmal: +4 Takte. Bis 8 Glieder. LIVE, dritte Reihe, K2 CHAIN schaltet die Kette an/aus. |
 | **Motion Recording** | LIVE REC (REC + PLAY) und ein stufenloser Regler drehen: die Bewegung wird pro Sechzehntel aufgezeichnet (eine Spur von 64 Steps, bis 8 Spuren pro Projekt). REC halten + Regler: diese Spur löschen. Locks gehen vor Motion. |
-| **Kick-Ducking** | ENV, Seite AMP: K3 DUCK pro Spur; FX, Seite DLY OUT: K2 DUCK für das Delay. Rückkehr in etwa einem Sechzehntel. |
+| **Kick-Ducking** | LFO, Seite DUCK: DUCK, SOURCE (KICK oder 1/16–1/2), RETURN pro Spur (seit 0.9.0; vorher ENV › AMP); FX, Seite DLY OUT: K2 DUCK für das Delay. Rückkehr in etwa einem Sechzehntel. |
 | **Ratchet-Rampen** | Step halten, STEP-Reihe 2, K4 RAMP: VEL UP/DN, PITCH UP/DN. |
 | **Parallel-Drive** | FX, Seite M DRIVE, K4 D MIX (1 = voll, darunter parallel). |
 | **FINISH** | FX, Seite FINISH (hinter M DRIVE), K1: OFF, SOFT, CLUB, HOT; auch GLO, Seite TEMPO, K3. Ein neues Projekt startet mit CLUB. |

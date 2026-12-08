@@ -8,3 +8,5 @@
 04-freeze-slice 44118 6e0aef53
 05-roller 48000 75d5e687
 05-roller 44118 f50ec727
+06-acid-duck 48000 17849842
+06-acid-duck 44118 58e53209

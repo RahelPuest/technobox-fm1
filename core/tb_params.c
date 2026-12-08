@@ -32,6 +32,7 @@ static const char *const CH_RISE[] = {"OFF", "1 BAR", "2 BARS", "4 BARS", "8 BAR
 static const char *const CH_TAPE[] = {"1/8", "1/4", "1/2"};
 static const char *const CH_LRATE[] = {"1/16", "1/8", "1/4T", "1/4", "1/4D", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS", "16 BARS"};
 static const char *const CH_LSHAPE[] = {"SINE", "TRI", "SAW DN", "SAW UP", "SQUARE", "RANDOM"};
+static const char *const CH_DKSRC[] = {"KICK", "1/16", "1/8", "1/4", "1/2"};
 static const char *const CH_FINISH[] = {"OFF", "SOFT", "CLUB", "HOT"};
 static const char *const CH_LDEST[] = {"LEVEL", "PAN", "SEND", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "FLTR", "RESO", "DRIVE", "CRUSH"};
 
@@ -62,6 +63,8 @@ static const tb_param_desc_t TRACK[TP_COUNT] = {
     E("lfo_shape", "LFO WAVE", 0.0f, 0, CH_LSHAPE),
     C("lfo_depth", "LFO DPTH", -1.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
     E("lfo_dest", "LFO DEST", 11.0f, 0, CH_LDEST),
+    E("dk_src", "SOURCE", 0.0f, 0, CH_DKSRC),
+    C("dk_rel", "RETURN", 0.25f, 4.0f, 1.0f, PC_EXP, 1, "x"),
 };
 
 static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
@@ -594,6 +597,12 @@ static const tb_machine_desc_t MACH[M_COUNT] = {
         MP("BEND", 0.0f, 12.0f, 5.0f, PC_LIN, "st"), MP("BEND T", 10.0f, 800.0f, 120.0f, PC_EXP, "ms"),
         MP("CHORUS", 0.0f, 1.0f, 0.6f, PC_LIN, ""), MP("FILTER", 200.0f, 12000.0f, 3500.0f, PC_EXP, "Hz"),
         MP("DECAY", 50.0f, 4000.0f, 900.0f, PC_EXP, "ms"), MP("DRIVE", 0.0f, 1.0f, 0.2f, PC_LIN, "")}},
+    /* 303: a saw into a resonant ladder, the six knobs of the original (TUNE CUTOFF RESO ENV MOD DECAY ACCENT), its
+     * slide fixed at 60 ms; then a distortion pedal and a send into the FX delay */
+    {"tb303", "303", MK_BASS, {TUNE, MP("CUTOFF", 60.0f, 5000.0f, 420.0f, PC_EXP, "Hz"),
+        MP("RESO", 0.0f, 1.0f, 0.7f, PC_LIN, ""), MP("ENV MOD", 0.0f, 1.0f, 0.5f, PC_LIN, ""),
+        MP("DECAY", 200.0f, 2500.0f, 600.0f, PC_EXP, "ms"), MP("ACCENT", 0.0f, 1.0f, 0.6f, PC_LIN, ""),
+        MP("DIST", 0.0f, 1.0f, 0.25f, PC_LIN, ""), MP("DELAY", 0.0f, 1.0f, 0.2f, PC_SQR, "")}},
 };
 
 const tb_machine_desc_t *tb_machine_desc(int m)

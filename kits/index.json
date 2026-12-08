@@ -3,5 +3,6 @@
   { "file": "02-dry-hypnotic.tbx", "name": "Dry Hypnotic (Scrape, Rim 15/16, Skin)" },
   { "file": "03-industrial-fm.tbx", "name": "Industrial FM" },
   { "file": "04-freeze-slice.tbx", "name": "Freeze + Slice (8-Takt-Demo)" },
-  { "file": "05-roller.tbx", "name": "Roller (Rumble in 3 Bändern, Modal, Cowbell)" }
+  { "file": "05-roller.tbx", "name": "Roller (Rumble in 3 Bändern, Modal, Cowbell)" },
+  { "file": "06-acid-duck.tbx", "name": "Acid Duck (303, Drone im Viertel geduckt)" }
 ]

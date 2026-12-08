@@ -55,6 +55,8 @@
       <button id="euGo" title="Die Trigs der Spur gleichmäßig verteilen (Noten und Locks bleiben; rückgängig: Undo)">Setzen</button>
     </div>
     <div class="row">
+      <button id="acid" title="eine neue 303-Linie: Noten der Skala, Accents, Slides (rückgängig: Undo)">303-Linie</button>
+      <select id="acidScale" title="die Skala der 303-Linie"><option value="0">Moll</option><option value="1">Phrygisch</option><option value="2">Dorisch</option><option value="3">Pentatonik</option><option value="4">Oktaven</option></select>
       <button id="mutate" title="Akzente, Noten, Ratchets, Trigs der Spur ein wenig verändern (rückgängig: Undo)">Variieren</button>
       <button id="trkCopy" title="Die gewählte Spur merken">Spur kopieren</button>
       <button id="trkPaste" title="Die gemerkte Spur hierher: gleiche Art ganz (Machine, Klang, Steps, Locks), sonst nur die Steps (rückgängig: Undo)">Spur einfügen</button>
@@ -76,7 +78,7 @@
         <label>Micro <input type="range" id="sMicro" min="-50" max="50" step="1"> <output id="sMicroV"></output></label>
         <label>Ratchet <input type="number" id="sRat" min="1" max="8"></label>
         <label id="sNoteL">Note <input type="number" id="sNote" min="0" max="127"> <output id="sNoteV"></output></label>
-        <label>Gate <input type="number" id="sGate" min="1" max="200"> %</label>
+        <label>Gate <input type="number" id="sGate" min="1" max="214" title="1–200: % eines Steps, 201–214: 3–16 Steps gehalten"> %</label>
         <label><input type="checkbox" id="sSlide"> Slide</label>
         <label title="Ohne Trig: kein Ton, aber die Locks des Steps gelten ab hier"><input type="checkbox" id="sLtrig"> Lock-Trig</label>
         <label>Bedingung <select id="sCond"><option value="0">immer</option><option value="1">FILL</option><option value="2">nicht FILL</option><option value="3">jeder N-te</option><option value="p12">75 %</option><option value="p8">50 %</option><option value="p4">25 %</option></select></label>

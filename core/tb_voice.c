@@ -97,7 +97,7 @@ static const float NORM[M_COUNT] = {
     [M_RIDE] = 0.776f, [M_SNARE] = 0.861f, [M_METAL] = 0.495f, [M_IMPULSE] = 1.758f, [M_RESPAIR] = 0.61f, [M_FILTVOICE] = 3.055f, [M_FBSTAB] = 4.074f,
     [M_PULSE] = 0.871f, [M_FMBASS] = 1.047f, [M_RESBASS] = 1.035f, [M_CHORD] = 1.479f, [M_FMHOOK] = 0.724f,
     [M_SYNC] = 1.189f, [M_DRONE] = 4.955f, [M_MODAL] = 0.30f, [M_COWBELL] = 1.9f,
-    [M_CLAP] = 2.2f, [M_TOM] = 0.39f, [M_REESE] = 0.76f, [M_SUBBOOM] = 0.6f, [M_ACID] = 1.03f, [M_HOOVER] = 0.44f};
+    [M_CLAP] = 2.2f, [M_TOM] = 0.39f, [M_REESE] = 0.76f, [M_SUBBOOM] = 0.6f, [M_ACID] = 1.03f, [M_HOOVER] = 0.44f, [M_TB303] = 0.82f};
 static const float HAT_F[6] = {205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f};
 /* MODAL's mode ratios: a tuned wooden bar (marimba) and a metal one, MATERIAL blends them */
 static const float MODE_WOOD[4] = {1.0f, 3.99f, 9.87f, 17.3f};
@@ -172,8 +172,8 @@ void tb_voice_params(tb_voice_t *v, const float *mp)
     float sr = v->sr;
     for (i = 0; i < TB_NMP; i++)
         v->p[i] = mp[i];
-    if (tonal(v->machine))
-        v->glide_c = 1.0f - tb_expf(-1.0f / (tb_maxf(p[7], 1.0f) * 0.001f * sr));
+    if (tonal(v->machine)) /* (the 303's slide: fixed, as the original's) */
+        v->glide_c = 1.0f - tb_expf(-1.0f / ((v->machine == M_TB303 ? 60.0f : tb_maxf(p[7], 1.0f)) * 0.001f * sr));
     switch (v->machine) {
     case M_RIM: {
         float dmp = p[2] * (accv(v, 2.0f, 1.0f)) * 0.001f;
@@ -339,6 +339,11 @@ void tb_voice_params(tb_voice_t *v, const float *mp)
         v->ec[3] = dcoef(v, 2.0f);
         tb_svf_set(&v->fc[0], 3500.0f, 0.7f, sr);
         break;
+    case M_TB303:
+        v->ec[0] = dcoef(v, 3000.0f);                                  /* the VCA: long while the gate holds */
+        v->ec[1] = dcoef(v, accv(v, 200.0f, p[4]));                    /* an accent: the short decay, as the original */
+        v->ec[2] = dcoef(v, 8.0f);                                     /* the gate's end */
+        break;
     case M_ACID:
         v->ec[0] = dcoef(v, tb_maxf(p[4] * 4.0f, 400.0f));             /* the level: long, the gate ends it */
         v->ec[1] = dcoef(v, p[4] * (accv(v, 0.5f, 1.0f)));     /* the filter envelope: accent snaps */
@@ -408,6 +413,9 @@ void tb_voice_trigger(tb_voice_t *v, int note, float vel, float acc, int legato)
     case M_ACID:
         v->z[5] = accv(v, tb_minf(1.5f, v->z[5] * 0.6f + 1.0f), v->z[5] * 0.5f); /* the accent sweep */
         v->env[3] = 0.0f;
+        break;
+    case M_TB303:
+        v->env[3] = 0.0f; /* (the accent capacitor, crat[0], carries over: accents in a row climb) */
         break;
     case M_REESE:
     case M_HOOVER:
@@ -982,6 +990,43 @@ float tb_voice_tick(tb_voice_t *v)
             v->on = 0;
         break;
     }
+    case M_TB303: {
+        /* the accent: the filter envelope through a capacitor (it builds up over accents in a row), into the cutoff
+         * and the level; ACCENT sets how much */
+        float inc = v->hz * isr, x, e = v->env[1], k = 0.4f + p[2] * 3.6f, g, am = accv(v, p[5], 0.0f);
+        int os;
+        x = saw(&v->ph[0], inc);
+        if (upd) {
+            float f;
+            v->crat[0] += ((am > 0.0f ? e : 0.0f) - v->crat[0]) * (1.0f - tb_expf(-16.0f / (0.06f * sr)));
+            f = p[1] * tb_exp2f((0.5f + p[3] * 5.0f) * e + am * 3.2f * v->crat[0] - 0.5f * p[3]);
+            f = tb_clampf(f, 20.0f, 0.2f * sr);
+            v->z[2] = 1.0f - tb_expf(-TB_TWOPI * f / (2.0f * sr));
+        }
+        g = v->z[2];
+        for (os = 0; os < 2; os++) { /* the ladder at twice the rate; its feedback soft so the bass stays */
+            float u = tb_softclip(x * 0.7f - k * (v->lad[3] - 0.25f * x));
+            v->lad[0] += g * (u - v->lad[0]);
+            v->lad[1] += g * (v->lad[0] - v->lad[1]);
+            v->lad[2] += g * (v->lad[1] - v->lad[2]);
+            v->lad[3] += g * (v->lad[2] - v->lad[3]);
+        }
+        v->env[1] *= v->ec[1];
+        v->env[3] = tb_minf(1.0f, v->env[3] + 500.0f * isr); /* (a 2 ms attack: no click) */
+        if (!v->gate)
+            v->env[2] *= v->ec[2];
+        y = v->lad[3] * (1.0f + k * 0.3f) * v->env[0] * v->env[2] * v->env[3] * (1.0f + am * 0.9f);
+        v->env[0] *= v->ec[0];
+        if (p[6] > 0.001f) { /* DIST: a pedal after it: gain, an uneven clip, its fizz taken off */
+            float d = p[6], gn = 1.0f + d * d * 30.0f, c = tb_softclip(y * gn + 0.15f * d) - tb_softclip(0.15f * d);
+            c /= 1.0f + d * 2.2f;
+            v->z[4] += (c - v->z[4]) * (0.55f - 0.25f * d);
+            y = v->z[4];
+        }
+        if (v->env[0] * v->env[2] < 0.0003f)
+            v->on = 0;
+        break;
+    }
     case M_HOOVER: {
         float b = tb_exp2f(-p[2] * (1.0f / 12.0f) * v->env[1]), inc = v->hz * b * isr, c = p[4] * 0.015f, s;
         if (upd) { /* each pulse's width swings at its own rate */
@@ -1009,7 +1054,7 @@ float tb_voice_tick(tb_voice_t *v)
     }
     if (v->machine != M_IMPULSE && v->machine != M_PULSE && v->machine != M_FMBASS && v->machine != M_RESBASS &&
         v->machine != M_CHORD && v->machine != M_FMHOOK && v->machine != M_SYNC && v->machine != M_REESE &&
-        v->machine != M_SUBBOOM && v->machine != M_ACID && v->machine != M_HOOVER) {
+        v->machine != M_SUBBOOM && v->machine != M_ACID && v->machine != M_HOOVER && v->machine != M_TB303) {
         /* the machines without their own DRIVE stage use their DRIVE parameter here (where they have one) */
         static const int8_t DRV[M_COUNT] = {
             [M_RIM] = 3, [M_SCRAPE] = 6, [M_SKIN] = 5, [M_WIRE] = 4, [M_BURST] = 6, [M_HATS] = 4, [M_RIDE] = 7, [M_SNARE] = 7, [M_METAL] = 7, [M_MODAL] = 7, [M_COWBELL] = 7, [M_CLAP] = 7, [M_TOM] = 7,

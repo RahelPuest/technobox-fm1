@@ -654,7 +654,7 @@ static void sched_trigs(tb_engine_t *e, uint32_t G, float base, int again)
                         continue; /* (before the boundary: played already, from the pattern before) */
                     ev_push(e, at_offset(e, b0 + rs * (float)k), G, EV_TRIG, t, (int)p, k);
                     if (t >= 2 && !(s->flags & SF_SLIDE)) /* a gate closes at its length; a slide holds into the next */
-                        ev_push(e, at_offset(e, b0 + rs * (float)k + rs * (float)s->gate * 0.01f), G, EV_OFF, t, (int)p, k);
+                        ev_push(e, at_offset(e, b0 + rs * (float)k + (s->gate <= 200 ? rs : tstep) * tb_gate_steps(s->gate)), G, EV_OFF, t, (int)p, k);
                 }
             }
         }
@@ -691,6 +691,44 @@ static void reschedule(tb_engine_t *e, uint32_t G)
 
 /* ------------------------------------------------- track copy, mutate --- */
 static void rt_locks_off(tb_engine_t *e, int t);
+/* C_ACID: a line as a 303 player writes one: the root most, the scale around it, now and then the octave up; a
+ * rest here and there (DENSITY), accents and slides that come in pairs and threes; the same seed the same line */
+static void trk_acid(tb_track_t *tk, uint32_t seed, int scale, float dens)
+{
+    static const int8_t SC[ACS_N][7] = {{0, 2, 3, 5, 7, 8, 10}, {0, 1, 3, 5, 7, 8, 10}, {0, 2, 3, 5, 7, 9, 10},
+                                        {0, 3, 5, 7, 10, 3, 7}, {0, 12, 0, 12, 7, 0, 12}};
+    uint32_t h = seed * 2654435761u + 0x5bd1e995u;
+    int i, n = tk->len ? tk->len : 16;
+#define ACID_RND() (h ^= h << 13, h ^= h >> 17, h ^= h << 5, (float)(h >> 8) * (1.0f / 16777216.0f))
+    for (i = 0; i < 8; i++)
+        (void)ACID_RND();
+    for (i = 0; i < n && i < TB_NSTEP; i++) {
+        tb_step_t *st = &tk->st[i];
+        float r = ACID_RND(), q = ACID_RND(), a = ACID_RND(), s = ACID_RND();
+        int note = 0, trig = i == 0 || r < dens;
+        if (q < 0.38f)
+            note = 0;
+        else if (q < 0.86f)
+            note = SC[scale][(int)(ACID_RND() * 6.99f)];
+        else
+            note = 12 + SC[scale][(int)(ACID_RND() * 2.99f)];
+        st->flags = (uint8_t)(st->flags & SF_LOCKTRIG);
+        if (trig) {
+            int prev_acc = i > 0 && (tk->st[i - 1].flags & SF_ACCENT), prev_sl = i > 0 && (tk->st[i - 1].flags & SF_SLIDE);
+            st->flags |= SF_TRIG;
+            if (a < (prev_acc ? 0.4f : 0.2f))
+                st->flags |= SF_ACCENT;
+            if (s < (prev_sl ? 0.35f : 0.17f))
+                st->flags |= SF_SLIDE;
+        }
+        st->note = (uint8_t)(36 + note);
+        st->gate = 50;
+        st->ratchet = 1;
+        st->micro = 0;
+        st->cond = st->cond_n = st->cond_k = 0;
+    }
+#undef ACID_RND
+}
 /* a track's kind: the kick, the RUMBLE lane, a machine track: a whole copy only within a kind */
 static int trk_kind(int t) { return t == TRK_KICK ? 0 : (t == TRK_RUMBLE ? 1 : 2); }
 static void trk_paste(tb_engine_t *e, int t, int fp, int ft)
@@ -1390,7 +1428,7 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         case SFLD_ACCENT: st->flags = (uint8_t)(iv ? st->flags | SF_ACCENT : st->flags & ~SF_ACCENT); break;
         case SFLD_SLIDE: st->flags = (uint8_t)(iv ? st->flags | SF_SLIDE : st->flags & ~SF_SLIDE); break;
         case SFLD_NOTE: st->note = (uint8_t)(iv < 0 ? 0 : iv > 127 ? 127 : iv); break;
-        case SFLD_GATE: st->gate = (uint8_t)(iv < 1 ? 1 : iv > 200 ? 200 : iv); break;
+        case SFLD_GATE: st->gate = (uint8_t)(iv < 1 ? 1 : iv > TB_GATE_MAX ? TB_GATE_MAX : iv); break;
         case SFLD_MICRO: st->micro = (int8_t)(iv < -50 ? -50 : iv > 50 ? 50 : iv); break;
         case SFLD_RATCHET: st->ratchet = (uint8_t)(iv < 1 ? 1 : iv > 8 ? 8 : iv); break;
         case SFLD_COND: st->cond = (uint8_t)(iv < 0 ? 0 : iv >= CND_N ? CND_N - 1 : iv); break;
@@ -1697,6 +1735,10 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
     case C_MUTATE:
         if (c->a < TB_NTRK)
             trk_mutate(e, c->a, c->b > 100 ? 100 : c->b);
+        break;
+    case C_ACID:
+        if (c->a >= 2 && c->a < TB_NTRK)
+            trk_acid(trk(e, c->a), c->b & 1023u, (c->b >> 10) % ACS_N, tb_clampf(c->v, 0.2f, 1.0f));
         break;
     case C_PAT_CLEAR: /* a pattern's steps and locks (its sounds, lengths and settings stay; b TB_PAT_NOW: the playing one) */
         if (c->b < TB_NPAT || c->b == TB_PAT_NOW) {
@@ -2030,8 +2072,9 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
         }
         return;
     }
-    if (v->type == EV_OFF) {
-        if (v->trk >= 2)
+    if (v->type == EV_OFF) { /* (a later trig's note is not closed by an earlier one's long gate) */
+        if (v->trk >= 2 && v->trk < TB_NTRK && e->rt[v->trk].trig_g == v->g && e->rt[v->trk].trig_st == v->step &&
+            e->rt[v->trk].trig_rat == v->rat)
             tb_voice_release(&e->voice[v->trk - 2]);
         return;
     }
@@ -2120,6 +2163,9 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
             e->voice[t - 2].life = life;
             e->voice[t - 2].accd = ad;
             tb_voice_trigger(&e->voice[t - 2], note, vel, acc ? 1.0f : 0.0f, legato);
+            r->trig_g = v->g;
+            r->trig_st = v->step;
+            r->trig_rat = v->rat;
             if (v->rat == 0)
                 r->slide_prev = (uint8_t)((s->flags & SF_SLIDE) != 0);
         }
@@ -2212,7 +2258,8 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
     int ab = (int)(G(e, SH_AB) + 0.5f) & 1, lp = (int)G(e, SH_LOOP);
     const tb_curve_t *cu = &e->prj.curve[ab];
     float loop_steps = lp == 0 ? 4.0f : (lp == 1 ? 16.0f : 32.0f), inv_step = 1.0f / e->step_len;
-    float tl[TB_NTRK], tsend[TB_NTRK], tgl[TB_NTRK], tgr[TB_NTRK], tduck[TB_NTRK];
+    float tl[TB_NTRK], tsend[TB_NTRK], tgl[TB_NTRK], tgr[TB_NTRK], tduck[TB_NTRK], tdk_r[TB_NTRK];
+    int tdk_src[TB_NTRK], dk_used = 0;
     float fx_duck = G(e, FX_DUCK), duck_a = 1.0f - tb_expf(-1000.0f * e->inv_sr), duck_r = tb_expf(-1.0f / (0.9f * e->step_len));
     float ms_wet = G(e, MS_DMIX), rise_lv = 0.0f;
     tb_svf_coef_t rise_c;
@@ -2243,6 +2290,17 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
         tl[t] = tb_eff(e, t, TP_LEVEL) * (e->prj.mute[t] ? 0.0f : 1.0f);
         tsend[t] = tb_eff(e, t, TP_SEND);
         tduck[t] = tb_eff(e, t, TP_DUCK);
+        { /* its duck: against the kick (back over about a step) or a fixed beat (over about half the unit) */
+            static const float UNIT[DK_N] = {0.9f, 0.45f, 0.9f, 1.8f, 3.6f};
+            int s = (int)tb_eff(e, t, TP_DK_SRC);
+            s = s < 0 || s >= DK_N ? DK_KICK : s;
+            tdk_src[t] = s;
+            tdk_r[t] = tb_expf(-1.0f / (UNIT[s] * tb_clampf(tb_eff(e, t, TP_DK_REL), 0.25f, 4.0f) * e->step_len));
+            if (tduck[t] > 0.0f)
+                dk_used |= 1 << s;
+        }
+        if (ctrk(e, t)->machine == M_TB303) /* the 303's DELAY: its own send into the FX delay */
+            tsend[t] = tb_maxf(tsend[t], tb_eff(e, t, TP_M7));
         tgl[t] = tb_minf(1.0f, 1.0f - pan);
         tgr[t] = tb_minf(1.0f, 1.0f + pan);
         if (ctrk(e, t)->machine != M_NONE) {
@@ -2363,6 +2421,29 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             e->duck_env *= duck_r;
         }
         dk = e->duck_env;
+        if (dk_used) { /* the tracks' own ducks: the kick's hits, or each new 1/16, 1/8, 1/4, 1/2 of the song */
+            int s, trg = 0;
+            if (e->playing)
+                for (s = DK_16; s < DK_N; s++)
+                    if (dk_used >> s & 1) {
+                        int32_t u = tb_floori(e->play_steps * (s == DK_16 ? 1.0f : s == DK_8 ? 0.5f : s == DK_4 ? 0.25f : 0.125f));
+                        if (u != e->dk_unit[s]) {
+                            e->dk_unit[s] = u;
+                            trg |= 1 << s;
+                        }
+                    }
+            for (t = 2; t < TB_NTRK; t++) {
+                if (tdk_src[t] == DK_KICK ? e->duck_att : (trg >> tdk_src[t] & 1))
+                    e->tdk_att[t] = 1;
+                if (e->tdk_att[t]) {
+                    e->tdk_env[t] += (1.0f - e->tdk_env[t]) * duck_a;
+                    if (e->tdk_env[t] > 0.97f)
+                        e->tdk_att[t] = 0;
+                } else {
+                    e->tdk_env[t] *= tdk_r[t];
+                }
+            }
+        }
         if (e->lyr_env > 1e-4f) { /* the kick's layer */
             if (e->lyr_type == 2) {
                 e->lyr_seed = e->lyr_seed * 1664525u + 1013904223u;
@@ -2419,7 +2500,7 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             e->band_now[t] += (((band_mask >> t) & 1u ? 1.0f : 0.0f) - e->band_now[t]) * sm;
             if (!(active >> t & 1u))
                 continue;
-            o = tfx_tick(e, t, &tfx[t], tb_voice_tick(&e->voice[t - 2]), glide) * e->lvl_now[t] * (1.0f - tduck[t] * dk);
+            o = tfx_tick(e, t, &tfx[t], tb_voice_tick(&e->voice[t - 2]), glide) * e->lvl_now[t] * (1.0f - tduck[t] * e->tdk_env[t]);
             if (e->band_now[t] > 0.0005f) { /* BAND CUT on a track: narrowed to a band-pass */
                 float bp = tb_svf_bp(&e->band_f[t], &e->band_c, o);
                 o += (bp * 1.4f - o) * e->band_now[t];

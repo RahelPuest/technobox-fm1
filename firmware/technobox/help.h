@@ -97,7 +97,9 @@ static const help_t HELP_PARAM[] = {
     {"r_hall", "room: short, dark; plate: dense, bright; hall"},
     {"r_psync", "pre-delay in notes (OFF: PRE in ms)"},
     {"morph_to", "what MORPH glides to: the snapshot or a scene"},
-    {"duck", "ducked by the kick: down at each hit, back in a step"},
+    {"duck", "how far it ducks: at each kick, or each beat"},
+    {"dk_src", "what it ducks to: the kick, or a fixed beat"},
+    {"dk_rel", "how long it takes to come back"},
     {"acc", "how much an accent does on this track; 0 none"},
     {"lfo_rate", "the track LFO's speed in note values, on the beat"},
     {"lfo_shape", "the track LFO's wave; RANDOM: a new value each cycle"},
@@ -128,9 +130,11 @@ static const help_t HELP_PARAM[] = {
 
 /* machine parameters, by label (the same word means the same on every machine) */
 static const help_t HELP_MACH[] = {
+    {"ACCENT", "how hard an accent hits: level and filter sweep"},
+    {"DELAY", "into the FX delay (its time: FX DELAY)"},
     {"PITCH", "base pitch of the sound"},
     {"HOLD", "how long the boom stays up before it falls"},
-    {"DIST", "hard clipping: the kick turns into a square"},
+    {"DIST", "distortion: clipped harder (a kick: a square)"},
     {"BITS", "fewer bits: grainier, harsher"},
     {"WARMTH", "a warm, even saturation"},
     {"SNAP", "the clap's bright top"},
@@ -215,7 +219,7 @@ static const help_t HELP_MACH[] = {
  * parameters by their file key, a machine's by its label; what is not here shows its label. */
 static const help_t NAME_PARAM[] = {
     {"flt", "TRACK FILTER"}, {"res", "TRACK RESONANCE"}, {"drv", "TRACK DRIVE"}, {"crush", "BIT CRUSH"},
-    {"duck", "TRACK DUCK"}, {"acc", "ACCENT DEPTH"}, {"life", "LIFE (HUMANIZE)"},
+    {"duck", "TRACK DUCK"}, {"dk_src", "DUCK SOURCE"}, {"dk_rel", "DUCK RELEASE"}, {"acc", "ACCENT DEPTH"}, {"life", "LIFE (HUMANIZE)"},
     {"lfo_rate", "LFO RATE"}, {"lfo_shape", "LFO WAVEFORM"}, {"lfo_depth", "LFO DEPTH"}, {"lfo_dest", "LFO DESTINATION"},
     {"k_layer", "KICK LAYER"}, {"k_lyr_lvl", "LAYER LEVEL"}, {"k_lyr_tune", "LAYER TUNE"},
     {"r_mach", "RUMBLE MACHINE"}, {"r_route", "RUMBLE ROUTING"}, {"r_decay", "RUMBLE DECAY"}, {"r_lp", "RUMBLE TONE"},

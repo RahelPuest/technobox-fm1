@@ -207,7 +207,7 @@ static int parse_step(pc_t *c, int pat, tok_t *tk, int nt)
             st->note = (uint8_t)iv;
             break;
         case 'g':
-            if (!inum(v, &iv) || iv < 1 || iv > 200)
+            if (!inum(v, &iv) || iv < 1 || iv > TB_GATE_MAX)
                 return 0;
             st->gate = (uint8_t)iv;
             break;

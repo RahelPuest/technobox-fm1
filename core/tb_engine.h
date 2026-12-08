@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.8.0"
+#define TB_VERSION_STR "0.9.0"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -54,10 +54,13 @@ enum { CND_ALWAYS = 0, CND_FILL = 1, CND_NOTFILL = 2, CND_EVERY = 3 /* cond_n, c
        CND_PROB = 4 /* cond_n/16: the chance (4 = 25 %, 8 = 50 %, 12 = 75 %), drawn anew each pass */,
        CND_PRE = 5 /* the track's last conditional step played */, CND_NPRE = 6 /* it did not */, CND_N };
 typedef struct {
-    uint8_t flags, note, gate, ratchet; /* gate: % of a step (1..200); ratchet 1..8 */
+    uint8_t flags, note, gate, ratchet; /* gate: % of a step (1..200), 201..214 held 3..16 steps; ratchet 1..8 */
     int8_t micro;                       /* -50..50 % of a step */
     uint8_t cond, cond_n, cond_k;
 } tb_step_t;                            /* 8 bytes; its locks (up to TB_NLOCK) are in the project's lock list */
+#define TB_GATE_MAX 214
+/* a gate's length in steps (the note's length: 1..200 % of a step, then whole steps 3..16) */
+static inline float tb_gate_steps(uint8_t g) { return g <= 200 ? (float)g * 0.01f : (float)(g > TB_GATE_MAX ? 16 : g - 198); }
 
 /* a parameter lock: sorted by key, then id (a step's locks together, a pattern's together) */
 typedef struct { uint16_t key; uint8_t id, pad; float v; } tb_lock_t;
@@ -179,8 +182,11 @@ enum {
                             * steps' notes and locks stay) */
     C_TRK_PASTE,           /* a: track of the playing pattern, b: pattern << 3 | track it is copied from: a track of the same
                             * kind whole (machine, sound, length, steps, locks), another kind its steps only */
-    C_MUTATE               /* a: track, b: 1..100 how much: its steps varied (accents, notes, ratchets, a trig more or less) */
+    C_MUTATE,              /* a: track, b: 1..100 how much: its steps varied (accents, notes, ratchets, a trig more or less) */
+    C_ACID                 /* a: track, b: seed (bits 0..9) | scale << 10 (ACS_*), v: density 0.2..1: a new acid line
+                            * over its length (notes of the scale on C, accents, slides; its locks stay) */
 };
+enum { ACS_MINOR = 0, ACS_PHRYG, ACS_DORIAN, ACS_PENTA, ACS_OCT, ACS_N };
 enum { TC_STEPS = 0, TC_LOCKS };
 #define TB_PAT_NOW 0xFFu /* C_PAT_CLEAR / C_PAT_INIT: the pattern playing when the command is applied (as C_UNDO_MARK) */
 enum { TS_LEFT = 0, TS_RIGHT, TS_REVERSE };
@@ -208,6 +214,8 @@ typedef struct {
     uint8_t live_note;       /* the note the keys play on this track now */
     uint32_t skip_g;         /* a recorded note's step ahead of the playhead: its trig not again at this G */
     uint8_t cond_last;       /* the last conditional step's outcome (for CND_PRE / CND_NPRE) */
+    uint32_t trig_g;         /* the last trig's global step, step and ratchet: only its own gate end closes it */
+    uint8_t trig_st, trig_rat;
 } tb_trkrt_t;
 
 typedef struct {
@@ -305,6 +313,10 @@ typedef struct {
     /* the kick's side chain (TP_DUCK, FX_DUCK): up at a kick hit, back over about a step */
     float duck_env, duck_rel;
     uint8_t duck_att;
+    /* each track's own duck (TP_DUCK by TP_DK_SRC, TP_DK_REL); the beat sources' last unit (DK_16..DK_2) */
+    float tdk_env[TB_NTRK];
+    uint8_t tdk_att[TB_NTRK];
+    int32_t dk_unit[DK_N];
     /* the kick's layer (K_LAYER) */
     float lyr_env, lyr_dec, lyr_ph, lyr_ph2, lyr_inc, lyr_inc2, lyr_amp;
     tb_svf_t lyr_f;

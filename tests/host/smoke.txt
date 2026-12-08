@@ -266,8 +266,12 @@ tapkey w15
 release SEQ
 wait 50
 expect len 16
-# (that SEQ press stepped to the page's second row: EUCLID, ROTATE, MUTATE; a tap: the first again)
+# (that SEQ press stepped to the page's second row: EUCLID, ROTATE, MUTATE; a tap: the 303 row; a tap: the first again)
 expect row 1
+tap SEQ
+wait 50
+expect row 2
+shot seq-303.png
 tap SEQ
 wait 50
 expect row 0
@@ -411,6 +415,11 @@ tap LFO
 wait 50
 expect page 4
 shot lfo.png
+tap LFO
+wait 50
+expect page 4
+expect row 1
+shot lfo-duck.png
 tap LFO
 wait 50
 expect page 8
@@ -843,7 +852,8 @@ wait 50
 tap OCT+
 wait 300
 expect slot 1
-expect machine 6
+# (slot 2 empty: the acid demo, its track 4 the DRONE)
+expect machine 24
 reboot
 wait 600
 expect slot 1
@@ -872,8 +882,23 @@ tapkey w9
 release EDIT
 wait 50
 expect machine 34
+# 0.9: white 13 on page 2 the 303; its SOUND page
 press EDIT
 wait 350
+tapkey w12
+release EDIT
+wait 50
+expect machine 38
+tap EDIT
+wait 50
+shot sound-303.png
+tap EDIT
+wait 50
+shot sound-303b.png
+press EDIT
+wait 350
+tap OCT+
+wait 50
 tapkey b0
 release EDIT
 wait 50

@@ -123,7 +123,8 @@ static void slot_remember(void)
     plat_store_save(OBJ_SET, b, sizeof b);
 }
 
-/* the built-in demo (kits/02-dry-hypnotic.tbx, the same text): the first start plays it */
+/* the built-in demos (kits/02-dry-hypnotic.tbx, the same text): the first start plays it; slot 2 empty: the acid
+ * demo (kits/06-acid-duck.tbx: the 303, its line, the ducks) */
 #include "demo_kit.h"
 
 /* a new project: FINISH on (CLUB); a project from before 0.8 has no FINISH line and plays as it did (OFF) */
@@ -135,9 +136,10 @@ void app_init(void)
     eng.log_on = 0;
     if (plat_store_load(OBJ_SET, set, sizeof set) == (int)sizeof set && set[0] == 'T' && set[1] == 'B' && set[2] < APP_NSLOT)
         slot_now = set[2];
-    if (project_load(slot_now) != 0) { /* nothing there: slot 1 the demo (the first start), another slot empty */
-        if (slot_now ? tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u) != 0
-                     : tb_project_parse(&eng, DEMO, sizeof DEMO - 1u) != 0)
+    if (project_load(slot_now) != 0) { /* nothing there: slot 1 the demo (the first start), slot 2 the acid demo, another slot empty */
+        if (slot_now == 1 ? tb_project_parse(&eng, DEMO_ACID, sizeof DEMO_ACID - 1u) != 0
+            : slot_now ? tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u) != 0
+                       : tb_project_parse(&eng, DEMO, sizeof DEMO - 1u) != 0)
             return; /* (both always parse: tests/host checks it) */
     }
     tb_cmd(&eng, C_LOAD, 0, 0, 0);
@@ -168,17 +170,18 @@ static const struct { uint8_t btn, n, pg[GRP_MAX]; } GROUP[] = {
 static const char *const TRK_NAME[TB_NTRK] = {"KICK", "RUMBLE", "T3", "T4", "T5", "T6", "T7", "T8"};
 static const char *const PI_NAME[PI_N] = {"CUT", "SLICE", "THROW", "BAND", "REPEAT", "FREEZE", "TAPE"};
 #define NONE -1
+enum { AK_TRIG = 0, AK_ACC, AK_SLIDE }; /* the 303 KEYS: what a GRID key sets on the SEQ page */
 #define ROWS 3
 /* the sequencer's own values on the SEQ page: the track's and (a step held) the step's; not lockable */
 enum { Q_LEN = 200, Q_RESET, Q_SWITCH, Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE, Q_ACC, Q_SLIDE, Q_COND, Q_RAMP, Q_SPEED, Q_EUCLID,
-       Q_EROT, Q_MUTATE, Q_LTRIG };
+       Q_EROT, Q_MUTATE, Q_LTRIG, Q_AGEN, Q_ASCALE, Q_ADENS, Q_AKEYS };
 /* each page: up to three rows of four parameter ids; ids below TB_G0 are the selected track's */
 static const int16_t PAGE[PG_N][ROWS][4] = {
     {{TP_LEVEL, TP_PAN, TP_SEND, TP_FLT}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
-    {{Q_LEN, Q_RESET, Q_SWITCH, Q_SPEED}, {Q_EUCLID, Q_EROT, Q_MUTATE, NONE}, {NONE, NONE, NONE, NONE}}, /* (SWING: GLOBAL, ARP held) */
+    {{Q_LEN, Q_RESET, Q_SWITCH, Q_SPEED}, {Q_EUCLID, Q_EROT, Q_MUTATE, NONE}, {Q_AGEN, Q_ASCALE, Q_ADENS, Q_AKEYS}}, /* (SWING: GLOBAL, ARP held) */
     {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {NONE, NONE, NONE, NONE}}, /* (the kick: LAYER) */
-    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_DUCK, TP_ACC}, {NONE, NONE, NONE, NONE}},
-    {{TP_LFO_RATE, TP_LFO_SHAPE, TP_LFO_DEPTH, TP_LFO_DEST}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
+    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_ACC, NONE}, {NONE, NONE, NONE, NONE}},
+    {{TP_LFO_RATE, TP_LFO_SHAPE, TP_LFO_DEPTH, TP_LFO_DEST}, {TP_DUCK, TP_DK_SRC, TP_DK_REL, NONE}, {NONE, NONE, NONE, NONE}},
     {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
     {{R_ROUTE, R_DSYNC, R_FB, R_WIDTH}, {R_HP, R_RES, R_GHOST, R_IN_DRIVE}, {R_HALL, R_PSYNC, R_PREDELAY, R_DAMP}},
     {{R_MACH, R_MA, R_MB, R_TUNE}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}}, /* (row 2: the machine's own) */
@@ -197,7 +200,7 @@ static const int16_t LANE[ROWS][4] = {{R_GHOST, SH_DEPTH, SH_SHIFT, SH_AB}, {R_D
 static const int16_t KICK_LYR[4] = {K_LAYER, K_LYR_LVL, K_LYR_TUNE, NONE};
 /* each page's name on its tab (the PG_* by its rows) */
 static const char *const VIEW_NAME[PG_N][ROWS] = {
-    {"MIX", "", ""}, {"TRACK", "EUCLID", ""}, {"SOUND 1", "SOUND 2", "LAYER"}, {"FILTER", "AMP", ""}, {"LFO", "", ""},
+    {"MIX", "", ""}, {"TRACK", "EUCLID", "303"}, {"SOUND 1", "SOUND 2", "LAYER"}, {"FILTER", "AMP", ""}, {"LFO", "DUCK", ""},
     {"RUMBLE", "BODY", ""}, {"ROUTE", "TONE", "HALL"}, {"MACHINE", "OWN", ""}, {"SHAPER", "DEPTH", "SPLIT"},
     {"DELAY", "DLY OUT", ""}, {"MASTER", "M DRIVE", "FINISH"}, {"TARGETS", "QUANT", "BRAKE"}, {"ACCENT", "ACC 3", ""},
     {"QUANT", "MORPH", "SONG"}, {"GROOVE", "TEMPO", "CLOCK"}};
@@ -256,6 +259,8 @@ static struct {
     uint16_t clip;         /* COPY TRACK: 0x100 | pattern << 3 | track (0: nothing copied) */
     uint32_t q_gest;       /* EUCLID, ROTATE, MUTATE: the last turn's time (a pause starts a new undo step) */
     int8_t eu_k, eu_rot;   /* EUCLID: the hits and the rotation of this gesture */
+    uint16_t ac_seed;      /* 303: the last line's seed, its scale (ACS_*), its density (%), what the GRID keys set (AK_*) */
+    uint8_t ac_scale, ac_dens, akeys;
     uint8_t init_undo;     /* INIT ALL done, the project before it in its slot: SEL + HOME loads it back (till a change) */
     uint32_t rec_t0;
     uint8_t save_pend;     /* SAVE while playing: the save waits for the stop */
@@ -411,6 +416,8 @@ static int page_idp(int pg, int r, int k)
         return TONAL[r][k];
     if ((pg == PG_TFX || pg == PG_LFO) && ui.trk == TRK_RUMBLE)
         return NONE; /* the lane has no sound of its own */
+    if ((pg == PG_LFO && r == 1 && ui.trk == TRK_KICK) || (pg == PG_SEQ && r == 2 && ui.trk < 2))
+        return NONE; /* the kick ducks nothing of its own; the 303 lines: the machine tracks */
     return PAGE[pg][r][k];
 }
 static int page_id(int r, int k) { return page_idp(ui.page, r, k); }
@@ -468,7 +475,7 @@ static const char *param_name(int id);
 static const char *q_label(int id)
 {
     static const char *const L[] = {"LENGTH", "RESET", "PAT SW", "NOTE", "MICRO", "RATCHET", "GATE", "ACCENT", "SLIDE", "COND", "RAMP",
-                                    "SPEED", "HITS", "ROT", "VARY", "LTRIG"};
+                                    "SPEED", "HITS", "ROT", "VARY", "LTRIG", "LINE", "SCALE", "DENS", "KEYS"};
     return L[id - Q_LEN];
 }
 /* the speeds from slow to fast (the knob's order) and their names */
@@ -534,11 +541,31 @@ static float q_fmt(int id, int len, int reset, int flags, const tb_step_t *s, ch
     }
     case Q_EROT: int_text(ui.eu_rot, t); return (float)ui.eu_rot / (float)len;
     case Q_MUTATE: text_cat(t, "TURN >"); return 0.0f;
+    case Q_AGEN: text_cat(t, "TURN >"); return 0.0f;
+    case Q_ASCALE: {
+        static const char *const S[ACS_N] = {"MINOR", "PHRYG", "DORIAN", "PENTA", "OCTAVE"};
+        text_cat(t, S[ui.ac_scale % ACS_N]);
+        return (float)(ui.ac_scale % ACS_N) / (float)(ACS_N - 1);
+    }
+    case Q_ADENS: int_text(ui.ac_dens, t); text_cat(t, "%"); return (float)ui.ac_dens / 100.0f;
+    case Q_AKEYS: {
+        static const char *const K[3] = {"TRIG", "ACCENT", "SLIDE"};
+        text_cat(t, K[ui.akeys % 3]);
+        return (float)(ui.akeys % 3) / 2.0f;
+    }
     case Q_LTRIG: text_cat(t, (s->flags & SF_LOCKTRIG) ? "ON" : "OFF"); return (s->flags & SF_LOCKTRIG) ? 1.0f : 0.0f;
     case Q_NOTE: note_text(s->note, t); return (float)s->note / 127.0f;
     case Q_MICRO: int_text(s->micro, t); text_cat(t, "%"); return ((float)s->micro + 50.0f) / 100.0f;
     case Q_RATCH: int_text(s->ratchet ? s->ratchet : 1, t); text_cat(t, "x"); return (float)(s->ratchet ? s->ratchet : 1) / 8.0f;
-    case Q_GATE: int_text(s->gate, t); text_cat(t, "%"); return (float)s->gate / 200.0f;
+    case Q_GATE:
+        if (s->gate > 200) { /* (whole steps above two) */
+            int_text((int)tb_gate_steps(s->gate), t);
+            text_cat(t, " ST");
+        } else {
+            int_text(s->gate, t);
+            text_cat(t, "%");
+        }
+        return (float)s->gate / (float)TB_GATE_MAX;
     case Q_ACC: text_cat(t, (s->flags & SF_ACCENT) ? "ON" : "OFF"); return (s->flags & SF_ACCENT) ? 1.0f : 0.0f;
     case Q_SLIDE: text_cat(t, (s->flags & SF_SLIDE) ? "ON" : "OFF"); return (s->flags & SF_SLIDE) ? 1.0f : 0.0f;
     case Q_COND: {
@@ -618,6 +645,18 @@ static void q_turn(int id, int32_t det)
             ui.eu_rot = (int8_t)((ui.eu_rot + (int)det % len + len) % len);
         tb_cmd(&eng, C_EUCLID, ui.trk, (uint16_t)(ui.eu_k | ui.eu_rot << 8), 0);
         break;
+    case Q_AGEN:
+        if (det <= 0)
+            return;
+        q_gesture();
+        ui.ac_seed = (uint16_t)((ui.ac_seed + (uint16_t)det * 7u + 1u) & 1023u);
+        tb_cmd(&eng, C_ACID, ui.trk, (uint16_t)(ui.ac_seed | (ui.ac_scale % ACS_N) << 10), (float)ui.ac_dens * 0.01f);
+        app_pop("303", "NEW LINE");
+        ui.pop_help = "turn on for the next, SEL+HOME takes it back";
+        return;
+    case Q_ASCALE: ui.ac_scale = (uint8_t)clampi(ui.ac_scale + (det > 0 ? 1 : -1), 0, ACS_N - 1); break;
+    case Q_ADENS: ui.ac_dens = (uint8_t)clampi(ui.ac_dens + (int)det * 5, 20, 100); break;
+    case Q_AKEYS: ui.akeys = (uint8_t)clampi(ui.akeys + (det > 0 ? 1 : -1), 0, 2); break;
     case Q_MUTATE:
         if (det <= 0)
             return;
@@ -633,7 +672,13 @@ static void q_turn(int id, int32_t det)
     case Q_NOTE: s.note = (uint8_t)clampi(s.note + (int)det, 0, 127); tb_set_step(&eng, ui.trk, st, SFLD_NOTE, s.note); break;
     case Q_MICRO: s.micro = (int8_t)clampi(s.micro + (int)det * 5, -50, 50); tb_set_step(&eng, ui.trk, st, SFLD_MICRO, s.micro); break;
     case Q_RATCH: s.ratchet = (uint8_t)clampi((s.ratchet ? s.ratchet : 1) + (int)det, 1, 8); tb_set_step(&eng, ui.trk, st, SFLD_RATCHET, s.ratchet); break;
-    case Q_GATE: s.gate = (uint8_t)clampi(s.gate + (int)det * 5, 5, 200); tb_set_step(&eng, ui.trk, st, SFLD_GATE, s.gate); break;
+    case Q_GATE: /* in 5 % up to two steps, then whole steps up to 16 */
+        v = s.gate + (int)det * ((s.gate > 200 || (s.gate == 200 && det > 0)) ? 1 : 5);
+        if (s.gate > 200 && v < 200)
+            v = 200;
+        s.gate = (uint8_t)clampi(v, 5, TB_GATE_MAX);
+        tb_set_step(&eng, ui.trk, st, SFLD_GATE, s.gate);
+        break;
     case Q_ACC:
         s.flags = (uint8_t)(det > 0 ? (s.flags | SF_ACCENT) : (s.flags & ~SF_ACCENT));
         tb_set_step(&eng, ui.trk, st, SFLD_ACCENT, det > 0 ? 1.0f : 0.0f);
@@ -700,7 +745,8 @@ static const char *param_name(int id)
 {
     static const char *const Q_NAME[] = {"TRACK LENGTH", "RESET EVERY N BARS", "PATTERN SWITCH", "NOTE", "MICRO TIMING",
                                          "RATCHET", "GATE", "ACCENT", "SLIDE", "CONDITION", "RATCHET RAMP", "TRACK SPEED",
-                                         "EUCLID HITS", "EUCLID ROTATE", "VARY (MUTATE)", "LOCK TRIG"};
+                                         "EUCLID HITS", "EUCLID ROTATE", "VARY (MUTATE)", "LOCK TRIG", "303: NEW LINE",
+                                         "303: SCALE", "303: DENSITY", "303: THE KEYS SET"};
     const char *n = "";
     if (id >= Q_LEN)
         return Q_NAME[id - Q_LEN];
@@ -724,7 +770,11 @@ static const char *param_help(int id)
                                          "hits spread evenly over the length (notes stay)",
                                          "turns the EUCLID pattern step by step",
                                          "turn right: the steps varied a little (SEL+HOME undo)",
-                                         "no sound: the step's locks take over from here"};
+                                         "no sound: the step's locks take over from here",
+                                         "turn right: a new acid line (SEL+HOME undo)",
+                                         "the notes the next line takes (on C)",
+                                         "how many steps play in the next line",
+                                         "GRID keys: trigs, accents or slides"};
     if (id >= Q_LEN)
         return Q_HELP[id - Q_LEN];
     if (id >= TP_M0 && id <= TP_M7)
@@ -896,7 +946,7 @@ static int mach_k(int k)
 }
 /* EDIT held: the machines on the keys. Tracks 3..8, page 1 (the machines up to 0.5): white 1..9 the percussion,
  * black 7-8 two more, white 10..14 the basses, black 1..6 the synths; page 2 (OCT+, the 0.6 ones) in the same
- * places: white 1-2 CLAP, TOM, white 10-12 REESE, SUB BOOM, ACID, black 1 HOOVER; black 11 none on both. The kick:
+ * places: white 1-2 CLAP, TOM, white 10-13 REESE, SUB BOOM, ACID, 303 (0.9), black 1 HOOVER; black 11 none on both. The kick:
  * white 1..9, no pages. The Rumble lane: white 1..5 its machine (R_MACH). w / b: the white / black index (-1 not).
  * -1: no machine there */
 static int mach_pg_of(int m) { return m >= M_KBOOM && tb_machine_desc(m)->kind != MK_KICK; }
@@ -1091,8 +1141,16 @@ static void white_edit(int k, int down, uint32_t btn)
             ui.held_used = 0;
         }
     } else if (ui.held == step) {
-        if (!ui.held_used)
-            tb_set_step(&eng, ui.trk, step, SFLD_TRIG, (cur_trk()->st[step].flags & SF_TRIG) ? 0.0f : 1.0f);
+        const tb_step_t *s = &cur_trk()->st[step];
+        int ak = ui.page == PG_SEQ && ui.trk >= 2 ? ui.akeys : AK_TRIG;
+        if (!ui.held_used && ak != AK_TRIG) { /* 303 KEYS: the key sets the step's accent or slide (and its trig) */
+            int fl = ak == AK_ACC ? SF_ACCENT : SF_SLIDE, on = !(s->flags & fl);
+            if (on && !(s->flags & SF_TRIG))
+                tb_set_step(&eng, ui.trk, step, SFLD_TRIG, 1.0f);
+            tb_set_step(&eng, ui.trk, step, ak == AK_ACC ? SFLD_ACCENT : SFLD_SLIDE, on ? 1.0f : 0.0f);
+            app_say(ak == AK_ACC ? "ACCENT" : "SLIDE", on ? "ON" : "OFF");
+        } else if (!ui.held_used)
+            tb_set_step(&eng, ui.trk, step, SFLD_TRIG, (s->flags & SF_TRIG) ? 0.0f : 1.0f);
         else if (ui.page == PG_SEQ) { /* its values edited: the SEQ page keeps it a second longer (a late turn) */
             ui.linger = (int8_t)step;
             ui.linger_until = plat_ms() + 1000u;
@@ -1368,9 +1426,10 @@ static void lights(uint32_t btn)
             else if (has_content((int)k))
                 dk |= 1u << BK[k];
         lb |= 1u << B_ARP;
-    } else if (ui.grid) { /* the trigs lit; the playhead dim on an empty step, dark on a trig */
+    } else if (ui.grid) { /* the trigs lit (303 KEYS: the accents or slides); the playhead dim on an empty step, dark on a trig */
+        int ak = ui.page == PG_SEQ && ui.trk >= 2 ? ui.akeys : AK_TRIG, fl = ak == AK_ACC ? SF_ACCENT : ak == AK_SLIDE ? SF_SLIDE : SF_TRIG;
         for (k = 0; k < 16u; k++) {
-            int s = ui.spage * 16 + (int)k, trig = s < trk_len() && (cur_trk()->st[s].flags & SF_TRIG);
+            int s = ui.spage * 16 + (int)k, trig = s < trk_len() && (cur_trk()->st[s].flags & fl);
             if (eng.playing && s == pos)
                 dk |= trig ? 0u : 1u << WK[k];
             else if (trig)
@@ -1591,7 +1650,9 @@ static int project_replace(int sl)
         ; /* (the simulator renders between the main loop's steps: there it just runs out) */
     if (eng.playing)
         return -2;
-    err = sl >= 0 ? project_load(sl) : tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u);
+    err = sl >= 0 ? project_load(sl)
+          : sl == -3 ? tb_project_parse(&eng, DEMO_ACID, sizeof DEMO_ACID - 1u) /* (slot 2 empty: the acid demo) */
+                     : tb_project_parse(&eng, EMPTY_PRJ, sizeof EMPTY_PRJ - 1u);
     if (err)
         return err;
     tb_cmd(&eng, C_LOAD, 0, 0, 0);
@@ -1630,14 +1691,14 @@ static void slot_switch(int v)
             return;
         }
     }
-    r = project_replace(used ? v : -1);
+    r = project_replace(used ? v : (v == 1 ? -3 : -1));
     if (r != 0) {
         app_say(t, r == -2 ? "STOP FIRST" : "DAMAGED: NOT LOADED");
         return;
     }
     slot_now = (uint8_t)v;
     slot_remember();
-    app_say(t, used ? "LOADED" : "EMPTY: A NEW PROJECT");
+    app_say(t, used ? "LOADED" : (v == 1 ? "EMPTY: THE ACID DEMO" : "EMPTY: A NEW PROJECT"));
 }
 
 /* INIT ALL: a new project in this slot, stopped; the one before saved first if it changed, so that SEL + HOME can
@@ -2394,7 +2455,7 @@ static void o_tabs(void)
     x = 0;
     if (start) {
         o_ink = K_LINE;
-        o_ts(0, 11, "<", 1);
+        o_ts(0, 12, "<", 1);
         x = 6;
     }
     for (i = start; i < n; i++) {
@@ -2402,16 +2463,16 @@ static void o_tabs(void)
         w = o_ws(t) + 4;
         if (x + w > (i + 1 < n ? OW - 6 : OW)) {
             o_ink = K_LINE;
-            o_ts(OW - 4, 11, ">", 1);
+            o_ts(OW - 4, 12, ">", 1);
             break;
         }
         if (i == cur) {
             o_ink = K_ACC;
-            o_ts(x + 2, 11, t, 1);
-            h_rect(2 * x + 4, 32, 2 * (w - 4) + 1, 2, 1);
+            o_ts(x + 2, 12, t, 1);
+            h_rect(2 * x + 4, 34, 2 * (w - 4) + 1, 2, 1);
         } else {
             o_ink = K_DIM;
-            o_ts(x + 2, 11, t, 1);
+            o_ts(x + 2, 12, t, 1);
         }
         x += w + 2;
     }
@@ -2460,7 +2521,7 @@ static void o_meters(int y0, int h)
 static void o_slot(int id, int x, int y, int w, int active)
 {
     char v[24], n[12], c[8];
-    int locked, i, X = 2 * x, Y = 2 * y + 4, W = 2 * w - 2, H = 42, hot;
+    int locked, i, X = 2 * x, Y = 2 * y + 4, W = 2 * w - 4, H = 54, hot;
     float k;
     if (id == NONE || (id >= TP_M0 && id <= TP_M7 && tb_machine_desc(cur_machine())->p[id - TP_M0].label[0] == '-')) {
         o_ink = K_LINE;                              /* an empty slot: a dotted frame */
@@ -2474,29 +2535,29 @@ static void o_slot(int id, int x, int y, int w, int active)
     o_ink = hot ? K_ACC : K_LINE;
     h_frame(X, Y, W, H);
     text_n(n, param_label(id), 11);
-    o_fitw(n, (W - 4) / 2);
+    o_fitw(n, (W - 8) / 2);
     o_ink = active ? K_FG : K_DIM;
-    o_ts_px(X + 2, (Y + 3) / 2, n, 1);
+    o_ts_px(X + 4, (Y + 4) / 2, n, 1);
     o_ink = locked || hot ? K_ACC : K_FG;
-    if (o_wm(v, 1) * 2 <= W - 5)
-        o_tm(x + 1, (Y + 15) / 2, v, 1, 1);
+    if (o_wm(v, 1) * 2 <= W - 8)
+        o_tm(x + 2, (Y + 20) / 2, v, 1, 1);
     else {
-        o_fitv(v, (W - 4) / 2);
-        o_ts_px(X + 2, (Y + 17) / 2, v, 1);
+        o_fitv(v, (W - 8) / 2);
+        o_ts_px(X + 4, (Y + 22) / 2, v, 1);
     }
     o_num(c, x / w + 1, 2);                          /* the knob's number */
     o_ink = K_DIM;
-    o_ts_px(X + 2, (Y + 31) / 2, c, 1);
+    o_ts_px(X + 4, (Y + 42) / 2, c, 1);
     {
         const tb_param_desc_t *d = id < Q_LEN ? tb_param_desc(id) : 0;
         if (id >= Q_LEN || (d && (d->kind == PK_CONT || d->kind == PK_INT))) {
-            int f = (int)(k * 10.0f + 0.5f), bx = X + 20;
+            int f = (int)(k * 10.0f + 0.5f), bx = X + 22;
             for (i = 0; i < 10; i++) {
                 o_ink = i < f ? (hot ? K_ACC : K_FG) : K_LINE;
                 if (i < f)
-                    h_rect(bx + 3 * i, Y + 32, 2, 7, 1);
+                    h_rect(bx + 3 * i, Y + 43, 2, 7, 1);
                 else
-                    h_rect(bx + 3 * i, Y + 36, 2, 3, 1);
+                    h_rect(bx + 3 * i, Y + 47, 2, 3, 1);
             }
         } else if (d && d->kind != PK_BOOL && d->nchoices > 1) {
             int ci = (int)(k * (float)(d->nchoices - 1) + 0.5f);
@@ -2507,8 +2568,8 @@ static void o_slot(int id, int x, int y, int w, int active)
             int_text(d->nchoices, m);
             text_cat(c, m);
             o_ink = K_DIM;
-            if (2 * o_ws(c) <= W - 24) /* (beside the knob's number, or left out) */
-                o_ts_px(X + W - 2 - 2 * o_ws(c), (Y + 31) / 2, c, 1);
+            if (2 * o_ws(c) <= W - 28) /* (beside the knob's number, or left out) */
+                o_ts_px(X + W - 4 - 2 * o_ws(c), (Y + 42) / 2, c, 1);
         }
     }
     o_ink = K_FG;
@@ -2559,46 +2620,18 @@ static void o_page(void)
     /* the page: K1..K4, four wide boxes (names up to seven characters) */
     for (j = 0; j < 4; j++)
         o_slot(page_id(ui.row, j), j * pitch, 18, pitch, 1);
-    o_meters(47, 18);
+    o_meters(50, 15);
     if (ui.page == PG_SHAPER) {
-        o_curve(22, 46, OW - 23, 22);
+        o_curve(22, 49, OW - 23, 20);
         return;
     }
-    /* under it: what the next tap shows (the SEQ page without a step: how to reach the step's values) */
+    /* under it on the SEQ page without a step: how to reach the step's values */
     o_ink = K_DIM;
     if (ui.page == PG_SEQ && seq_step() < 0 && ui.row == 0) {
-        o_ts(22, 47, ui.grid ? "HOLD A STEP: ITS VALUES" : "REC: GRID, HOLD A STEP", 1);
-        o_ts(22, 53, "NOTE MICRO RATCH GATE", 1);
-        o_ts(22, 59, "NEXT: EUCLID", 1);
-    } else if (nv > 1) {
-        int nx = (cur + 1) % nv;
-        o_ts(22, 47, "NXT", 1);
-        o_ink = K_FG;
-        o_ts(36, 47, view_name(vp[nx], vr[nx]), 1);
-        o_ink = K_DIM;
-        t[0] = 0;
-        for (j = 0; j < 4; j++) {
-            int id = page_idp(vp[nx], vr[nx], j);
-            char n[12];
-            if (id == NONE || (id >= TP_M0 && id <= TP_M7 && tb_machine_desc(cur_machine())->p[id - TP_M0].label[0] == '-'))
-                continue;
-            text_n(n, param_label(id), 11);
-            o_fitw(n, 19);
-            if (t[0])
-                text_cat(t, " ");
-            text_cat(t, n);
-        }
-        while (o_ws(t) > OW - 37 && t[0])
-            t[tx_len(t) - 1] = 0;
-        o_ts(36, 53, t, 1);
-        if (nv > 2) {
-            int n2 = (cur + 2) % nv;
-            o_ts(22, 59, "THN", 1);
-            o_ink = K_FG;
-            o_ts(36, 59, view_name(vp[n2], vr[n2]), 1);
-            o_ink = K_DIM;
-        }
+        o_ts(22, 52, ui.grid ? "HOLD A STEP: ITS VALUES" : "REC: GRID, HOLD A STEP", 1);
+        o_ts(22, 59, "NOTE MICRO RATCH GATE", 1);
     }
+    (void)vp, (void)vr, (void)t;
     o_ink = K_FG;
 }
 
@@ -2771,7 +2804,7 @@ static const char *const MSHORT[M_COUNT] = {
     [M_CHORD] = "CHORD", [M_FMHOOK] = "FMHOOK", [M_SYNC] = "SYNC", [M_DRONE] = "DRONE", [M_MODAL] = "MODAL",
     [M_COWBELL] = "COWBEL", [M_KBOOM] = "BOOM", [M_KDIST] = "DIST", [M_KFM] = "FMKICK", [M_KLOFI] = "LOFI",
     [M_KDRIFT] = "DRIFT", [M_CLAP] = "CLAP", [M_TOM] = "TOM", [M_REESE] = "REESE", [M_SUBBOOM] = "SUBBOM",
-    [M_ACID] = "ACID", [M_HOOVER] = "HOOVER"};
+    [M_ACID] = "ACID", [M_HOOVER] = "HOOVER", [M_TB303] = "303"};
 static const char *const RM_SHORT[RM_N] = {"HALL", "ROLLER", "RESON", "TAPE", "SMEAR"};
 /* HOME: every track as a row: its number in its colour, the machine, the level, its 16 steps with the playhead */
 static void o_home(void)
@@ -2950,7 +2983,7 @@ static void o_mach(void)
         o_mach_group(12, "WHITE 1-9: KICKS", 0, 9, -1, 9);
     } else if (ui.mach_pg) {
         o_mach_group(11, "PAGE 2 (OCT-: 1)  W 1-2: PERC", 0, 2, -1, 2);
-        o_mach_group(33, "WHITE 10-12: BASS", 9, 3, -1, 3);
+        o_mach_group(33, "WHITE 10-13: BASS", 9, 4, -1, 4);
         o_mach_group(55, "BLACK 1: SYNTH  11: EMPTY", -1, 0, 0, 7);
     } else {
         o_mach_group(11, "W 1-9, B 7-8: PERC  OCT+: PAGE 2", 0, 9, 6, 11);
@@ -3218,6 +3251,7 @@ void app_ui_init(void)
     ui.held = -1;
     ui.linger = -1;
     ui.copy_k = -1;
+    ui.ac_dens = 75; /* (303: a line with a few rests) */
     ui.pat_hold = -1;
     ui.page = PG_HOME;
     ui.redraw = 1;

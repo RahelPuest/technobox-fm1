@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.8.0, 2026-12-08.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.9.0, 2026-12-08.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -150,6 +150,18 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | EDIT-Ebene mit zweiter Seite (OCT+/−), Rumble-Machine-Wahl auf der Rumble-Spur | gebaut, auto | app.c | H |
 | Hörprüfung der neuen Machines | **offen** | – | gemessen (Pegel, Tonhöhe, Stabilität), nicht abgehört |
 | CLEAR / INIT (ARP + REC, PRESET wählt): CLEAR PATTERN/TRACK/LOCKS, INIT SOUND/PATTERN/ALL; Undo, INIT ALL über den Slot zurück | gebaut, auto | tb_engine.c (C_TRK_CLEAR, C_TRK_INIT, C_PAT_INIT), app.c, web/ | T `test_clear_init`, H |
+
+## 0.9.0 (2026-12-08)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| 303-Machine (TUNE, CUTOFF, RESO, ENV MOD, DECAY, ACCENT mit Akzent-Kondensator, Slide fest 60 ms, DIST, DELAY-Send) | gebaut, auto | tb_voice.c M_TB303, tb_params.c, tb_engine.c | T `test_09` (klingt, Extremwerte begrenzt, Send), P |
+| 303-Linie (C_ACID: Seed, Skala, Dichte), SEQ-Reiter 303, KEYS: TRIG/ACCENT/SLIDE | gebaut, auto | tb_engine.c trk_acid, app.c, web/ | T `test_09` (Seed wiederholbar), H |
+| DUCK pro Spur gegen KICK oder 1/16, 1/8, 1/4, 1/2; RETURN; LFO-Reiter DUCK | gebaut, auto | tb_engine.c, tb_params.c (dk_src, dk_rel), app.c, web/ | T `test_09`, G (KICK bitgleich wie bisher), H |
+| Notenlänge bis 16 Steps (Gate 201–214); ein Gate-Ende schließt nur die eigene Note | gebaut, auto | tb_engine.h tb_gate_steps, sched_trigs, EV_OFF | T `test_09`, G |
+| Layout: größere Zellen, Reiter mittig, NXT/THN entfernt | gebaut, auto | app.c | H (Screenshots) |
+| Acid-Demo (Slot 2 leer; kits/06-acid-duck.tbx) | gebaut, auto | tools/gen_demo.py, app.c | G, H |
+| Hörprüfung 303, Duck-Quellen | **offen** | – | gemessen (Pegel, Begrenzung), nicht abgehört |
 
 ## 0.8.0 (2026-12-08)
 

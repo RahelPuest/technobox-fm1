@@ -33,9 +33,13 @@ enum {
     TP_LFO_SHAPE,  /* enum SINE, TRI, SAW DN, SAW UP, SQUARE, RANDOM (a new value each cycle) */
     TP_LFO_DEPTH,  /* -1..1 of the target's range; 0 off */
     TP_LFO_DEST,   /* the target: a track parameter id TP_LEVEL..TP_CRUSH */
+    /* added in 0.9 */
+    TP_DK_SRC,     /* enum DK_*: what TP_DUCK ducks against: the kick heard, or a fixed beat (in time with the song) */
+    TP_DK_REL,     /* 0.25..4: how long the duck takes to come back (1: about a step for the kick, the unit's half) */
     TP_COUNT
 };
 #define TB_NMP 8 /* machine parameters per machine */
+enum { DK_KICK = 0, DK_16, DK_8, DK_4, DK_2, DK_N }; /* TP_DK_SRC: the kick, or every 1/16, 1/8, 1/4, 1/2 */
 
 /* ------------------------------------------------------------------ globals --- */
 #define TB_G0 64
@@ -205,6 +209,8 @@ enum {
     M_CLAP, M_TOM,                              /* percussion */
     M_REESE, M_SUBBOOM, M_ACID,                 /* bass */
     M_HOOVER,                                   /* synth */
+    /* added in 0.9 */
+    M_TB303,                                    /* bass: the classic acid voice, its distortion and delay send */
     M_COUNT
 };
 /* punch-in targets (PI_*_T) */
