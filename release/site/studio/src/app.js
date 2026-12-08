@@ -435,6 +435,7 @@ function buildPerform() {
   pDrawers.push(choice(f, K.FX_SYNC, 'FX SYNC'));
   [K.FX_TIME, K.FX_FB, K.FX_LP, K.FX_HP, K.FX_LEVEL].forEach((id) => pDrawers.push(globalKnob(f, id)));
   const mk = $('masterKnobs');
+  pDrawers.push(choice(mk, K.MS_FINISH, 'FINISH'));
   [K.MS_FLT, K.MS_RES, K.MS_LOW, K.MS_HIGH, K.MS_DRIVE, K.MS_GLUE, K.G_MASTER, K.G_SWING, K.G_LIFE, K.G_MORPH].forEach((id) => pDrawers.push(globalKnob(mk, id)));
   [[K.AC1_T, K.AC1_A], [K.AC2_T, K.AC2_A], [K.AC3_T, K.AC3_A]].forEach(([t, a]) => { pDrawers.push(choice(f, t, P[t].label)); pDrawers.push(globalKnob(f, a)); });
 }

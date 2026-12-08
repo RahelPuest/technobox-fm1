@@ -1,6 +1,7 @@
 TECHNOBOX-PROJECT 1
 # FIRST CUT - the vertical slice: 909 PUNCH -> kick send -> hall -> return shaper (ducking on every kick)
 g tempo 132
+g ms_finish CLUB
 g r_route REVERB
 g r_tap FULL
 g r_decay 4.5
