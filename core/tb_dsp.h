@@ -157,6 +157,30 @@ static inline void tb_os_push(tb_os_t *o, float x)
     o->x[o->w] = x;
 }
 static inline float tb_os_dry(const tb_os_t *o) { return o->x[(o->w - TB_OS_LAT) & 15u]; }
+/* a clip with a knee: straight up to k, then bent softly towards c (k < c): the body stays clean, the peaks round */
+static inline float tb_knee(float x, float k, float c)
+{
+    float a = x < 0.0f ? -x : x;
+    if (a <= k)
+        return x;
+    a = k + (c - k) * tb_softclip((a - k) / (c - k));
+    return x < 0.0f ? -a : a;
+}
+/* tb_knee at twice the rate, for the sample last pushed */
+static inline float tb_os_knee(tb_os_t *o, float k, float c)
+{
+    uint32_t w = o->w;
+    float mid = 0.0f, y;
+    int j;
+    for (j = 1; j <= TB_OS_K; j++)
+        mid += TB_HB[j - 1] * (o->x[(w - (uint32_t)(TB_OS_K + j - 1)) & 15u] + o->x[(w - (uint32_t)(TB_OS_K - j)) & 15u]);
+    o->q0[w] = tb_knee(o->x[(w - TB_OS_K) & 15u], k, c);
+    o->q1[w] = tb_knee(mid * 2.0f, k, c);
+    y = 0.5f * o->q0[(w - (TB_OS_K - 1)) & 15u];
+    for (j = 1; j <= TB_OS_K; j++)
+        y += TB_HB[j - 1] * (o->q1[(w - (uint32_t)(TB_OS_K - j)) & 15u] + o->q1[(w - (uint32_t)(TB_OS_K - 1 + j)) & 15u]);
+    return y;
+}
 /* softclip(x * g) * m at twice the rate, for the sample last pushed */
 static inline float tb_os_clip(tb_os_t *o, float g, float m)
 {

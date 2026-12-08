@@ -5,6 +5,7 @@ TECHNOBOX-PROJECT 1
 # der naechsten Eins zurueck.
 g tempo 128
 g master 0.75
+g ms_finish CLUB
 g r_route REVERB
 g r_decay 6
 g r_size 0.9

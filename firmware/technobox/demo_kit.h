@@ -3,6 +3,7 @@ static const char DEMO[] =
     "TECHNOBOX-PROJECT 1\n"
     "g tempo 131\n"
     "g master 0.75\n"
+    "g ms_finish CLUB\n"
     "g r_route REVERB\n"
     "g r_decay 3.2\n"
     "g r_size 0.6\n"

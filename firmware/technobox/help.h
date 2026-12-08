@@ -95,7 +95,7 @@ static const help_t HELP_PARAM[] = {
     {"morph", "glides the sound to the snapshot or a scene"},
     {"r_width", "the hall in stereo above 150 Hz, lows mono"},
     {"r_hall", "room: short, dark; plate: dense, bright; hall"},
-    {"r_psync", "pre-delay in notes (OFF: PREDLY in ms)"},
+    {"r_psync", "pre-delay in notes (OFF: PRE in ms)"},
     {"morph_to", "what MORPH glides to: the snapshot or a scene"},
     {"duck", "ducked by the kick: down at each hit, back in a step"},
     {"acc", "how much an accent does on this track; 0 none"},
@@ -104,6 +104,7 @@ static const help_t HELP_PARAM[] = {
     {"lfo_depth", "how far the LFO moves its target; 0 off, - inverted"},
     {"lfo_dest", "what the track LFO moves"},
     {"ms_dmix", "DRIVE's mix with the clean bus: below 1 parallel"},
+    {"ms_finish", "glue, saturation, limiter in one: set and forget"},
     {"fx_duck", "the FX delay ducked by the kick"},
     {"k_layer", "a short top on the kick: click, noise or rim"},
     {"k_lyr_lvl", "how loud the kick's layer is"},
@@ -208,6 +209,44 @@ static const help_t HELP_MACH[] = {
     {"STRIKE", "where it is struck: soft to sharp"},
     {"MATERIAL", "wood (short highs) to metal (long, bright)"},
     {"POSITION", "where the bar is hit: which modes ring"},
+    {0, 0}};
+
+/* The knob's popup: the parameter's name written out (the boxes have five characters, the popup 23). Engine
+ * parameters by their file key, a machine's by its label; what is not here shows its label. */
+static const help_t NAME_PARAM[] = {
+    {"flt", "TRACK FILTER"}, {"res", "TRACK RESONANCE"}, {"drv", "TRACK DRIVE"}, {"crush", "BIT CRUSH"},
+    {"duck", "TRACK DUCK"}, {"acc", "ACCENT DEPTH"}, {"life", "LIFE (HUMANIZE)"},
+    {"lfo_rate", "LFO RATE"}, {"lfo_shape", "LFO WAVEFORM"}, {"lfo_depth", "LFO DEPTH"}, {"lfo_dest", "LFO DESTINATION"},
+    {"k_layer", "KICK LAYER"}, {"k_lyr_lvl", "LAYER LEVEL"}, {"k_lyr_tune", "LAYER TUNE"},
+    {"r_mach", "RUMBLE MACHINE"}, {"r_route", "RUMBLE ROUTING"}, {"r_decay", "RUMBLE DECAY"}, {"r_lp", "RUMBLE TONE"},
+    {"r_level", "RUMBLE LEVEL"}, {"r_size", "ROOM SIZE"}, {"r_hp", "RUMBLE LOW CUT"}, {"r_res", "RUMBLE RESONANCE"},
+    {"r_ghost", "GHOST HIT LEVEL"}, {"r_in_drive", "RUMBLE INPUT DRIVE"}, {"r_ret_drive", "RUMBLE GRIT (RETURN)"},
+    {"r_dsync", "DELAY SYNC"}, {"r_fb", "DELAY FEEDBACK"}, {"r_width", "STEREO WIDTH"}, {"r_hall", "HALL CHARACTER"},
+    {"r_psync", "PRE-DELAY SYNC"}, {"r_predelay", "PRE-DELAY"}, {"r_damp", "HALL DAMPING"}, {"r_tune", "RUMBLE TUNE"},
+    {"r_ro_wave", "ROLLER WAVE"}, {"r_ro_sub", "ROLLER SUB"}, {"r_rs_detune", "RESONATOR DETUNE"},
+    {"r_tp_flut", "TAPE FLUTTER"}, {"r_sm_rev", "SMEAR REVERSE"},
+    {"sh_mode", "SHAPER TRIGGER"}, {"sh_ratch", "SHAPER RETRIGGER"}, {"sh_loop", "SHAPE LOOP"}, {"sh_len", "DUCK LENGTH"},
+    {"sh_depth", "RUMBLE DUCK DEPTH"}, {"sh_shift", "DUCK SHIFT"}, {"sh_ab", "SHAPE A / B"}, {"sh_quant", "A/B SWITCH QUANTIZE"},
+    {"sh_split", "DUCK SPLIT FREQUENCY"}, {"sh_hidepth", "DUCK ABOVE THE SPLIT"}, {"sh_lsync", "SHAPE LENGTH SYNC"},
+    {"fx_sync", "FX DELAY SYNC"}, {"fx_time", "FX DELAY TIME"}, {"fx_fb", "FX DELAY FEEDBACK"}, {"fx_lp", "FX DELAY LOW-PASS"},
+    {"fx_hp", "FX DELAY HIGH-PASS"}, {"fx_level", "FX DELAY LEVEL"}, {"fx_duck", "FX DELAY DUCK"},
+    {"ms_flt", "MASTER FILTER"}, {"ms_res", "MASTER RESONANCE"}, {"ms_low", "MASTER LOW EQ"}, {"ms_high", "MASTER HIGH EQ"},
+    {"ms_drive", "MASTER DRIVE"}, {"ms_glue", "MASTER GLUE"}, {"ms_dmix", "MASTER DRIVE MIX"}, {"ms_finish", "MASTER FINISH"}, {"master", "MASTER VOLUME"},
+    {"pi_throw_t", "THROW: WHICH TRACKS"}, {"pi_band_t", "BAND: WHICH TRACKS"}, {"pi_repeat_t", "REPEAT: WHICH TRACKS"},
+    {"pi_repeat_div", "REPEAT LENGTH"}, {"pi_slice_q", "SLICE QUANTIZE"}, {"pi_repeat_q", "REPEAT QUANTIZE"},
+    {"pi_rel_q", "PUNCH RELEASE QUANTIZE"}, {"pi_throw_amt", "THROW AMOUNT"}, {"pi_tape_len", "TAPE BRAKE LENGTH"},
+    {"ac1_t", "ACCENT 1 TARGET"}, {"ac1_a", "ACCENT 1 AMOUNT"}, {"ac2_t", "ACCENT 2 TARGET"}, {"ac2_a", "ACCENT 2 AMOUNT"},
+    {"ac3_t", "ACCENT 3 TARGET"}, {"ac3_a", "ACCENT 3 AMOUNT"},
+    {"mute_q", "MUTE QUANTIZE"}, {"sn_q", "SCENE RECALL QUANTIZE"}, {"pat_q", "PATTERN CHANGE QUANTIZE"},
+    {"fill_send", "FILL: RUMBLE SEND"}, {"fill_shape", "FILL: DUCK SHAPE"}, {"macro_depth", "MACRO DEPTH"},
+    {"macro_rise", "MACRO RISER BARS"}, {"morph_to", "MORPH TARGET"}, {"transpose", "TRANSPOSE"}, {"chain", "PATTERN CHAIN"},
+    {"clk_in", "MIDI CLOCK IN"}, {"clk_out", "MIDI CLOCK OUT"},
+    {0, 0}};
+static const help_t NAME_MACH[] = {
+    {"SWP T", "SWEEP TIME"}, {"CLK TONE", "CLICK TONE"}, {"ENV DEC", "ENVELOPE DECAY"}, {"IDX DEC", "FM INDEX DECAY"},
+    {"SWP DEC", "SWEEP DECAY"}, {"TAIL DRV", "TAIL DRIVE"}, {"HARMON", "HARMONICS"}, {"ENV MOD", "ENVELOPE AMOUNT"},
+    {"P ENV", "PITCH ENVELOPE"}, {"P TIME", "PITCH ENVELOPE TIME"}, {"BEND T", "BEND TIME"}, {"SNAP DEC", "SNAP DECAY"},
+    {"FEEDBK", "FM FEEDBACK"}, {"SPACING", "HIT SPACING"}, {"CHARACTR", "CHARACTER"},
     {0, 0}};
 
 static const char *help_find(const help_t *h, const char *key)

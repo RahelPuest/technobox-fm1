@@ -3,6 +3,7 @@ TECHNOBOX-PROJECT 1
 # FM-Bass und ein Metal-FM-Hook.
 g tempo 138
 g master 0.75
+g ms_finish CLUB
 g r_route DLY>REV
 g r_dsync 1/16D
 g r_fb 0.55

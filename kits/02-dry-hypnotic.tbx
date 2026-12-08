@@ -3,6 +3,7 @@ TECHNOBOX-PROJECT 1
 # Impulsbass als kurze Figur im Oberbass, gedaempfte Hats, ein seltener Feedback-Stab.
 g tempo 131
 g master 0.75
+g ms_finish CLUB
 g r_route REVERB
 g r_decay 3.2
 g r_size 0.6

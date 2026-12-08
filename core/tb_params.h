@@ -154,6 +154,8 @@ enum {
     R_RS_DETUNE,     /* 0..1 RESONATOR: the fifth and the octave pulled apart (up to about 30 cents): a chorus */
     R_TP_FLUT,       /* 0..1 DUB TAPE: the flutter (0.5 as before), apart from the slow WOW */
     R_SM_REV,        /* 0..1 SMEAR: the share of grains played backwards */
+    /* added in 0.8: the master's finish (OFF in older projects: as they sounded; a new project starts at CLUB) */
+    MS_FINISH,       /* enum OFF, SOFT, CLUB, HOT: glue compressor, saturation and the push into the limiter in one */
     G_END
 };
 #define TB_NGLOBAL (G_END - TB_G0)

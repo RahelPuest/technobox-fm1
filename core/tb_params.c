@@ -32,6 +32,7 @@ static const char *const CH_RISE[] = {"OFF", "1 BAR", "2 BARS", "4 BARS", "8 BAR
 static const char *const CH_TAPE[] = {"1/8", "1/4", "1/2"};
 static const char *const CH_LRATE[] = {"1/16", "1/8", "1/4T", "1/4", "1/4D", "1/2", "1 BAR", "2 BARS", "4 BARS", "8 BARS", "16 BARS"};
 static const char *const CH_LSHAPE[] = {"SINE", "TRI", "SAW DN", "SAW UP", "SQUARE", "RANDOM"};
+static const char *const CH_FINISH[] = {"OFF", "SOFT", "CLUB", "HOT"};
 static const char *const CH_LDEST[] = {"LEVEL", "PAN", "SEND", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "FLTR", "RESO", "DRIVE", "CRUSH"};
 
 #define C(nm, lb, mn, mx, df, cv, lk, un) {nm, lb, mn, mx, df, PK_CONT, cv, lk, 0, 0, un}
@@ -165,6 +166,7 @@ static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
     C("r_rs_detune", "DETUNE", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
     C("r_tp_flut", "FLUTTER", 0.0f, 1.0f, 0.5f, PC_LIN, 1, ""),
     C("r_sm_rev", "REVERSE", 0.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
+    E("ms_finish", "FINISH", 0.0f, 0, CH_FINISH),
 };
 
 /* the Rumble machines' names for R_MA, R_MB, R_TUNE ("-": the machine does not use it) */

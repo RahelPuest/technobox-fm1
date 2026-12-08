@@ -577,6 +577,48 @@ static void test_effects(void)
     CHECK(tb_set_lock(&E, 2, 0, TP_FLT, -0.5f) >= 0, "the track filter is lockable");
 }
 
+/* FINISH: OFF leaves the bus alone; SOFT, CLUB, HOT each louder and denser, never over the limiter's ceiling; switched
+ * fast while playing: bounded, no NaN; the scenes leave it alone */
+static float finish_scene(int lv, float *pk)
+{
+    static const int four[4] = {0, 4, 8, 12};
+    int s;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 130);
+    tb_set_param(&E, -1, G_MASTER, 1.2f);
+    tb_set_param(&E, 0, TP_SEND, 0.0f);
+    kick_steps(four, 4);
+    tb_cmd(&E, C_MACHINE, 2, M_HATS, 0);
+    for (s = 2; s < 16; s += 4)
+        tb_set_step(&E, 2, s, SFLD_TRIG, 1);
+    tb_set_param(&E, -1, MS_FINISH, (float)lv);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(1.0f, 0);
+    return run(3.0f, pk);
+}
+static void test_finish(void)
+{
+    float v[4], pk[4], p;
+    int i, ok = 1;
+    for (i = 0; i < 4; i++)
+        v[i] = finish_scene(i, &pk[i]);
+    for (i = 1; i < 4; i++)
+        ok &= v[i] > v[i - 1] && pk[i] <= 0.9f && E.nan_count == 0;
+    CHECK(ok, "FINISH: SOFT, CLUB, HOT louder in turn (rms %g %g %g %g), under the ceiling (peaks %g %g %g %g)",
+          v[0], v[1], v[2], v[3], pk[0], pk[1], pk[2], pk[3]);
+    CHECK(v[2] > v[0] * 1.25f, "FINISH CLUB: about +2 dB or more on a hot kick and hats (rms %g of %g)", v[2], v[0]);
+    finish_scene(0, 0);
+    pk[0] = 0.0f;
+    for (i = 0; i < 300; i++) {
+        tb_set_param(&E, -1, MS_FINISH, (float)((i * 7) % 4));
+        run(0.01f, &p);
+        if (p > pk[0])
+            pk[0] = p;
+    }
+    CHECK(E.nan_count == 0 && pk[0] <= 0.9f, "FINISH switched fast: bounded, no NaN (peak %g)", pk[0]);
+    CHECK(tb_scene_skip(MS_FINISH), "the scenes and MORPH leave FINISH alone");
+}
+
 /* the keys: a track played live (stopped and playing), its gate, and live recording into the nearest sixteenth */
 static void test_live(void)
 {
@@ -2544,6 +2586,7 @@ int main(int argc, char **argv)
     test_machines();
     test_slide();
     test_effects();
+    test_finish();
     test_live();
     test_punchins();
     test_snapshot_pattern_loop();

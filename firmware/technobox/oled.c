@@ -15,14 +15,15 @@ static uint32_t band_sum[10];
 static uint8_t ob_valid;
 static uint8_t o_ink = 1;
 
-enum { K_BG, K_FG, K_DIM, K_ACC, K_T1, K_T2, K_T3, K_T4, K_T5, K_T6, K_T7, K_T8, K_MLO, K_MMID, K_MHI, NK };
+/* the data sheet: white on black, grey for names and hints, the rules and frames darker; one signal colour (orange:
+ * the value being turned, accents, locks) and cyan for the track selected and the playhead */
+enum { K_BG, K_FG, K_DIM, K_ACC, K_CY, K_LINE, K_MLO, K_MMID, K_MHI, NK };
 static const uint16_t OLED[NK] = {
-    RGB(0, 0, 0), RGB(226, 236, 255), RGB(150, 160, 180), RGB(80, 210, 255), /* (DIM: hints readable at arm's length) */
-    RGB(255, 104, 84),  /* 1 the kick */
-    RGB(186, 128, 255), /* 2 the Rumble */
-    RGB(255, 186, 56), RGB(240, 226, 90), RGB(112, 222, 120), RGB(70, 214, 196), RGB(124, 150, 255), RGB(255, 120, 200),
-    RGB(80, 220, 110), RGB(250, 210, 60), RGB(255, 70, 60)};
-#define K_TRK(t) ((uint8_t)(K_T1 + (t)))
+    RGB(0, 0, 0), RGB(240, 240, 240), RGB(150, 150, 150), RGB(255, 106, 0), /* (DIM: hints readable at arm's length) */
+    RGB(0, 209, 255), RGB(84, 84, 84),
+    RGB(200, 200, 200), RGB(255, 106, 0), RGB(255, 42, 64)};
+/* a track's ink: the one selected cyan, the others white (the numbers tell them apart) */
+#define K_TRK(t) ((uint8_t)((t) == ui.trk ? K_CY : K_FG))
 
 static int tx_len(const char *s)
 {
@@ -93,30 +94,20 @@ static void o_vline(int x, int y, int h, int dotted)
             if (!dotted) h_px(2 * x, 2 * (y + i) + 1, 1);
         }
 }
-static void o_frame(int x, int y, int w, int h)      /* one pixel thin, the corners rounded */
+static void h_frame(int X, int Y, int W, int H)       /* in pixels: one pixel thin, square (the data sheet's) */
 {
-    int X = 2 * x, Y = 2 * y, W = 2 * w, H = 2 * h, i;
-    for (i = 2; i < W - 2; i++) { h_px(X + i, Y, 1); h_px(X + i, Y + H - 1, 1); }
-    for (i = 2; i < H - 2; i++) { h_px(X, Y + i, 1); h_px(X + W - 1, Y + i, 1); }
-    h_px(X + 1, Y + 1, 1); h_px(X + W - 2, Y + 1, 1); h_px(X + 1, Y + H - 2, 1); h_px(X + W - 2, Y + H - 2, 1);
+    h_rect(X, Y, W, 1, 1);
+    h_rect(X, Y + H - 1, W, 1, 1);
+    h_rect(X, Y + 1, 1, H - 2, 1);
+    h_rect(X + W - 1, Y + 1, 1, H - 2, 1);
 }
-static void o_thick(int x, int y, int w, int h)      /* two pixels, the corners cut */
+static void o_frame(int x, int y, int w, int h) { h_frame(2 * x, 2 * y, 2 * w, 2 * h); }
+static void o_thick(int x, int y, int w, int h)      /* two pixels, square */
 {
-    int X = 2 * x, Y = 2 * y, W = 2 * w, H = 2 * h;
-    h_rect(X + 2, Y, W - 4, 2, 1);
-    h_rect(X + 2, Y + H - 2, W - 4, 2, 1);
-    h_rect(X, Y + 2, 2, H - 4, 1);
-    h_rect(X + W - 2, Y + 2, 2, H - 4, 1);
-    h_px(X + 1, Y + 1, 1); h_px(X + W - 2, Y + 1, 1); h_px(X + 1, Y + H - 2, 1); h_px(X + W - 2, Y + H - 2, 1);
+    h_frame(2 * x, 2 * y, 2 * w, 2 * h);
+    h_frame(2 * x + 1, 2 * y + 1, 2 * w - 2, 2 * h - 2);
 }
-static void o_box(int x, int y, int w, int h)        /* filled, the corners rounded */
-{
-    int X = 2 * x, Y = 2 * y, W = 2 * w, H = 2 * h;
-    h_rect(X + 2, Y, W - 4, H, 1);
-    h_rect(X, Y + 2, W, H - 4, 1);
-    h_rect(X + 1, Y + 1, 1, H - 2, 1);
-    h_rect(X + W - 2, Y + 1, 1, H - 2, 1);
-}
+static void o_box(int x, int y, int w, int h) { h_rect(2 * x, 2 * y, 2 * w, 2 * h, 1); } /* filled, square */
 static void o_line(int x0, int y0, int x1, int y1) { h_line(2 * x0, 2 * y0, 2 * x1, 2 * y1); }
 static int o_glyph_i(int ch)
 {
@@ -172,26 +163,38 @@ static void o_ts_c(int x, int w, int y, const char *s, int on) { o_ts(x + (w - o
 /* a long word for a box, as the Elektron boxes have them (TONIC: HARM, DTUN, FDBK): written by hand for every label
  * longer than a box (5 characters), one meaning each: no CUT (the punch-in), no SPACE (the page) */
 static const char *const SHORT[][2] = {
-    {"AB QUANT", "ABQNT"}, {"ACC1 AMT", "AMT1"}, {"ACC1 TO", "DST1"}, {"ACC2 AMT", "AMT2"}, {"ACC2 TO", "DST2"},
-    {"ACC3 AMT", "AMT3"}, {"ACC3 TO", "DST3"}, {"ATTACK", "ATK"}, {"BALANCE", "BAL"}, {"BAND TO", "BAND"},
+    {"AB QUANT", "A/B Q"}, {"ACC1 AMT", "AMT"}, {"ACC1 TO", "ACC 1"}, {"ACC2 AMT", "AMT"}, {"ACC2 TO", "ACC 2"},
+    {"ACC3 AMT", "AMT"}, {"ACC3 TO", "ACC 3"}, {"ATTACK", "ATK"}, {"BALANCE", "BAL"}, {"BAND TO", "BAND"},
     {"CLK TONE", "CLKTN"}, {"CLOSED", "CLSD"}, {"COUPLING", "COUPL"}, {"CUTOFF", "CUTF"}, {"D SYNC", "SYNC"},
-    {"D TIME", "TIME"}, {"DETUNE", "DTUN"}, {"DIRECT", "DIR"}, {"ENV DEC", "EDEC"}, {"EXCITE", "EXCIT"},
-    {"FB AMT", "FBAMT"}, {"FB DRV", "FBDRV"}, {"FB TRIM", "FBTRM"}, {"FEEDBK", "FDBK"}, {"FILL SHP", "FSHP"},
-    {"FILL SND", "FSND"}, {"FILTER", "FLTR"}, {"FREEZE", "FRZ"}, {"FRICTION", "FRICT"}, {"FX LEVEL", "FXLVL"},
-    {"FX SYNC", "SYNC"}, {"FX TIME", "TIME"}, {"HI DEPTH", "HIDEP"}, {"HOLLOW", "HOLLW"}, {"IDX DEC", "IDEC"},
+    {"D TIME", "TIME"}, {"DETUNE", "DTUN"}, {"DIRECT", "DIR"}, {"ENV DEC", "E.DEC"}, {"EXCITE", "EXCIT"},
+    {"FB AMT", "FBAMT"}, {"FB DRV", "FBDRV"}, {"FB TRIM", "FBTRM"}, {"FEEDBK", "FDBK"}, {"FILL SHP", "F.SHP"},
+    {"FILL SND", "F.SND"}, {"FILTER", "FLTR"}, {"FREEZE", "FRZ"}, {"FRICTION", "FRICT"}, {"FX LEVEL", "FXLVL"},
+    {"FX SYNC", "SYNC"}, {"FX TIME", "TIME"}, {"HI DEPTH", "HIDEP"}, {"HOLLOW", "HOLLW"}, {"IDX DEC", "I.DEC"},
     {"IN AMT", "INAMT"}, {"IN DRV", "INDRV"}, {"IN TRIM", "INTRM"}, {"INTERVAL", "INTVL"}, {"LENGTH", "LEN"},
-    {"MASTER", "MSTR"}, {"MOTION", "MOTN"}, {"MUTE Q", "MUTEQ"}, {"POST LP", "POSLP"}, {"PREDLY", "PDLY"},
-    {"RATCHET", "RATCH"}, {"RECALL Q", "RCLQ"}, {"RELEASE", "REL"}, {"REPT DIV", "RDIV"}, {"REPT Q", "REPQ"},
+    {"MASTER", "MSTR"}, {"MOTION", "MOTN"}, {"MUTE Q", "MUT Q"}, {"POST LP", "POSLP"}, {"PREDLY", "PRE"},
+    {"RATCHET", "RATCH"}, {"RECALL Q", "SCN Q"}, {"RELEASE", "REL"}, {"REPT DIV", "R.LEN"}, {"REPT Q", "REP Q"},
     {"REPT TO", "REPT"}, {"RET AMT", "RTAMT"}, {"RET DRV", "RTDRV"}, {"RET MUTE", "RMUTE"}, {"RET TRM", "RTTRM"},
-    {"SENDCUT", "SCUT"}, {"SHAPER", "MODE"}, {"SLICE Q", "SLCQ"}, {"SPACING", "GAP"}, {"SPREAD", "SPRD"},
-    {"STRIKE", "STRK"}, {"SWP DEC", "SWDEC"}, {"TAIL DRV", "TLDRV"}, {"TAP AT", "TAPAT"}, {"TENSION", "TENS"},
+    {"SENDCUT", "SCUT"}, {"SHAPER", "MODE"}, {"SLICE Q", "SLC Q"}, {"SPACING", "GAP"}, {"SPREAD", "SPRD"},
+    {"STRIKE", "STRK"}, {"SWP DEC", "S.DEC"}, {"TAIL DRV", "T.DRV"}, {"TAP AT", "TAPAT"}, {"TENSION", "TENS"},
     {"THROW TO", "THROW"}, {"VOICING", "VOICE"}, {"ACCENT", "ACC"}, {"PAT SW", "PATSW"},
-    {"CHARACTR", "CHAR"}, {"PRE SYNC", "PSYNC"}, {"MORPH TO", "M.TO"}, {"MATERIAL", "MATRL"}, {"POSITION", "POS"},
-    {"SNAP DEC", "SNDEC"}, {"SNAPPY", "SNAPY"}, {"PRE DRV", "PRDRV"}, {"L SYNC", "LSYNC"}, {"R LEVEL", "R LVL"},
-    {"SH RATCH", "S.RAT"}, {"SH LEN", "S.LEN"},
+    {"CHARACTR", "CHAR"}, {"PRE SYNC", "PSYNC"}, {"MORPH TO", "TO"}, {"MATERIAL", "MATRL"}, {"POSITION", "POS"},
+    {"SNAP DEC", "SNDEC"}, {"SNAPPY", "SNAPY"}, {"PRE DRV", "DRIVE"}, {"L SYNC", "SYNC"}, {"R LEVEL", "R LVL"},
+    {"SH RATCH", "RETRG"}, {"DCK LEN", "D.LEN"}, {"MACHINE", "MACH"}, {"CLK IN", "CK IN"}, {"CLK OUT", "CKOUT"},
+    {"LYR LVL", "L.LVL"}, {"LYR TUNE", "L.TUN"}, {"TRANSP", "TRANS"}, {"THR AMT", "T.AMT"}, {"LFO RATE", "LFO"},
+    {"LFO WAVE", "WAVE"}, {"LFO DPTH", "DEPTH"}, {"LFO DEST", "DEST"}, {"FX DUCK", "DUCK"}, {"HARMON", "HARM"},
+    {"ENV MOD", "E.MOD"}, {"P TIME", "P.TIM"}, {"BEND T", "B.TIM"}, {"FLUTTER", "FLUT"}, {"REVERSE", "REVRS"},
     /* values */
     {"REVERB", "REV"}, {"DELAY", "DLY"}, {"DLY>REV", "D>R"}, {"REV>DLY", "R>D"}, {"MIN-ROOT", "MIN/R"},
     {"M9-ROOT", "M9/R"}, {"RESTART", "RSTRT"}, {"RUN ON", "RUN"}, {"NOT FILL", "!FILL"}, {"ALWAYS", "ALWYS"},
+};
+/* the same for the page's wide boxes (seven characters) */
+static const char *const SHORT7[][2] = {
+    {"SH RATCH", "RETRIG"}, {"RECALL Q", "SCENE Q"}, {"AB QUANT", "A/B Q"}, {"FILL SHP", "F.SHAPE"}, {"FILL SND", "F.SEND"},
+    {"MORPH TO", "MRPH TO"}, {"THROW TO", "THRW TO"}, {"REPT DIV", "REP LEN"}, {"LFO RATE", "RATE"}, {"LFO WAVE", "WAVE"},
+    {"LFO DPTH", "DEPTH"}, {"LFO DEST", "DEST"}, {"CHARACTR", "CHARACT"}, {"PRE SYNC", "PRESYNC"}, {"HI DEPTH", "HI DUCK"},
+    {"LYR TUNE", "L.TUNE"}, {"CLK TONE", "CLK TON"}, {"TAIL DRV", "T.DRIVE"}, {"SNAP DEC", "SNP DEC"}, {"FX LEVEL", "FX LVL"},
+    {"COUPLING", "COUPLNG"}, {"FRICTION", "FRICTN"}, {"INTERVAL", "INTRVAL"}, {"MATERIAL", "MATERL"}, {"POSITION", "POSITN"},
+    {"ACC1 AMT", "AMOUNT"}, {"ACC2 AMT", "AMOUNT"}, {"ACC3 AMT", "AMOUNT"},
 };
 static int tx_eq(const char *a, const char *b)
 {
@@ -205,6 +208,12 @@ static void o_fitw(char *v, int w)
     int i, j, k;
     if (o_ws(v) <= w)
         return;
+    for (i = 0; i < (int)(sizeof SHORT7 / sizeof SHORT7[0]); i++)
+        if (tx_eq(v, SHORT7[i][0]) && o_ws(SHORT7[i][1]) <= w) {
+            for (k = 0; (v[k] = SHORT7[i][1][k]) != 0; k++)
+                ;
+            return;
+        }
     for (i = 0; i < (int)(sizeof SHORT / sizeof SHORT[0]); i++)
         if (tx_eq(v, SHORT[i][0])) {
             for (k = 0; (v[k] = SHORT[i][1][k]) != 0; k++)
@@ -283,6 +292,14 @@ static void o_fitv(char *v, int w)
             break;
         }
     o_fitw(v, w);
+}
+/* a figure with leading zeros (the data sheet's numbering: 01, 007) */
+static void o_num(char *b, int v, int digits)
+{
+    int i;
+    for (i = digits - 1; i >= 0; i--, v /= 10)
+        b[i] = (char)('0' + v % 10);
+    b[digits] = 0;
 }
 static void o_clear(void)
 {

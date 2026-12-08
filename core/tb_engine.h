@@ -267,6 +267,10 @@ typedef struct {
     tb_svf_t ms_dc[2];       /* the master's 20 Hz high-pass: no DC, no subsonic rumble into the limiter */
     tb_svf_coef_t ms_dc_c;
     float ms_sc, ms_gr, ms_gr_t, ms_mk; /* GLUE: the side chain's high-pass state, the gain now and its target, the make-up (dB) */
+    /* FINISH: the glue compressor's side chain (two high-pass states), its level, gain and make-up; the push and the
+     * clip's ceiling as they glide; the clip at twice the rate; its share (it fades in and out) */
+    float fin_h1, fin_h2, fin_env, fin_gr, fin_gr_t, fin_mk, fin_push, fin_mix, fin_red;
+    tb_os_t fin_os[2];
     /* the output limiter: 1 ms look-ahead, ceiling -1 dBFS (inter-sample peaks estimated), then a safety knee */
     float lim_buf[2][TB_LIM_MAX];
     float lim_h[2][8];         /* the last 8 samples: the inter-sample peaks at 1/4, 1/2, 3/4 between the middle two */

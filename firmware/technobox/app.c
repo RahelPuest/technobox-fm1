@@ -3,19 +3,21 @@
 /* TECHNOBOX on the FM-1: the panel, the screen and the store around the shared engine (core/, compiled in
  * dsp_o2.c). Part of fm1-base's unity build: gfx.c and announce.c are in scope.
  *
- * The control map follows the larger FM-1 firmwares (JUNGLE OS 0.5, TONIC): a tap on a page button opens its page
- * (again: the page's next row of knobs, after the last the group's next page; SEL + it: back), a hold is a layer
- * while held, letting go is always safe. docs/manual.md has the whole map.
+ * The control map: one page is K1..K4 and the four boxes on the screen, nothing hidden (as the OP-Z's dials,
+ * Elektron's one page a key); a page button's pages are its tabs: a tap its first, again the next (SEL + it: the one
+ * before), ALGO turns through them; a hold is a layer while held, letting go is always safe (as JUNGLE OS, TONIC).
+ * The buttons as the panel names them. docs/manual.md has the whole map.
  *   keys     KEYS (the start): all 27 keys play the selected track (F3..G5, OCT-/+ the octave; SEL + key: accent);
  *              on RUMBLE they play ghost hits into the Rumble only (two octaves down: the middle C is the kick's pitch)
  *            GRID (REC tap): white 1..16 the steps (OCT-/+ 17..64): tap on/off; hold + K1..K4 a lock, + PRESET the
  *              note, + ALGO the trig condition, + REC clears its locks (none: the step), + SEQ the step's rows;
  *              SEL + white: accent; black 1..8 the track, 9 SEND CUT, 10 RETURN MUTE, 11 FREEZE
  *            LIVE REC (REC held + PLAY): as KEYS, the notes written into the nearest sixteenth; REC or stop ends it
- *   encoders SELECT the track, ALGO the row, PRESET the machine (SHAPER: the curve, RUMBLE / SPACE: the Rumble
+ *   encoders SELECT the track, ALGO the button's pages, PRESET the machine (SHAPER: the curve, RUMBLE / SPACE: the Rumble
  *              preset, LIVE: the pattern), K1..K4 the row
- *   tap      HOME tracks · SEQ track/step · EDIT sound, track FX · ENV Rumble pages · LFO shaper · FX delay, master,
- *            punch, accent · ARP live · GLO global · SAVE (playing: at the stop) · PLAY start/stop
+ *   tap      HOME mix · SEQ track, euclid (a step held: its pages) · EDIT sound · ENV filter, amp · LFO the track's
+ *            LFO, shaper · FX Rumble, space, machine, delay, master · ARP live · GLO global, punch, accent · SAVE
+ *            (playing: at the stop) · PLAY start/stop
  *   hold     FX (300 ms, or at once with a key or a knob) PERFORM: white 1..6 CUT SLICE THROW BAND REPEAT FREEZE,
  *              7 fill, 8 macro, 9..11 loop 2/4/8; K1..K4 master filter, R SND, TONE, THROW; SEL + FX latches it
  *            EDIT (300 ms or with a key) MACHINE: each machine on a key (white 1..9 and black 7..8 percussion,
@@ -27,7 +29,7 @@
  *            GLO MUTE: white or black 1..8 a track's mute (MUTE Q; SEL: solo), white 16 all back in, black 9..11 the
  *              Rumble's toggles; white 9..12 the scenes 1..4 (a tap recalls, SN Q, again before it lands: called
  *              off; SEL + it stores); K1 MORPH, K2 MORPH TO, K3 MUTE Q, K4 RECALL Q (the same order as ARP's)
- *   SEL      + PLAY panic, + LFO shape A/B, + SELECT tempo (tenths), + K fine; alone: the next row / page
+ *   SEL      + PLAY panic, + LFO shape A/B, + SELECT tempo (tenths), + K fine; alone: the next page
  * A stop or the end of the PERFORM layer lets every held punch-in go. */
 #define TB_SR_MAX 44118 /* as dsp_o2.c: one layout of the engine in both units */
 #include "../../core/tb_engine.h"
@@ -124,7 +126,8 @@ static void slot_remember(void)
 /* the built-in demo (kits/02-dry-hypnotic.tbx, the same text): the first start plays it */
 #include "demo_kit.h"
 
-static const char EMPTY_PRJ[] = "TECHNOBOX-PROJECT 1\nend\n";
+/* a new project: FINISH on (CLUB); a project from before 0.8 has no FINISH line and plays as it did (OFF) */
+static const char EMPTY_PRJ[] = "TECHNOBOX-PROJECT 1\ng ms_finish CLUB\nend\n";
 void app_init(void)
 {
     uint8_t set[4];
@@ -141,20 +144,23 @@ void app_init(void)
 }
 
 /* --------------------------------------------------------------------- UI --- */
-enum { PG_HOME, PG_SEQ, PG_SOUND, PG_TFX, PG_RUMBLE, PG_ROUTE, PG_RMACH, PG_SHAPER, PG_FX, PG_MASTER, PG_PUNCH, PG_ACCENT, PG_SONG, PG_GLOBAL, PG_N };
-static const char *const PAGE_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRACK FX", "RUMBLE", "SPACE", "MACHINE", "SHAPER", "FX DELAY", "MASTER", "PUNCH", "ACCENT", "LIVE", "GLOBAL"};
-/* the page buttons and their groups: a tap opens the first page, another tap the next, SEL + the button the one
- * before */
+/* A page is one row of four values: K1..K4 are its four boxes, nothing hidden (as the OP-Z's four dials, Elektron's
+ * one page a key). The pages of one button are its tabs: a tap the next, SEL + the button the one before, ALGO turns
+ * through them. Internally a PG_* holds up to three such pages (ui.row: which). */
+enum { PG_HOME, PG_SEQ, PG_SOUND, PG_TFX, PG_LFO, PG_RUMBLE, PG_ROUTE, PG_RMACH, PG_SHAPER, PG_FX, PG_MASTER, PG_PUNCH, PG_ACCENT, PG_SONG, PG_GLOBAL, PG_N };
+static const char *const PAGE_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRACK", "LFO", "RUMBLE", "SPACE", "MACHINE", "SHAPER", "FX DELAY", "MASTER", "PUNCH", "ACCENT", "LIVE", "GLOBAL"};
+/* the page buttons, as the panel names them: EDIT the sound, ENV filter and amp, LFO the LFOs, FX the effects (the
+ * Rumble, the delay, the master), ARP live, GLO the settings */
 #define GRP_MAX 5
 static const struct { uint8_t btn, n, pg[GRP_MAX]; } GROUP[] = {
     {B_HOME, 1, {PG_HOME}},
     {B_SEQ, 1, {PG_SEQ}},
-    {B_EDIT, 2, {PG_SOUND, PG_TFX}},
-    {B_ENV, 3, {PG_RUMBLE, PG_ROUTE, PG_RMACH}}, /* the Rumble in three pages (the rest: the project file, the browser) */
-    {B_LFO, 1, {PG_SHAPER}},
-    {B_FX, 4, {PG_FX, PG_MASTER, PG_PUNCH, PG_ACCENT}},
+    {B_EDIT, 1, {PG_SOUND}},
+    {B_ENV, 1, {PG_TFX}},
+    {B_LFO, 2, {PG_LFO, PG_SHAPER}},
+    {B_FX, 5, {PG_RUMBLE, PG_ROUTE, PG_RMACH, PG_FX, PG_MASTER}},
     {B_ARP, 1, {PG_SONG}},
-    {B_GLO, 1, {PG_GLOBAL}},
+    {B_GLO, 3, {PG_GLOBAL, PG_PUNCH, PG_ACCENT}},
 };
 #define NGROUP ((int)(sizeof GROUP / sizeof GROUP[0]))
 /* a millisecond time not yet reached (wrap-safe: plat_ms wraps after 49.7 days) */
@@ -170,24 +176,31 @@ enum { Q_LEN = 200, Q_RESET, Q_SWITCH, Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE, Q_ACC, 
 static const int16_t PAGE[PG_N][ROWS][4] = {
     {{TP_LEVEL, TP_PAN, TP_SEND, TP_FLT}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{Q_LEN, Q_RESET, Q_SWITCH, Q_SPEED}, {Q_EUCLID, Q_EROT, Q_MUTATE, NONE}, {NONE, NONE, NONE, NONE}}, /* (SWING: GLOBAL, ARP held) */
-    {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {TP_ACC, NONE, NONE, NONE}},
-    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_SEND, TP_DUCK}, {TP_LFO_RATE, TP_LFO_SHAPE, TP_LFO_DEPTH, TP_LFO_DEST}},
-    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {R_MACH, R_MA, R_MB, R_TUNE}},
+    {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {NONE, NONE, NONE, NONE}}, /* (the kick: LAYER) */
+    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_DUCK, TP_ACC}, {NONE, NONE, NONE, NONE}},
+    {{TP_LFO_RATE, TP_LFO_SHAPE, TP_LFO_DEPTH, TP_LFO_DEST}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
+    {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
     {{R_ROUTE, R_DSYNC, R_FB, R_WIDTH}, {R_HP, R_RES, R_GHOST, R_IN_DRIVE}, {R_HALL, R_PSYNC, R_PREDELAY, R_DAMP}},
     {{R_MACH, R_MA, R_MB, R_TUNE}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}}, /* (row 2: the machine's own) */
     {{SH_MODE, SH_RATCH, SH_LOOP, SH_LEN}, {SH_DEPTH, SH_SHIFT, SH_QUANT, SH_AB}, {SH_SPLIT, SH_HIDEPTH, SH_LSYNC, NONE}},
     {{FX_SYNC, FX_TIME, FX_FB, FX_LP}, {FX_LEVEL, FX_DUCK, FX_HP, NONE}, {NONE, NONE, NONE, NONE}},
-    {{MS_FLT, MS_RES, MS_LOW, MS_HIGH}, {MS_DRIVE, MS_GLUE, G_MASTER, MS_DMIX}, {NONE, NONE, NONE, NONE}},
+    {{MS_FLT, MS_RES, MS_LOW, MS_HIGH}, {MS_DRIVE, MS_GLUE, G_MASTER, MS_DMIX}, {MS_FINISH, NONE, NONE, NONE}},
     {{PI_THROW_T, PI_BAND_T, PI_REPEAT_T, PI_REPEAT_DIV}, {PI_SLICE_Q, PI_REPEAT_Q, PI_REL_Q, PI_THROW_AMT}, {PI_TAPE_LEN, NONE, NONE, NONE}},
     {{AC1_T, AC1_A, AC2_T, AC2_A}, {AC3_T, AC3_A, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{MUTE_Q, SN_Q, PAT_Q, FILL_SEND}, {FILL_SHAPE, MACRO_DEPTH, G_MORPH, G_MORPH_TO}, {G_TRANSPOSE, PAT_CHAIN, MACRO_RISE, NONE}},
     /* the tempo not on the first row: a stray turn on arrival must not jump it */
-    {{G_SWING, G_LIFE, R_LEVEL, FX_LEVEL}, {G_TEMPO, G_MASTER, NONE, NONE}, {CLK_IN, CLK_OUT, NONE, NONE}},
+    {{G_SWING, G_LIFE, R_LEVEL, FX_LEVEL}, {G_TEMPO, G_MASTER, MS_FINISH, NONE}, {CLK_IN, CLK_OUT, NONE, NONE}},
 };
 /* the RUMBLE lane's SOUND page: the Rumble parameters its locks form */
 static const int16_t LANE[ROWS][4] = {{R_GHOST, SH_DEPTH, SH_SHIFT, SH_AB}, {R_DECAY, R_LP, R_RES, R_HP}, {R_IN_DRIVE, R_RET_DRIVE, SH_HIDEPTH, NONE}};
 /* SOUND on the kick: the third row its layer */
-static const int16_t KICK_LYR[4] = {K_LAYER, K_LYR_LVL, K_LYR_TUNE, TP_ACC};
+static const int16_t KICK_LYR[4] = {K_LAYER, K_LYR_LVL, K_LYR_TUNE, NONE};
+/* each page's name on its tab (the PG_* by its rows) */
+static const char *const VIEW_NAME[PG_N][ROWS] = {
+    {"MIX", "", ""}, {"TRACK", "EUCLID", ""}, {"SOUND 1", "SOUND 2", "LAYER"}, {"FILTER", "AMP", ""}, {"LFO", "", ""},
+    {"RUMBLE", "BODY", ""}, {"ROUTE", "TONE", "HALL"}, {"MACHINE", "OWN", ""}, {"SHAPER", "DEPTH", "SPLIT"},
+    {"DELAY", "DLY OUT", ""}, {"MASTER", "M DRIVE", "FINISH"}, {"TARGETS", "QUANT", "BRAKE"}, {"ACCENT", "ACC 3", ""},
+    {"QUANT", "MORPH", "SONG"}, {"GROOVE", "TEMPO", "CLOCK"}};
 /* HOME on the RUMBLE lane: the kick's send into it, its return, its tone, its tail */
 static const int16_t HOME_R[4] = {TP_SEND, R_LEVEL, R_LP, R_DECAY};
 /* SOUND on a bass / synth: the sound first, TUNE (semitones) and GLIDE in the second row */
@@ -219,6 +232,7 @@ static struct {
     uint16_t rec_n;        /* notes sent to be recorded (the host's check) */
     uint8_t pop_lock;      /* the knob's popup: the value went into a lock */
     const char *pop_help;  /* the knob's popup: one line on what the parameter does (help.h) */
+    char pop_short[12];    /* the knob's popup: its label, where the written-out name leaves the value no room */
     uint16_t pat_used;     /* bit k: pattern k has something in it (refreshed by the frame) */
     uint8_t rpreset;       /* the Rumble preset loaded last (PRESET on RUMBLE / SPACE starts there) */
     uint8_t loop_trk[3];   /* the track each held loop key looped */
@@ -334,6 +348,7 @@ static void app_pop(const char *a, const char *b)
     ui.msg_pop = 1;
     ui.pop_lock = 0;
     ui.pop_help = 0;
+    ui.pop_short[0] = 0;
     ui.pop_t = plat_ms();
     ui.msg_until = ui.pop_t + 2600u; /* (the help comes when the knob rests 600 ms) */
 }
@@ -368,29 +383,49 @@ static const int16_t RMACH_OWN[5][4] = {{NONE, NONE, NONE, NONE},
                                         {R_RS_DETUNE, NONE, NONE, NONE},
                                         {R_TP_FLUT, NONE, NONE, NONE},
                                         {R_SM_REV, NONE, NONE, NONE}};
-static int page_id(int r, int k)
+static int rmach(void)
 {
-    if (ui.page == PG_RMACH) {
-        int m = (int)tb_param_get(&eng, 0, R_MACH);
-        m = m < 0 ? 0 : (m > 4 ? 4 : m);
+    int m = (int)tb_param_get(&eng, 0, R_MACH);
+    return m < 0 ? 0 : (m > 4 ? 4 : m);
+}
+static int page_idp(int pg, int r, int k)
+{
+    if (pg == PG_RMACH) {
         if (r == 1)
-            return RMACH_OWN[m][k];
-        if (r == 0 && k > 0 && tb_rumble_mlabel(m, k - 1)[0] == '-')
-            return NONE; /* what this machine does not use: not shown */
+            return RMACH_OWN[rmach()][k];
     }
-    if (ui.page == PG_SEQ && seq_step() >= 0)
+    {
+        int id = PAGE[pg][r][k];
+        if ((id == R_MA || id == R_MB || id == R_TUNE) && tb_rumble_mlabel(rmach(), id == R_MA ? 0 : (id == R_MB ? 1 : 2))[0] == '-')
+            return NONE; /* what the Rumble's machine does not use: not shown */
+    }
+    if (pg == PG_SEQ && seq_step() >= 0)
         return STEPROWS[r][k];
-    if (ui.page == PG_SOUND && ui.trk == TRK_RUMBLE)
+    if (pg == PG_SOUND && ui.trk == TRK_RUMBLE)
         return LANE[r][k];
-    if (ui.page == PG_SOUND && ui.trk == TRK_KICK && r == 2)
+    if (pg == PG_SOUND && ui.trk == TRK_KICK && r == 2)
         return KICK_LYR[k];
-    if (ui.page == PG_HOME && ui.trk == TRK_RUMBLE)
+    if (pg == PG_HOME && ui.trk == TRK_RUMBLE)
         return r ? NONE : HOME_R[k];
-    if (ui.page == PG_SOUND && r < 2 && (tb_machine_desc(cur_machine())->kind == MK_BASS || tb_machine_desc(cur_machine())->kind == MK_SYNTH))
+    if (pg == PG_SOUND && r < 2 && (tb_machine_desc(cur_machine())->kind == MK_BASS || tb_machine_desc(cur_machine())->kind == MK_SYNTH))
         return TONAL[r][k];
-    if (ui.page == PG_TFX && ui.trk == TRK_RUMBLE)
+    if ((pg == PG_TFX || pg == PG_LFO) && ui.trk == TRK_RUMBLE)
         return NONE; /* the lane has no sound of its own */
-    return PAGE[ui.page][r][k];
+    return PAGE[pg][r][k];
+}
+static int page_id(int r, int k) { return page_idp(ui.page, r, k); }
+/* a tab's name: the page's, or what the track or the held step makes of it */
+static const char *view_name(int pg, int r)
+{
+    static const char *const STEPV[ROWS] = {"STEP", "TRIG", "LOCK"}, *const LANEV[ROWS] = {"GHOST", "TONE", "DRIVE"},
+                             *const OWNV[5] = {"OWN", "ROLLER", "RESON", "TAPE", "SMEAR"};
+    if (pg == PG_SEQ && seq_step() >= 0)
+        return STEPV[r];
+    if (pg == PG_SOUND && ui.trk == TRK_RUMBLE)
+        return LANEV[r];
+    if (pg == PG_RMACH && r == 1)
+        return OWNV[rmach()];
+    return VIEW_NAME[pg][r];
 }
 /* the track a track parameter acts on: on the Rumble's pages and the RUMBLE lane that is the kick (its send) */
 static int ptrk(int id)
@@ -399,14 +434,15 @@ static int ptrk(int id)
         return TRK_KICK;
     return ui.trk;
 }
-static int nrows(void)
+static int nrows_p(int pg)
 {
     int r, n = 0;
     for (r = 0; r < ROWS; r++)
-        if (page_id(r, 0) != NONE)
+        if (page_idp(pg, r, 0) != NONE)
             n = r + 1;
     return n ? n : 1;
 }
+static int nrows(void) { return nrows_p(ui.page); }
 
 static void note_text(int note, char *b)
 {
@@ -428,6 +464,7 @@ static int cond_index(const tb_step_t *s)
 
 /* the SEQ page's values (Q_*): label, value as 0..1 for the bar, text */
 static const char *param_help(int id);
+static const char *param_name(int id);
 static const char *q_label(int id)
 {
     static const char *const L[] = {"LENGTH", "RESET", "PAT SW", "NOTE", "MICRO", "RATCHET", "GATE", "ACCENT", "SLIDE", "COND", "RAMP",
@@ -626,7 +663,8 @@ static void q_turn(int id, int32_t det)
     if (st >= 0 && ui.held < 0) /* the lingering step edited: it stays a second more */
         ui.linger_until = plat_ms() + 1000u;
     q_fmt(id, len, reset, flags, &s, t);
-    app_pop(q_label(id), t);
+    app_pop(param_name(id), t);
+    text_n(ui.pop_short, q_label(id), 11);
     ui.pop_help = param_help(id);
 }
 
@@ -644,12 +682,35 @@ static const char *param_label(int id)
     if (id == R_LEVEL)
         return "R LEVEL";
     if (id == SH_RATCH)
-        return "SH RATCH";
+        return "SH RATCH"; /* (RETRIG) */
     if (id == SH_LEN)
-        return "SH LEN";
+        return "DCK LEN";
+    if (id == R_MACH)
+        return "MACHINE";
+    if (id == PI_THROW_AMT) /* (THROW TO: its tracks, on the same page) */
+        return "THR AMT";
+    if (id == PI_REL_Q)
+        return "REL Q";
     if (id == R_MA || id == R_MB || id == R_TUNE) /* the Rumble machine's own names */
         return tb_rumble_mlabel((int)tb_param_get(&eng, 0, R_MACH), id == R_MA ? 0 : (id == R_MB ? 1 : 2));
     return tb_param_desc(id) ? tb_param_desc(id)->label : "";
+}
+/* the popup's name: written out (help.h), else the label */
+static const char *param_name(int id)
+{
+    static const char *const Q_NAME[] = {"TRACK LENGTH", "RESET EVERY N BARS", "PATTERN SWITCH", "NOTE", "MICRO TIMING",
+                                         "RATCHET", "GATE", "ACCENT", "SLIDE", "CONDITION", "RATCHET RAMP", "TRACK SPEED",
+                                         "EUCLID HITS", "EUCLID ROTATE", "VARY (MUTATE)", "LOCK TRIG"};
+    const char *n = "";
+    if (id >= Q_LEN)
+        return Q_NAME[id - Q_LEN];
+    if (id == TP_SEND)
+        return ptrk(id) == TRK_KICK ? "KICK SEND TO RUMBLE" : "SEND TO RUMBLE";
+    if (id >= TP_M0 && id <= TP_M7)
+        n = help_find(NAME_MACH, param_label(id));
+    else if (id != R_MA && id != R_MB && id != R_TUNE && tb_param_desc(id)) /* (the Rumble machine's own: its names) */
+        n = help_find(NAME_PARAM, tb_param_desc(id)->name);
+    return n[0] ? n : param_label(id);
 }
 /* what a parameter does, for the popup (help.h) */
 static const char *param_help(int id)
@@ -778,7 +839,8 @@ static void turn_param(int id, int32_t det, int fine)
         tb_set_param(&eng, id >= TB_G0 ? -1 : ptrk(id), id, nv);
     }
     tb_param_text(id, nv, t, m);
-    app_pop(param_label(id), t);
+    app_pop(param_name(id), t);
+    text_n(ui.pop_short, param_label(id), 11);
     ui.pop_lock = (uint8_t)(lockable || motion);
     ui.pop_help = motion ? "MOTION RECORDED (4 BARS). REC HELD + KNOB: OFF" : param_help(id);
 }
@@ -925,29 +987,28 @@ static void set_page(int pg)
     ui.browse = BR_NONE;
     ui.page = (uint8_t)pg;
     ui.row = 0;
-    app_note("PAGE", PAGE_NAME[pg]);
 }
-/* a tap on a page button (as TONIC): the group's first page; on it already, the page's next row of knobs, after its
- * last row the group's next page; back (SEL + the button) the other way */
+/* a tap on a page button: its first page; on one of its pages already, the next (SEL + it: the one before), after
+ * the last the first again. The pages are the tabs: what K1..K4 edit is always the one shown. */
 static void group_tap(int g, int back)
 {
-    int i, n = GROUP[g].n;
-    for (i = 0; i < n; i++)
-        if (GROUP[g].pg[i] == ui.page) {
-            if (!back && ui.row + 1 < nrows()) {
-                ui.row++;
-                app_note("ROW", PAGE_NAME[ui.page]);
-            } else if (back && ui.row > 0) {
-                ui.row--;
-                app_note("ROW", PAGE_NAME[ui.page]);
-            } else {
-                set_page(GROUP[g].pg[(i + (back ? n - 1 : 1)) % n]);
-                if (back)
-                    ui.row = (uint8_t)(nrows() - 1);
-            }
-            return;
-        }
-    set_page(GROUP[g].pg[back ? n - 1 : 0]);
+    int i, n = GROUP[g].n, wrap = 0;
+    for (i = 0; i < n && GROUP[g].pg[i] != ui.page; i++)
+        ;
+    if (i == n) {
+        set_page(GROUP[g].pg[back ? n - 1 : 0]);
+        wrap = back;
+    } else if (!back && ui.row + 1 < nrows()) {
+        ui.row++;
+    } else if (back && ui.row > 0) {
+        ui.row--;
+    } else {
+        set_page(GROUP[g].pg[(i + (back ? n - 1 : 1)) % n]);
+        wrap = back;
+    }
+    if (wrap) /* backwards onto a page: its last */
+        ui.row = (uint8_t)(nrows() - 1);
+    app_note("PAGE", view_name(ui.page, ui.row));
 }
 static int group_of_btn(int b)
 {
@@ -2121,9 +2182,10 @@ static void input(void)
             ui.pop_help = "SEQ HELD: ALGO SHIFTS, PRESET REVERSES (SEL+HOME UNDO)";
         } else if (ui.layer != LY_NONE) {
             ;
-        } else {
-            int n = nrows();
-            ui.row = (uint8_t)((ui.row + (e > 0 ? 1 : n - 1)) % n);
+        } else { /* the button's pages, one a detent */
+            int n = e > 0 ? (int)e : -(int)e;
+            while (n--)
+                group_tap(group_of_page(ui.page), e < 0);
         }
         ui.lay_used = 1;
         ui.redraw = 1;
@@ -2229,13 +2291,13 @@ static void input(void)
 void app_input_only(void) { input(); }
 
 /* ------------------------------------------------------------------- draw --- */
-/* TONIC's screen (oled.c): the header with the pattern in a box and the track's name in its colour, the group's pages
- * as tabs, the meters at the left, two rows of four values in boxes over their names (the row the knobs edit framed
- * thick in the accent), the track's 16 steps, the active track and the tempo at the bottom. Held buttons get the
- * whole screen; a turned knob shows its value big. */
+/* the screen as a data sheet (oled.c, TONIC's primitives and fonts): the name big with the pattern's code and the
+ * page's place at the right, the group's pages as tabs, four cells (name, value, the knob's number, the value as a bar
+ * code), the meters at the left, the track's 16 steps as hex-numbered cells, the active track and the tempo at the
+ * bottom; white, greys, one signal colour (orange) and cyan for the selection. Held buttons get the whole screen; a
+ * turned knob shows its value big. */
 #include "oled.c"
 
-static const char *const TAB_NAME[PG_N] = {"HOME", "SEQ", "SOUND", "TRK FX", "RUMBLE", "SPACE", "MACH", "SHAPER", "DELAY", "MASTER", "PUNCH", "ACCNT", "LIVE", "GLOBAL"};
 
 static float trk_level(int t)
 {
@@ -2267,23 +2329,30 @@ static void o_header(const char *name, const char *right0, uint8_t ink)
         text_cat(right, eng.ab_pend ? ">B " : ">A ");
     if (right0)
         text_cat(right, right0);
-    if (eng.pat_pend && blink()) { /* the queued pattern blinks in the box */
+    /* the data sheet's head: the name big at the left; at the right the pattern's code (P01; a queued one blinks in
+     * the signal colour) over what is on and where the page stands (01>03); a rule under it */
+    (void)ink;
+    if (eng.pat_pend && blink()) {
         p[0] = (char)('0' + (eng.pat_next + 1) / 10);
         p[1] = (char)('0' + (eng.pat_next + 1) % 10);
     }
-    o_ink = K_FG;
-    o_frame(0, 0, 10, 9);
-    o_ts(p[0] == '0' ? 4 : 2, 2, p[0] == '0' ? p + 1 : p, 1); /* the pattern 1..16 */
-    o_ink = ink;
-    o_box(12, 0, 108, 9);
-    if (right[0])
-        x = 118 - o_ws(right);
-    for (k = 0; name[k] && k < 23 && 14 + (k + 1) * 6 - 1 <= x - 3; k++)
+    {
+        char pc[8] = {'P', p[0], p[1], 0};
+        int wr = o_ws(right), wp = o_ws(pc);
+        x = OW - (wr > wp ? wr : wp) - 1;
+        o_ink = eng.pat_pend ? K_ACC : K_DIM;
+        o_ts(OW - wp - 1, 0, pc, 1);
+        o_ink = K_ACC;
+        if (right[0])
+            o_ts(OW - wr - 1, 5, right, 1);
+    }
+    for (k = 0; name[k] && k < 23 && (k + 1) * 6 - 1 <= x - 3; k++)
         n[k] = name[k];
     n[k] = 0;
-    o_tm(14, 1, n, 0, 1);
-    if (right[0])
-        o_ts(x, 2, right, 0);
+    o_ink = K_FG;
+    o_tm(0, 1, n, 1, 1);
+    o_ink = K_LINE;
+    h_rect(0, 19, HW, 1, 1);
     o_ink = K_FG;
 }
 static void trk_title(char *b, int t)
@@ -2295,17 +2364,51 @@ static void trk_title(char *b, int t)
     text_cat(b, trk_label(t));
 }
 
-/* the tabs: the group's pages, the one shown inverted in the accent */
+/* the button's pages in order (their PG_* and row); returns how many, *cur the one shown */
+#define NVIEW 16
+static int group_views(uint8_t *vp, uint8_t *vr, int *cur)
+{
+    int g = group_of_page(ui.page), i, r, n = 0;
+    *cur = 0;
+    for (i = 0; i < GROUP[g].n; i++)
+        for (r = 0; r < nrows_p(GROUP[g].pg[i]) && n < NVIEW; r++) {
+            if (GROUP[g].pg[i] == ui.page && r == ui.row)
+                *cur = n;
+            vp[n] = GROUP[g].pg[i];
+            vr[n++] = (uint8_t)r;
+        }
+    return n;
+}
+/* the tabs: the button's pages, the one shown inverted in the accent; more than fit: < and > at the ends */
 static void o_tabs(void)
 {
-    int g = group_of_page(ui.page), i, x = 0;
-    for (i = 0; i < GROUP[g].n; i++) {
-        const char *t = TAB_NAME[GROUP[g].pg[i]];
-        int w = o_ws(t) + 4;
-        if (GROUP[g].pg[i] == ui.page) {
+    uint8_t vp[NVIEW], vr[NVIEW];
+    int cur, n = group_views(vp, vr, &cur), i, x, w, start = 0;
+    for (;;) { /* the first tab: the one shown fits (with < before it) */
+        for (w = start ? 6 : 0, i = start; i <= cur; i++)
+            w += o_ws(view_name(vp[i], vr[i])) + 6;
+        if (w <= OW - 6 || start == cur)
+            break;
+        start++;
+    }
+    x = 0;
+    if (start) {
+        o_ink = K_LINE;
+        o_ts(0, 11, "<", 1);
+        x = 6;
+    }
+    for (i = start; i < n; i++) {
+        const char *t = view_name(vp[i], vr[i]);
+        w = o_ws(t) + 4;
+        if (x + w > (i + 1 < n ? OW - 6 : OW)) {
+            o_ink = K_LINE;
+            o_ts(OW - 4, 11, ">", 1);
+            break;
+        }
+        if (i == cur) {
             o_ink = K_ACC;
-            o_box(x, 10, w, 7);
-            o_ts(x + 2, 11, t, 0);
+            o_ts(x + 2, 11, t, 1);
+            h_rect(2 * x + 4, 32, 2 * (w - 4) + 1, 2, 1);
         } else {
             o_ink = K_DIM;
             o_ts(x + 2, 11, t, 1);
@@ -2346,45 +2449,66 @@ static void o_meters(int y0, int h)
         o_ink = t >= h * 9 / 10 ? K_MHI : (t >= h * 7 / 10 ? K_MMID : K_MLO);
         o_rect(17, y0 + h - 1 - t, 2, 1, 1);
     }
-    o_ink = K_DIM;
+    o_ink = K_LINE;
     o_vline(16, y0, h, 1);
     o_ink = K_FG;
 }
 
-/* a value in its box, its name under it (the row the knobs edit: framed thick in the accent; a lock in the accent) */
+/* a value in its cell, as a data sheet has it: a square frame, the name at the top, the value under it (big if it
+ * fits; a lock in the signal colour), the knob's number (01..04) at the bottom and next to it the value as a bar code
+ * (ten bars, the ones reached tall; a choice as n/N); the knob turned now framed in the signal colour */
 static void o_slot(int id, int x, int y, int w, int active)
 {
-    char v[24], n[12];
-    int locked, i;
+    char v[24], n[12], c[8];
+    int locked, i, X = 2 * x, Y = 2 * y + 4, W = 2 * w - 2, H = 42, hot;
     float k;
     if (id == NONE || (id >= TP_M0 && id <= TP_M7 && tb_machine_desc(cur_machine())->p[id - TP_M0].label[0] == '-')) {
-        o_ink = K_DIM;                               /* an empty slot: a dotted box */
-        for (i = 0; i < w - 2; i += 2) { o_px(x + i, y + 3, 1); o_px(x + i, y + 16, 1); }
-        for (i = 0; i < 13; i += 2) { o_px(x, y + 3 + i, 1); o_px(x + w - 3, y + 3 + i, 1); }
+        o_ink = K_LINE;                              /* an empty slot: a dotted frame */
+        for (i = 0; i < W; i += 3) { h_px(X + i, Y, 1); h_px(X + i, Y + H - 1, 1); }
+        for (i = 0; i < H; i += 3) { h_px(X, Y + i, 1); h_px(X + W - 1, Y + i, 1); }
         o_ink = K_FG;
         return;
     }
     k = id_show(id, v, &locked);
+    hot = active && ui.msg_pop && ui.acc_id == id && MS_BEFORE(plat_ms(), ui.msg_until);
+    o_ink = hot ? K_ACC : K_LINE;
+    h_frame(X, Y, W, H);
     text_n(n, param_label(id), 11);
-    o_fitw(n, w - 3);
+    o_fitw(n, (W - 4) / 2);
     o_ink = active ? K_FG : K_DIM;
-    o_ts_c(x - 1, w, y + 20, n, 1);
-    o_ink = active ? K_ACC : K_DIM;
-    if (active)
-        o_thick(x, y + 2, w - 2, 11);
-    else
-        o_frame(x, y + 2, w - 2, 11);
-    o_fitv(v, w - 5);
-    o_ink = locked ? K_ACC : K_FG;
-    o_ts_px(2 * x + (2 * (w - 2) - (2 * o_ws(v) - 1)) / 2, y + 5, v, 1);
-    o_ink = active ? K_ACC : K_FG;
+    o_ts_px(X + 2, (Y + 3) / 2, n, 1);
+    o_ink = locked || hot ? K_ACC : K_FG;
+    if (o_wm(v, 1) * 2 <= W - 5)
+        o_tm(x + 1, (Y + 15) / 2, v, 1, 1);
+    else {
+        o_fitv(v, (W - 4) / 2);
+        o_ts_px(X + 2, (Y + 17) / 2, v, 1);
+    }
+    o_num(c, x / w + 1, 2);                          /* the knob's number */
+    o_ink = K_DIM;
+    o_ts_px(X + 2, (Y + 31) / 2, c, 1);
     {
         const tb_param_desc_t *d = id < Q_LEN ? tb_param_desc(id) : 0;
         if (id >= Q_LEN || (d && (d->kind == PK_CONT || d->kind == PK_INT))) {
-            int f = (int)(k * (float)(w - 2));
-            for (i = 0; i < w - 2; i++)
-                if (i <= f || !(i & 1))
-                    o_px(x + i, y + 15, 1);
+            int f = (int)(k * 10.0f + 0.5f), bx = X + 20;
+            for (i = 0; i < 10; i++) {
+                o_ink = i < f ? (hot ? K_ACC : K_FG) : K_LINE;
+                if (i < f)
+                    h_rect(bx + 3 * i, Y + 32, 2, 7, 1);
+                else
+                    h_rect(bx + 3 * i, Y + 36, 2, 3, 1);
+            }
+        } else if (d && d->kind != PK_BOOL && d->nchoices > 1) {
+            int ci = (int)(k * (float)(d->nchoices - 1) + 0.5f);
+            char m[4];
+            c[0] = 0;
+            int_text(ci + 1, c);
+            text_cat(c, "/");
+            int_text(d->nchoices, m);
+            text_cat(c, m);
+            o_ink = K_DIM;
+            if (2 * o_ws(c) <= W - 24) /* (beside the knob's number, or left out) */
+                o_ts_px(X + W - 2 - 2 * o_ws(c), (Y + 31) / 2, c, 1);
         }
     }
     o_ink = K_FG;
@@ -2415,13 +2539,13 @@ static void o_curve(int x, int y, int w, int h)
 
 static void o_page(void)
 {
-    char name[24], right[8] = "";
-    int r0, j, x0 = 21, pitch = 24, n = nrows();
-    if (n > 1) {
-        right[0] = (char)('1' + ui.row);
-        right[1] = '/';
-        right[2] = (char)('0' + n);
-        right[3] = 0;
+    char name[24], right[8] = "", t[40];
+    uint8_t vp[NVIEW], vr[NVIEW];
+    int j, pitch = 30, cur, nv = group_views(vp, vr, &cur);
+    if (nv > 1) { /* which of the button's pages: 03>10 */
+        o_num(right, cur + 1, 2);
+        right[2] = '>';
+        o_num(right + 3, nv, 2);
     }
     if (ui.page == PG_SONG || ui.page == PG_GLOBAL || ui.page == PG_FX || ui.page == PG_MASTER || ui.page == PG_PUNCH || ui.page == PG_ACCENT ||
         (ui.page >= PG_RUMBLE && ui.page <= PG_SHAPER)) {
@@ -2432,65 +2556,92 @@ static void o_page(void)
         o_header(name, right, K_TRK(ui.trk));
     }
     o_tabs();
-    o_meters(19, 42);
-    r0 = ui.row > 0 && ui.row >= n - 1 ? ui.row - 1 : ui.row;   /* the row the knobs edit and the one after it */
-    if (n < 2)
-        r0 = 0;
+    /* the page: K1..K4, four wide boxes (names up to seven characters) */
+    for (j = 0; j < 4; j++)
+        o_slot(page_id(ui.row, j), j * pitch, 18, pitch, 1);
+    o_meters(47, 18);
     if (ui.page == PG_SHAPER) {
-        for (j = 0; j < 4; j++)
-            o_slot(page_id(ui.row, j), x0 + j * pitch, 18, pitch, 1);
-        o_curve(x0, 45, 4 * pitch - 2, 22);
+        o_curve(22, 46, OW - 23, 22);
         return;
     }
-    for (j = 0; j < 2 && r0 + j < n; j++) {
-        int k;
-        for (k = 0; k < 4; k++)
-            o_slot(page_id(r0 + j, k), x0 + k * pitch, 18 + j * 26, pitch, r0 + j == ui.row);
-    }
-    if (n == 1 && ui.page == PG_SEQ) {
-        o_ink = K_DIM;
-        o_ts(x0, 47, ui.grid ? "HOLD A STEP: K1-K4" : "REC: GRID, HOLD A STEP", 1);
-        o_ts(x0, 53, "NOTE MICRO RATCH GATE", 1);
-        o_ts(x0, 59, "+SEQ: ACC SLIDE COND", 1);
+    /* under it: what the next tap shows (the SEQ page without a step: how to reach the step's values) */
+    o_ink = K_DIM;
+    if (ui.page == PG_SEQ && seq_step() < 0 && ui.row == 0) {
+        o_ts(22, 47, ui.grid ? "HOLD A STEP: ITS VALUES" : "REC: GRID, HOLD A STEP", 1);
+        o_ts(22, 53, "NOTE MICRO RATCH GATE", 1);
+        o_ts(22, 59, "NEXT: EUCLID", 1);
+    } else if (nv > 1) {
+        int nx = (cur + 1) % nv;
+        o_ts(22, 47, "NXT", 1);
         o_ink = K_FG;
+        o_ts(36, 47, view_name(vp[nx], vr[nx]), 1);
+        o_ink = K_DIM;
+        t[0] = 0;
+        for (j = 0; j < 4; j++) {
+            int id = page_idp(vp[nx], vr[nx], j);
+            char n[12];
+            if (id == NONE || (id >= TP_M0 && id <= TP_M7 && tb_machine_desc(cur_machine())->p[id - TP_M0].label[0] == '-'))
+                continue;
+            text_n(n, param_label(id), 11);
+            o_fitw(n, 19);
+            if (t[0])
+                text_cat(t, " ");
+            text_cat(t, n);
+        }
+        while (o_ws(t) > OW - 37 && t[0])
+            t[tx_len(t) - 1] = 0;
+        o_ts(36, 53, t, 1);
+        if (nv > 2) {
+            int n2 = (cur + 2) % nv;
+            o_ts(22, 59, "THN", 1);
+            o_ink = K_FG;
+            o_ts(36, 59, view_name(vp[n2], vr[n2]), 1);
+            o_ink = K_DIM;
+        }
     }
+    o_ink = K_FG;
 }
 
 /* the keys' part: the track's 16 steps, the step pages, the mode; the held step; the bottom line */
 static void o_steps(int y)
 {
+    /* the data sheet's steps: square cells with their number in hex; a trig filled white (the number cut out), an
+     * accent in the signal colour, the playhead cyan; a step with locks framed white */
     int s, t = ui.trk, play = tb_track_pos(&eng, t), len = trk_len();
     for (s = 0; s < 16; s++) {
-        int st = ui.spage * 16 + s, x = 1 + s * 7 + (s / 4), on;
+        int st = ui.spage * 16 + s, x = 1 + s * 7 + (s / 4), on, X, Y = 2 * y;
         const tb_step_t *g = &cur_trk()->st[st];
+        char hx[2] = {"0123456789ABCDEF"[s], 0};
         int lk;
         if (st >= len)
             continue;
+        X = 2 * x;
         lk = step_nlocks(t, st) > 0;
         on = eng.playing && play == st;
-        if (g->flags & SF_TRIG) {
-            if (g->flags & SF_ACCENT)
-                o_rect(x, y - 1, 6, 7, 1);
-            else
-                o_rect(x, y, 6, 6, 1);
-            if (on) o_rect(x + 2, y + 2, 2, 2, 0);
-        } else if (lk) {
-            o_frame(x, y, 6, 6);
-            o_rect(x + 2, y + 2, 2, 2, 1);
-            if (on) o_rect(x + 1, y + 1, 4, 4, 1);
+        if ((g->flags & SF_TRIG) || on) {
+            o_ink = on ? K_CY : ((g->flags & SF_ACCENT) ? K_ACC : K_FG);
+            h_rect(X, Y, 12, 12, 1);
+            o_ts_px(X + 4, y + 1, hx, 0);
+            if (on && !(g->flags & SF_TRIG)) /* the playhead on an empty step: hollow */
+                h_rect(X + 2, Y + 10, 8, 1, 0);
         } else {
-            if (on) o_rect(x, y, 6, 6, 1);
-            else o_rect(x + 2, y + 2, 2, 2, 1);
+            o_ink = lk ? K_FG : K_LINE;
+            h_frame(X, Y, 12, 12);
+            o_ink = lk ? K_FG : K_DIM;
+            o_ts_px(X + 4, y + 1, hx, 1);
         }
+        o_ink = K_ACC;
         if (lk)
             o_px(x + 1, y - 3, 1);
         if (g->cond != CND_ALWAYS)
             o_px(x + 3, y - 3, 1);
         if (g->flags & SF_SLIDE)
             o_hline(x + 4, y - 3, 2, 0);
+        o_ink = K_CY;
         if (st == ui.held)
             o_hline(x, y + 7, 6, 0);
     }
+    o_ink = K_FG;
 }
 /* the keys' mode: LIVE REC, GRID or KEYS with the octave; a loop or a fill over it */
 static void mode_text(char *b)
@@ -2518,7 +2669,9 @@ static void o_bottom(void)
     b[0] = 'T';
     b[1] = (char)('1' + ui.trk);
     b[2] = 0;
-    o_ink = K_TRK(ui.trk);
+    o_ink = K_LINE;
+    h_rect(0, 219, HW, 1, 1);
+    o_ink = K_CY;
     o_box(1, 111, 13, 9);
     o_ts(4, 113, b, 0);
     if (eng.prj.mute[ui.trk])
@@ -2577,9 +2730,8 @@ static void o_keys(void)
     int t;
     char mode[16];
     mode_text(mode);
-    o_ink = K_DIM;
-    o_hline(0, 71, OW, 1);
-    o_ink = K_TRK(ui.trk);
+    o_ink = K_LINE;
+    o_hline(0, 71, OW, 0);
     o_steps(76);
     o_ink = K_FG;
     for (t = 0; t < 4 && trk_len() > 16; t++)
@@ -2653,8 +2805,9 @@ static void o_home(void)
             o_ink = K_DIM;
             o_hline(13, y + 2, o_ws(b) / 1 + 1, 0);
         }
-        o_ink = mu ? K_DIM : K_TRK(t);
+        o_ink = K_LINE;
         o_frame(48, y, 16, 5);
+        o_ink = mu ? K_DIM : K_TRK(t);
         k = (int)(lvl * 14.0f + 0.5f);
         if (k > 14) k = 14;
         if (k > 0) o_rect(49, y + 1, k, 3, 1);
@@ -2667,7 +2820,7 @@ static void o_home(void)
             g = &tr->st[st];
             o_ink = mu ? K_DIM : K_TRK(t);
             if (g->flags & SF_TRIG) {
-                if (g->flags & SF_ACCENT) o_rect(x, y, 2, 5, 1);
+                if (g->flags & SF_ACCENT) o_ink = mu ? K_DIM : K_ACC, o_rect(x, y, 2, 5, 1);
                 else o_rect(x, y + 1, 2, 4, 1);
             } else {
                 o_ink = K_DIM;
@@ -2705,15 +2858,18 @@ static void o_home(void)
 }
 
 /* the held buttons' screens: what the keys do, drawn as the keys lie */
+/* a key's box: on filled in its ink (the name cut out), off a grey frame with the name in its ink */
 static void o_kbox(int x, int y, int w, const char *t, int on, int dim)
 {
-    if (dim)
-        o_ink = K_DIM;
+    uint8_t ink = dim ? K_DIM : o_ink;
     if (on) {
+        o_ink = ink;
         o_box(x, y, w, 9);
         o_ts_c(x, w, y + 2, t, 0);
     } else {
+        o_ink = K_LINE;
         o_frame(x, y, w, 9);
+        o_ink = ink;
         o_ts_c(x, w, y + 2, t, 1);
     }
     o_ink = K_FG;
@@ -2724,8 +2880,8 @@ static void o_info(int y, const char *name, int id)
     o_ink = K_DIM;
     o_ts(0, y, name, 1);
     o_ink = K_FG;
-    if (id < 0) /* the punch targets: on the PUNCH page (FX, 3rd page) */
-        text_n(t, "FX PAGE: PUNCH", 23);
+    if (id < 0) /* the punch targets: on the PUNCH pages (GLO) */
+        text_n(t, "GLO PAGE: PUNCH", 23);
     else
         tb_param_text(id, tb_param_get(&eng, 0, id), t, 0);
     o_ts(40, y, t, 1);
@@ -2788,7 +2944,7 @@ static void o_mach(void)
             o_kbox((i % 4) * 30, 18 + (i / 4) * 11, 29, RM_SHORT[i], i == cur, 0);
         }
         o_ink = K_DIM;
-        o_ts(0, 46, "CONTROLS: RUMBLE PAGE ROW 3", 1);
+        o_ts(0, 46, "CONTROLS: FX, PAGE MACHINE", 1);
         o_ts(0, 54, "LANE TRIGS: GHOST HITS", 1);
     } else if (ui.trk == TRK_KICK) {
         o_mach_group(12, "WHITE 1-9: KICKS", 0, 9, -1, 9);
@@ -2873,16 +3029,22 @@ static void o_mute(void)                             /* GLO held: the MUTE layer
         int pend = eng.rt[i].pend_mute != 0xFF && eng.rt[i].pend_mute != mu, full = !mu && !(pend && blink());
         if (pend && mu && blink())
             full = 1;
-        o_ink = has_content(i) ? K_TRK(i) : K_DIM;
+        /* the data sheet's pads: playing framed bright (the selected cyan), muted a grey frame, the name greyed */
+        o_ink = full && has_content(i) ? K_TRK(i) : K_LINE;
         if (full)
-            o_box(x, y, 29, 24);
+            o_thick(x, y, 29, 24);
         else
             o_frame(x, y, 29, 24);
-        n[0] = (char)('1' + i);
-        n[1] = 0;
-        o_tm(x + 2, y + 2, n, !full, 1);
+        o_num(n, i + 1, 2);
+        o_ink = full && has_content(i) ? K_TRK(i) : K_DIM;
+        o_tm(x + 2, y + 2, n, 1, 1);
         text_n(n, !has_content(i) ? "-" : (i == TRK_RUMBLE ? "RUMBLE" : MSHORT[trk_of(i)->machine]), 6);
-        o_ts(x + 2, y + 16, n, !full);
+        o_ink = full && has_content(i) ? K_FG : K_DIM;
+        o_ts(x + 2, y + 16, n, 1);
+        if (!full) { /* muted: struck through */
+            o_ink = K_DIM;
+            o_hline(x + 2, y + 18, o_ws(n) + 1, 0);
+        }
     }
     for (i = 0; i < TB_NSCENE; i++) { /* the scenes on white 9..12: filled stored, blinking queued */
         char sc[6] = {'S', 'C', 'N', ' ', (char)('1' + i), 0};
@@ -2913,7 +3075,7 @@ static void o_sel(void)                              /* SEL held: its combinatio
         o_ts(0, 12 + i * 7, L[i], 1);
     }
     o_ink = K_DIM;
-    o_ts(0, 103, "ALONE: NEXT ROW  SEQ+ALGO SHIFT", 1);
+    o_ts(0, 103, "ALONE: NEXT PAGE  ALGO: PAGES", 1);
     o_ink = K_FG;
     o_bottom();
 }
@@ -2961,15 +3123,19 @@ static void o_popup(void)
     /* the band under the steps (y 84..110): the rows edited and the steps stay in view. Turning: the name small, the
      * value big; the knob at rest 600 ms: the value in one line, what the parameter does under it */
     o_rect(0, 84, OW, 27, 0);
+    o_ink = K_ACC;
     o_frame(0, 84, OW, 27);
+    o_ink = K_FG;
     tag = ui.held >= 0 && (ui.pop_lock || ui.page == PG_SEQ);
     if (rest) {
-        const char *h = ui.pop_help;
+        const char *h = ui.pop_help, *nm = ui.msg[0];
         char ln[30];
         int y = 96, n, cut;
-        o_ts(3, 87, ui.msg[0], 1);
+        if (ui.pop_short[0] && o_wm(v, 1) > OW - 6 - o_ws(nm) - 4)
+            nm = ui.pop_short; /* the value whole: the short name */
+        o_ts(3, 87, nm, 1);
         o_ink = K_ACC;
-        while (o_wm(v, 1) > OW - 6 - o_ws(ui.msg[0]) - 4 && v[0])
+        while (o_wm(v, 1) > OW - 6 - o_ws(nm) - 4 && v[0])
             v[tx_len(v) - 1] = 0;
         o_tm(OW - 3 - o_wm(v, 1), 86, v, 1, 1);
         o_ink = K_FG;

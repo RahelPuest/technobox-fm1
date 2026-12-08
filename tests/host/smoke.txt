@@ -176,7 +176,7 @@ expect perf 0
 release FX
 wait 50
 expect perf 0
-expect page 8
+expect page 5
 # SEL + FX latches PERFORM; FX ends it
 press SEL
 tap FX
@@ -223,12 +223,12 @@ tapkey b2
 release ARP
 wait 2200
 expect mute2 0
-expect page 8
+expect page 5
 # a short tap on ARP: the LIVE page, never the layer
 tap ARP
 wait 50
 expect layer 0
-expect page 12
+expect page 13
 # PRESET on LIVE chooses a pattern, OCT+ switches to it (no switch on a stray detent)
 turn PRESET 1
 wait 50
@@ -323,10 +323,12 @@ expect punch4 0
 key w4 up
 release FX
 wait 50
-# pages: ENV the Rumble group (again: the next), LFO the shaper, HOME the overview
-tap ENV
+# pages: one page = K1..K4; a button's pages are its tabs (a tap the next, SEL + it the one before, ALGO turns)
+# FX: RUMBLE, BODY, then SPACE (ROUTE, TONE, HALL), MACHINE, DELAY, MASTER
+tap FX
 wait 50
-expect page 4
+expect page 5
+expect row 0
 wait 2700
 shot rumble.png
 turn K2 2
@@ -335,26 +337,32 @@ shot popup.png
 wait 700
 shot popup-help.png
 wait 2000
-tap ENV
+tap FX
 wait 50
-expect page 4
+expect page 5
 expect row 1
 shot rumble2.png
-tap ENV
+tap FX
 wait 50
-expect page 4
-expect row 2
-shot rumble-machine.png
-tap ENV
-wait 50
-expect page 5
+expect page 6
 expect row 0
 shot rumble-space.png
-tap ENV
+tap FX
+tap FX
+tap FX
 wait 50
-expect page 5
-expect row 1
-# EDIT again and again: SOUND rows 1..3, then TRACK FX (filter, reso, drive, crush / level, pan, send / the LFO)
+expect page 7
+expect row 0
+shot rumble-machine.png
+turn ALGO -1
+wait 50
+expect page 6
+expect row 2
+turn ALGO 2
+wait 50
+expect page 9
+expect row 0
+# EDIT: the sound (SOUND 1, SOUND 2; the kick also LAYER), again from the first
 tap EDIT
 wait 50
 expect page 2
@@ -365,8 +373,16 @@ expect row 1
 shot sound2.png
 tap EDIT
 wait 50
-expect row 2
+expect page 2
+expect row 0
+press SEL
 tap EDIT
+release SEL
+wait 50
+expect page 2
+expect row 1
+# ENV: FILTER (filter, reso, drive, crush), AMP (level, pan, duck, accent)
+tap ENV
 wait 50
 expect page 3
 expect row 0
@@ -375,35 +391,29 @@ turn K4 20
 wait 300
 shot trackfx.png
 expect trkfx_flt_milli <-100
-press SEL
-tap EDIT
-release SEL
+tap ENV
 wait 50
-expect page 2
-expect row 2
-tap EDIT
-tap EDIT
-tap EDIT
-tap EDIT
+expect page 3
+expect row 1
+# FX to MASTER (filter, reso, low, high): RUMBLE, BODY, ROUTE, TONE, HALL, MACHINE, DELAY, DLY OUT, MASTER
+tap FX
+turn ALGO 8
 wait 50
-expect page 2
+expect page 10
 expect row 0
-# FX twice: MASTER (filter, reso, low, high / drive, glue, master)
-tap FX
-wait 50
-tap FX
-wait 50
-tap FX
-wait 50
-expect page 9
 turn K2 10
 turn K3 5
 wait 200
 shot master.png
 expect nan 0
+# LFO: the track's LFO, then the shaper
 tap LFO
 wait 50
-expect page 7
+expect page 4
+shot lfo.png
+tap LFO
+wait 50
+expect page 8
 wait 2700
 shot shaper.png
 tap HOME
@@ -571,7 +581,7 @@ tapkey w15
 release GLO
 wait 2200
 expect mute3 0
-# GLO held: SEL + white 9 stores scene 1; ENV (the RUMBLE page) + PRESET + OCT+ loads DARK HALL (TONE 180 Hz);
+# GLO held: SEL + white 9 stores scene 1; FX (the RUMBLE page) + PRESET + OCT+ loads DARK HALL (TONE 180 Hz);
 # white 9 recalls scene 1 (on the one): the TONE back; RECALL of an empty scene changes nothing
 expect scene1 0
 press GLO
@@ -583,7 +593,7 @@ shot scenes.png
 release GLO
 wait 50
 expect scene1 1
-tap ENV
+tap FX
 wait 50
 turn PRESET 1
 wait 50
@@ -620,7 +630,7 @@ expect rlp 600
 tap GLO
 wait 50
 expect layer 0
-expect page 13
+expect page 14
 # ARP held + K1: MORPH towards the snapshot
 press ARP
 turn K1 20

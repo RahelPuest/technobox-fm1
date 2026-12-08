@@ -312,6 +312,7 @@ void tb_engine_init(tb_engine_t *e, float sr)
     e->fx_t = e->fx_t_target = 0.3f * sr;
     tb_svf_set(&e->ms_dc_c, 20.0f, 0.707f, sr);
     e->ms_gr = e->ms_gr_t = 1.0f;
+    e->fin_gr = e->fin_gr_t = e->fin_push = 1.0f;
     e->lim_hold = e->lim_g = 1.0f;
     e->lim_len = (int32_t)(0.001f * sr);
     if (e->lim_len > TB_LIM_MAX - 2)
@@ -388,7 +389,7 @@ int tb_scene_skip(int id)
     case G_TEMPO: case G_MASTER: case G_MORPH: case G_MORPH_TO: case G_LIFE: case SN_Q: case PAT_Q: case MUTE_Q: case R_MUTE: case R_SENDCUT:
     case R_FREEZE: case MACRO_DEPTH: case PI_THROW_T: case PI_BAND_T: case PI_REPEAT_T: case PI_REPEAT_DIV: case PI_SLICE_Q:
     case PI_REPEAT_Q: case PI_REL_Q: case PI_THROW_AMT: case SH_QUANT: case G_TRANSPOSE: case MACRO_RISE: case PI_TAPE_LEN:
-    case PAT_CHAIN: case CLK_IN: case CLK_OUT:
+    case PAT_CHAIN: case CLK_IN: case CLK_OUT: case MS_FINISH:
         return 1;
     default:
         return 0;
@@ -786,7 +787,8 @@ static const uint8_t LIVE_G[] = {G_TEMPO - TB_G0, G_MASTER - TB_G0, SN_Q - TB_G0
                                  MACRO_DEPTH - TB_G0, PI_THROW_T - TB_G0, PI_BAND_T - TB_G0, PI_REPEAT_T - TB_G0,
                                  PI_REPEAT_DIV - TB_G0, PI_SLICE_Q - TB_G0, PI_REPEAT_Q - TB_G0, PI_REL_Q - TB_G0,
                                  PI_THROW_AMT - TB_G0, G_LIFE - TB_G0, G_TRANSPOSE - TB_G0, MACRO_RISE - TB_G0,
-                                 PI_TAPE_LEN - TB_G0, PAT_CHAIN - TB_G0, CLK_IN - TB_G0, CLK_OUT - TB_G0};
+                                 PI_TAPE_LEN - TB_G0, PAT_CHAIN - TB_G0, CLK_IN - TB_G0, CLK_OUT - TB_G0,
+                                 MS_FINISH - TB_G0};
 static void take_snap(tb_engine_t *e)
 {
     tb_snap_t *s = e->snap;
@@ -2252,6 +2254,8 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
     int ms_on, ms_mode, ms_drv, drv_on;
     float ms_lo_g, ms_hi_g, ms_dg, ms_dm, ms_glue, ms_lo_c, ms_hi_c, ms_att, ms_rel, ms_fin = 1.0f;
     float gl_th = 0.0f, gl_slope = 0.0f, gl_mk = 0.0f, gl_hp = 0.0f, gl_gs = 0.0f, lim_att, lim_rel;
+    int fin, fin_on;
+    float fin_th, fin_sl, fin_pt, fin_att, fin_rel, fin_hc, fin_mkc, fin_ps, fin_gs, fin_k;
     for (t = 0; t < TB_NTRK; t++)
         if (t != TRK_RUMBLE)
             tfx_block(e, t, &tfx[t]);
@@ -2301,6 +2305,28 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             gl_hp = tb_onepole_coef(60.0f, e->sr);
             gl_gs = tb_smooth_coef(2.0f, e->sr);
         }
+    }
+    /* FINISH: a bus compressor in the manner of a console's (an RMS detector on the mid, 90 Hz high-passed twice: the
+     * kick's sub does not pump the mix; attack 15 ms: the click passes; release 180 ms; a 6 dB knee; its make-up
+     * follows the reduction's average over ~2 s: it holds the mix together, it does not make it louder), then the push
+     * (and MASTER) into a soft clip at twice the rate that rounds the kick's peaks off; the limiter catches the rest */
+    {
+        static const float F_TH[4] = {-17.0f, -17.0f, -17.0f, -18.0f}, F_SL[4] = {0.33f, 0.33f, 0.5f, 0.5f};
+        static const float F_PUSH[4] = {1.0f, 1.2589f, 1.6788f, 2.2387f}; /* 0, +2, +4.5, +7 dB */
+        static const float F_K[4] = {0.6f, 0.6f, 0.5f, 0.45f};            /* where the clip starts to bend */
+        fin = (int)G(e, MS_FINISH);
+        fin = fin < 0 ? 0 : (fin > 3 ? 3 : fin);
+        fin_on = fin > 0 || e->fin_mix > 0.0f;
+        fin_th = F_TH[fin];
+        fin_sl = F_SL[fin];
+        fin_pt = F_PUSH[fin];
+        fin_k = F_K[fin];
+        fin_att = tb_smooth_coef(15.0f, e->sr);
+        fin_rel = tb_smooth_coef(180.0f, e->sr);
+        fin_hc = tb_onepole_coef(90.0f, e->sr);
+        fin_mkc = tb_smooth_coef(2000.0f, e->sr) * 8.0f;
+        fin_ps = tb_smooth_coef(60.0f, e->sr);
+        fin_gs = tb_smooth_coef(2.0f, e->sr);
     }
     drv_on = G(e, MS_DRIVE) > 0.001f;
     lim_att = 1.0f - tb_expf(-5.0f / (float)(e->lim_len > 0 ? e->lim_len : 1));
@@ -2548,10 +2574,52 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             oL = io[0];
             oR = io[1];
         }
+        if (fin_on) { /* FINISH's compressor (stereo-linked, on the mid) */
+            float m = (oL + oR) * 0.5f, x1, pw;
+            e->fin_h1 = m + (e->fin_h1 - m) * fin_hc;
+            x1 = m - e->fin_h1;
+            e->fin_h2 = x1 + (e->fin_h2 - x1) * fin_hc;
+            x1 -= e->fin_h2;
+            pw = x1 * x1;
+            e->fin_env += (pw - e->fin_env) * (pw > e->fin_env ? fin_att : fin_rel);
+            if (glide || ((e->now + i) & 7u) == 0u) {
+                float lv = 3.0103f * tb_log2f(e->fin_env + 1e-12f), over = lv - fin_th, red;
+                if (over <= -3.0f)
+                    red = 0.0f;
+                else if (over < 3.0f) /* the knee */
+                    red = fin_sl * (over + 3.0f) * (over + 3.0f) * (1.0f / 12.0f);
+                else
+                    red = fin_sl * over;
+                e->fin_mk += (red - e->fin_mk) * fin_mkc;
+                e->fin_red = red;
+                e->fin_gr_t = tb_db(e->fin_mk - red);
+            }
+            e->fin_gr += (e->fin_gr_t - e->fin_gr) * fin_gs;
+            e->fin_push += (fin_pt - e->fin_push) * fin_ps;
+            e->fin_mix += ((fin ? 1.0f : 0.0f) - e->fin_mix) * 0.004f;
+            if (!fin && e->fin_mix < 0.001f) { /* off: as it was, and its states start again */
+                e->fin_mix = e->fin_env = e->fin_mk = e->fin_red = 0.0f;
+                e->fin_gr = e->fin_gr_t = e->fin_push = 1.0f;
+            }
+        }
         { /* the limiter: the peak (and the inter-sample peak between the last two samples) sets the gain the delayed
            * signal gets 1 ms later; the gain holds over the look-ahead, then releases in ~80 ms */
             float a = oL * e->master_now, b = oR * e->master_now, pk, need;
             int32_t rd;
+            if (fin_on) { /* FINISH: the compressor's gain, the push, the clip (ceiling 0.88, just under the limiter's) */
+                float w = e->fin_mix, g = 1.0f + (e->fin_gr * e->fin_push - 1.0f) * w, da, db;
+                tb_os_push(&e->fin_os[0], a * g);
+                tb_os_push(&e->fin_os[1], b * g);
+                da = tb_os_dry(&e->fin_os[0]);
+                db = tb_os_dry(&e->fin_os[1]);
+                if (e->eco) {
+                    a = da + (tb_knee(da, fin_k, 0.88f) - da) * w;
+                    b = db + (tb_knee(db, fin_k, 0.88f) - db) * w;
+                } else {
+                    a = da + (tb_os_knee(&e->fin_os[0], fin_k, 0.88f) - da) * w;
+                    b = db + (tb_os_knee(&e->fin_os[1], fin_k, 0.88f) - db) * w;
+                }
+            }
             if (!(a == a) || !(b == b)) { /* (from the master bus itself: its states start again) */
                 e->nan_count++;
                 a = b = 0.0f;
@@ -2560,6 +2628,8 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
                 e_zero(e->ms_lo, sizeof e->ms_lo);
                 e_zero(e->ms_hi, sizeof e->ms_hi);
                 e_zero(e->ms_os, sizeof e->ms_os);
+                e_zero(e->fin_os, sizeof e->fin_os);
+                e->fin_h1 = e->fin_h2 = e->fin_env = 0.0f;
             }
             pk = tb_maxf(tb_absf(a), tb_absf(b));
             if (!e->eco) {
