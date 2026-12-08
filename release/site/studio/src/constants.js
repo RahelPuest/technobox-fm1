@@ -4,7 +4,7 @@ export const K = {
   TP_PAN: 1,
   TP_SEND: 2,
   TP_M0: 3,
-  TP_COUNT: 21,
+  TP_COUNT: 23,
   TB_G0: 64,
   G_END: 166,
   G_TEMPO: 64,
@@ -168,6 +168,10 @@ export const K = {
   C_EUCLID: 49,
   C_TRK_PASTE: 50,
   C_MUTATE: 51,
+  C_ACID: 52,
+  TP_DK_SRC: 21,
+  TP_DK_REL: 22,
+  M_TB303: 38,
   SFLD_LOCKTRIG: 12,
   TF_SPEED: 14,
   TF_SPEED_SHIFT: 1,
@@ -208,6 +212,6 @@ export const K = {
   M_HATS: 10,
   TF_RESET_ON_SWITCH: 1,
 };
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 export const SHAPER_PRESETS = ['DUCK', 'SWELL', 'DOUBLE', 'GATE', 'GAPS', 'SLICE', 'FLAT'];
 export const RUMBLE_PRESETS = ['DARK HALL', 'WAREHOUSE', 'DUB', 'GRIND', 'ROLLER', 'TIGHT'];

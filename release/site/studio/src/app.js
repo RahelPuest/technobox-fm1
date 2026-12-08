@@ -349,6 +349,11 @@ function buildMachine() {
     drawers.push(trackKnob(k, t, K.TP_DRV, 'DRIVE'));
     drawers.push(trackKnob(k, t, K.TP_CRUSH, 'CRUSH'));
     drawers.push(trackKnob(k, t, K.TP_ACC, 'ACCENT'));
+    if (t >= 2) { // the track's duck: against the kick or a fixed beat
+      drawers.push(trackKnob(k, t, K.TP_DUCK, 'DUCK'));
+      drawers.push(trackChoice(k, t, K.TP_DK_SRC, 'DUCK GEGEN'));
+      drawers.push(trackKnob(k, t, K.TP_DK_REL, 'DUCK RETURN'));
+    }
     // the track's LFO: in note values, on the song's steps
     drawers.push(trackChoice(k, t, K.TP_LFO_RATE, 'LFO RATE'));
     drawers.push(trackChoice(k, t, K.TP_LFO_SHAPE, 'LFO WAVE'));
@@ -902,6 +907,14 @@ function wire() {
     cmd(K.C_UNDO_MARK, 0, 0, 0);
     cmd(K.C_EUCLID, ui.trk, (Number($('euK').value) & 255) | ((Number($('euR').value) & 63) << 8), 0);
     say(`Euclid ${$('euK').value} auf Spur ${ui.trk + 1}.`, 'ok');
+  });
+  let acidSeed = 0;
+  $('acid').addEventListener('click', () => {
+    if (ui.trk < 2) { say('Die 303-Linie gibt es auf den Spuren 3 bis 8.', 'warn'); return; }
+    acidSeed = (acidSeed + 7 + Math.floor(Math.random() * 64)) & 1023;
+    cmd(K.C_UNDO_MARK, 0, 0, 0);
+    cmd(K.C_ACID, ui.trk, acidSeed | (Number($('acidScale').value) << 10), 0.75);
+    say(`Spur ${ui.trk + 1}: neue 303-Linie (Undo holt die alte zurück).`, 'ok');
   });
   $('mutate').addEventListener('click', () => { cmd(K.C_UNDO_MARK, 0, 0, 0); cmd(K.C_MUTATE, ui.trk, 30, 0); say(`Spur ${ui.trk + 1} variiert (Undo holt sie zurück).`, 'ok'); });
   $('trkCopy').addEventListener('click', () => { ui.clip = { pat: ui.st ? ui.st.pat : 0, trk: ui.trk }; say(`Spur ${ui.trk + 1} gemerkt.`, 'ok'); });
