@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.7.0)
+# TECHNOBOX – Bedienungsanleitung (0.8.0)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -71,7 +71,7 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
 
-## Neu in 0.8.0: die Bedienung
+## Neu in 0.8.0 (2026-12-08): Bedienung, Bildschirm, FINISH
 
 Nach dem Vorbild von Elektron (eine Taste, eine Seite) und OP-Z (vier Regler, vier Werte):
 
@@ -82,6 +82,14 @@ Nach dem Vorbild von Elektron (eine Taste, eine Seite) und OP-Z (vier Regler, vi
   Effekte (Rumble, Space, Machine, Delay, Master), ARP Live, GLO die Einstellungen (Global, Punch, Accent).
 - **Lesbare Namen:** breitere Kästen (sieben Zeichen statt fünf), und der gedrehte Regler zeigt seinen Namen
   ausgeschrieben.
+- **Der Bildschirm als Datenblatt:** Weiß auf Schwarz, Grau für Namen und Linien, Orange als einzige Signalfarbe
+  (der gedrehte Wert, Akzente, Locks), Cyan für die gewählte Spur und den Playhead. Jeder Wert in einer Zelle mit
+  Knopfnummer (01–04) und Strichcode, die Steps mit ihrer Nummer in Hex, das Pattern als „P01“, die Seite als
+  „03>10“. Die Spuren haben keine eigenen Farben mehr; ihre Nummern unterscheiden sie.
+- **FINISH** (FX, Seite FINISH; auch GLO, Seite TEMPO): die Endstufe zum Einschalten und Vergessen – Glue-Kompressor,
+  Sättigung und Limiter in einem Schalter (OFF, SOFT, CLUB, HOT). Neue Projekte und die Kits starten mit CLUB
+  (etwa −10,5 statt −13,5 LUFS). Alte Projekte klingen wie vorher (OFF); Projekte mit FINISH lesen erst Versionen
+  ab 0.8.0.
 
 ## Neu in 0.7.0 (2026-12-07): Sequencer und Klang
 

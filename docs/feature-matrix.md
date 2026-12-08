@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.7.0, 2026-12-07.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.8.0, 2026-12-08.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -150,6 +150,16 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | EDIT-Ebene mit zweiter Seite (OCT+/−), Rumble-Machine-Wahl auf der Rumble-Spur | gebaut, auto | app.c | H |
 | Hörprüfung der neuen Machines | **offen** | – | gemessen (Pegel, Tonhöhe, Stabilität), nicht abgehört |
 | CLEAR / INIT (ARP + REC, PRESET wählt): CLEAR PATTERN/TRACK/LOCKS, INIT SOUND/PATTERN/ALL; Undo, INIT ALL über den Slot zurück | gebaut, auto | tb_engine.c (C_TRK_CLEAR, C_TRK_INIT, C_PAT_INIT), app.c, web/ | T `test_clear_init`, H |
+
+## 0.8.0 (2026-12-08)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Bedienung: eine Seite = K1–K4, die Seiten einer Taste als Reiter, „NXT/THN“ unter der Seite, ausgeschriebene Namen im Popup | gebaut, auto | app.c, help.h | H |
+| Bildschirm als Datenblatt (Weiß/Grau, Orange als Signal, Cyan für Auswahl; Zellen mit Knopfnummer und Strichcode, Hex-Steps) | gebaut, auto | oled.c, app.c | H (Screenshots) |
+| FINISH: Glue-Kompressor, Knie-Clip mit doppelter Abtastrate, Limiter; OFF/SOFT/CLUB/HOT; neue Projekte und Kits CLUB | gebaut, auto | tb_engine.c, tb_dsp.h, tb_params.c | T `test_finish`, G (OFF bitgleich), P |
+| Gerätepaket in der CI (Toolchain + drei SDK-Dateien per SHA-256) | gebaut, auto | .github/workflows/ci.yml | CI-Paket bitgleich mit dem lokalen |
+| Hörprüfung FINISH | **offen** | – | gemessen (LUFS, True Peak, Reduktion), nicht abgehört |
 
 ## 0.7.0 (2026-12-07)
 
