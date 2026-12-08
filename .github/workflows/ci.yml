@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # CI: engine tests + golden renders, the WASM build, native/WASM parity, the browser smoke test (Chromium, desktop
-# and touch), fm1-base's host simulator with the whole app. The device package needs the JieLi toolchain and the
-# AC79 SDK (docs/build.md) and is built locally, not here.
+# and touch), fm1-base's host simulator with the whole app; and the device package (technobox.fwsc): JieLi's Linux
+# toolchain (base/tools/get_toolchain.sh) and the three files the packager takes from the AC79 SDK (the SPL, the
+# config tool, the EQ table), fetched at the SDK's reference commit and checked against their SHA-256.
 name: CI
 on:
   push:
@@ -44,3 +45,36 @@ jobs:
             build/renders/*.wav
             build/host-out
             test-results
+  device:
+    runs-on: ubuntu-24.04
+    env:
+      JIELI_TOOLCHAIN: ${{ github.workspace }}/.jieli/toolchain
+      AC79_SDK: ${{ github.workspace }}/.ac79-sdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: JieLi toolchain
+        run: sh base/tools/get_toolchain.sh "$GITHUB_WORKSPACE/.jieli"
+      - name: The AC79 SDK's files for the package (AC79NN_SDK_V1.2.1, commit d179b448)
+        run: |
+          d="$AC79_SDK/cpu/wl82/tools"
+          mkdir -p "$d/cfg"
+          u=https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK/raw/d179b448/cpu/wl82/tools
+          for f in uboot.boot cfg_tool.bin cfg/eq_cfg_hw.bin; do curl -fsSL --retry 3 -o "$d/$f" "$u/$f"; done
+          cd "$d" && sha256sum -c - <<'SUMS'
+          4e3b4c220dc96641cb5a723f41e68ce41d5261ae9434bb33fbd7f2c59976ded4  uboot.boot
+          276579954f076886a6a7694f65dc71c034a63a2c204b76749065c0ac7b010d1b  cfg_tool.bin
+          41167491bffed4651750719c973d2758adeb9021a5670d02d6a53c85ed80ea7d  cfg/eq_cfg_hw.bin
+          SUMS
+      - name: Device package
+        run: |
+          sudo apt-get update && sudo apt-get install -y libfribidi0 libraqm0
+          pip install Pillow==11.3.0 fonttools==4.59.0
+          make device
+      - uses: actions/upload-artifact@v4
+        with:
+          name: technobox-fwsc
+          path: |
+            firmware/technobox/build/technobox.fwsc
+            firmware/technobox/build/firmware.json
