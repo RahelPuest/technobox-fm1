@@ -695,9 +695,9 @@ async function switchOn() {
   try {
     const ac = new AudioContext({ sampleRate: 44100, latencyHint: "interactive" });
     if (speakMode() === "voice") voiceOn();
-    const [wasm] = await Promise.all([fetch("app.wasm?v=f3185b585e46").then((r) => { if (!r.ok) throw new Error(`app.wasm: ${r.status}`); return r.arrayBuffer(); }),
-                                      ac.audioWorklet.addModule("app_worklet.js?v=f3185b585e46").catch(() => {})
-                                        .then(() => ac.audioWorklet.addModule("worklet.js?v=f3185b585e46"))]);
+    const [wasm] = await Promise.all([fetch("app.wasm?v=1668fd2383b1").then((r) => { if (!r.ok) throw new Error(`app.wasm: ${r.status}`); return r.arrayBuffer(); }),
+                                      ac.audioWorklet.addModule("app_worklet.js?v=1668fd2383b1").catch(() => {})
+                                        .then(() => ac.audioWorklet.addModule("worklet.js?v=1668fd2383b1"))]);
     node = new AudioWorkletNode(ac, "fm1", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     gain = ac.createGain();
     gain.gain.value = $("mute").getAttribute("aria-pressed") === "true" ? 0 : 1;
@@ -719,7 +719,7 @@ async function switchOn() {
     });
     // the app's own part of the page (APP_DIR/web/emu/app.js), if it has one: attach({ node, ac, status }), and
     // message(m) for the worklet's { type: "app" } messages
-    appPart = await import("./app.js?v=f3185b585e46").catch(() => null);
+    appPart = await import("./app.js?v=1668fd2383b1").catch(() => null);
     if (appPart && appPart.attach) appPart.attach({ node, ac, status: (t) => showAlert(t) });
     node.port.postMessage({ type: "load", wasm, store: loadStore(), master }, [wasm]);
     await ready;
