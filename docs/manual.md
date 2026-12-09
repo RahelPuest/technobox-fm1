@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.9.0)
+# TECHNOBOX – Bedienungsanleitung (0.9.1)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -70,6 +70,28 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   k-ter von n Durchläufen). Spurlänge 1–64, Reset nach N Takten (0 = frei laufend; so läuft 15 gegen 16).
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
+
+## Neu in 0.9.1 (2026-12-09): Bilder unter der Seite
+
+Unter den vier Werten zeigt jede Seite jetzt ein Bild über einen Takt (die gestrichelten Linien sind die Viertel,
+die cyanfarbene Linie die Stelle im Song):
+
+| Seite | Bild |
+|---|---|
+| SEQ (Bass, Synth) | die Noten als Rolle: lange Noten lang, Accents orange, Slides verbunden, der gehaltene Step cyan |
+| SEQ (Kick, Percussion), EDIT, ENV › AMP | die Hüllkurve der Spur, wie sie klingt: ihr Pegel im letzten Takt, dort geschrieben, wo der Song steht |
+| ENV › FILTER | der Frequenzgang des Spurfilters (20 Hz–20 kHz), die Cutoff markiert |
+| LFO | die Welle des LFO über einen Takt (längere Zyklen: ein Zyklus), ihre Tiefe als Ausschlag, das Ziel als Text |
+| LFO › DUCK | der Pegel, den das Ducking durchlässt, und die Schläge, die ducken (die Kick-Trigs oder der feste Takt) |
+| FX › DELAY, DLY OUT | die Echos eines Schlags, jedes um das Feedback leiser |
+| RUMBLE, SPACE, MACHINE | die Hüllkurve des Rumble |
+| MASTER, GLO, LIVE | die Hüllkurve des Masters |
+
+Die Hüllkurve zeigt den mittleren Pegel (der Limiter macht die Spitzen gleich) und ist auf das Lauteste des
+Takts skaliert.
+
+![SEQ einer 303: die Notenrolle](img/fm1-viz-notes.png) ![EDIT: die Hüllkurve](img/fm1-viz-out.png)
+![LFO › DUCK im Viertel](img/fm1-viz-duck.png) ![FX › DLY OUT: die Echos](img/fm1-viz-echoes.png)
 
 ## Neu in 0.9.0 (2026-12-08): 303, Ducking für jede Spur, lange Noten
 

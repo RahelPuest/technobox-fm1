@@ -2478,6 +2478,9 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
         y = tb_rumble_tick(&e->rumble, x, e->shaper.g_lo, e->shaper.g_hi);
         glide = ((e->now + i) & 15u) == 0u;
         dry = tfx_tick(e, TRK_KICK, &tfx[TRK_KICK], ko.post + lyr, glide) * e->kick_lvl_now;
+        e->scope_pk[TRK_KICK] += tb_absf(dry);
+        e->scope_pk[TRK_RUMBLE] += tb_absf(y);
+        e->scope_n++;
         oL = dry * kgl;
         oR = dry * kgr;
         if (rep_kick) {
@@ -2506,6 +2509,7 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
                 o += (bp * 1.4f - o) * e->band_now[t];
             }
             e->trk_meter[t] = tb_maxf(e->trk_meter[t] * 0.99993f, tb_absf(o));
+            e->scope_pk[t] += tb_absf(o);
             fx_in += o * e->snd_now[t];
             if (rep_mask >> t & 1u) {
                 gL += o * tgl[t];
@@ -2750,6 +2754,7 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
             l[i] = a;
             r[i] = b;
             e->peak_l = tb_maxf(e->peak_l * 0.99995f, tb_absf(a));
+            e->scope_pk[TB_NTRK] += tb_absf(a) + tb_absf(b);
             e->peak_r = tb_maxf(e->peak_r * 0.99995f, tb_absf(b));
         }
         if (e->playing) {

@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.9.0"
+#define TB_VERSION_STR "0.9.1"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -341,6 +341,8 @@ typedef struct {
     uint8_t eco;             /* the CPU guard's level (C_ECO) */
     /* meters */
     float peak_l, peak_r, trk_meter[TB_NTRK];
+    float scope_pk[TB_NTRK + 1]; /* each track's (and [TB_NTRK] the master's) sum of |x| since the screen last took it */
+    uint32_t scope_n;            /* the samples in it */
     uint32_t nan_count;
 } tb_engine_t;
 

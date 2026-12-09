@@ -2598,6 +2598,316 @@ static void o_curve(int x, int y, int w, int h)
     o_ink = K_FG;
 }
 
+/* ---- the picture under the page: what the page's four values do, over a bar of the song (a column per 1/12 step) ---- */
+#define VZ_X 44  /* in pixels: the box (its inside: VZ_N columns, VZ_H rows) */
+#define VZ_Y 98
+#define VZ_N 192
+#define VZ_H 38
+static struct { int8_t src; int16_t col; uint8_t v[VZ_N]; char lab[24]; } vz = {-1, -1, {0}, ""};
+static float vz_bar(void) { float b = eng.play_steps; return b - 16.0f * (float)tb_floori(b * (1.0f / 16.0f)); } /* 0..16 */
+static int vz_col(float steps) { int c = (int)(steps * (float)VZ_N / 16.0f); return c < 0 ? 0 : (c >= VZ_N ? VZ_N - 1 : c); }
+static void vz_px(int c, int y) { h_px(VZ_X + 1 + c, VZ_Y + 1 + (y < 0 ? 0 : (y >= VZ_H ? VZ_H - 1 : y)), 1); }
+static void vz_vline(int c, int y0, int y1)
+{
+    int y;
+    for (y = y0; y <= y1; y++)
+        vz_px(c, y);
+}
+/* the box, the beats (dotted); its label (drawn last, on black, by vz_label) */
+static void vz_box(const char *label)
+{
+    int b, y;
+    o_ink = K_LINE;
+    h_frame(VZ_X, VZ_Y, VZ_N + 2, VZ_H + 2);
+    for (b = 1; b < 4; b++)
+        for (y = 0; y < VZ_H; y += 3)
+            vz_px(b * VZ_N / 4, y);
+    vz.lab[0] = 0;
+    if (label)
+        text_n(vz.lab, label, 23);
+}
+static void vz_label(void)
+{
+    if (!vz.lab[0])
+        return;
+    h_rect(VZ_X + 1, VZ_Y + 1, 2 * o_ws(vz.lab) + 5, 12, 0);
+    o_ink = K_DIM;
+    o_ts_px(VZ_X + 3, (VZ_Y + 3) / 2, vz.lab, 1);
+}
+static void vz_head(void)
+{
+    if (!eng.playing)
+        return;
+    o_ink = K_CY;
+    vz_vline(vz_col(vz_bar()), 0, VZ_H - 1);
+}
+/* a curve 0..1 (1 at the top), column by column, joined */
+static void vz_curve(const float *y01)
+{
+    int c, py = 0;
+    for (c = 0; c < VZ_N; c++) {
+        int y = (int)((1.0f - tb_clampf(y01[c], 0.0f, 1.0f)) * (float)(VZ_H - 1) + 0.5f);
+        if (c)
+            vz_vline(c, py < y ? py : y, py < y ? y : py);
+        vz_px(c, y);
+        py = y;
+    }
+}
+/* the sound itself: its peaks over the last bar (the envelope, scaled to the bar's loudest), written where the song is */
+static void vz_scope(int src, const char *label)
+{
+    int c, now;
+    float pk;
+    if (src != vz.src) {
+        vz.src = (int8_t)src;
+        vz.col = -1;
+        for (c = 0; c < VZ_N; c++)
+            vz.v[c] = 0;
+        eng.scope_pk[src] = 0.0f;
+    }
+    if (eng.playing) {
+        now = vz_col(vz_bar());
+        pk = eng.scope_n ? eng.scope_pk[src] / (float)eng.scope_n : 0.0f; /* (the mean level: a peak limiter hides the peaks) */
+        if (src == TB_NTRK)
+            pk *= 0.5f;
+        for (c = 0; c <= TB_NTRK; c++)
+            eng.scope_pk[c] = 0.0f;
+        eng.scope_n = 0;
+        if (vz.col < 0)
+            vz.col = (int16_t)now;
+        {
+            uint8_t v = (uint8_t)(tb_minf(pk * 2.0f, 1.0f) * 255.0f + 0.5f);
+            int n = 0;
+            for (c = vz.col; c != now && n < VZ_N; c = (c + 1) % VZ_N, n++)
+                vz.v[(c + 1) % VZ_N] = v;
+            vz.v[now] = v;
+        }
+        vz.col = (int16_t)now;
+    }
+    vz_box(label);
+    {
+        int mx = 24; /* (a near-silent track stays low) */
+        for (c = 0; c < VZ_N; c++)
+            mx = vz.v[c] > mx ? vz.v[c] : mx;
+        o_ink = K_FG;
+        for (c = 0; c < VZ_N; c++) {
+            int h = vz.v[c] * (VZ_H - 2) / mx;
+            if (h)
+                vz_vline(c, VZ_H - h, VZ_H - 1);
+        }
+    }
+    vz_head();
+}
+/* the track filter's response (20 Hz .. 20 kHz, +18 .. -30 dB), the cutoff marked */
+static void vz_filter(int t)
+{
+    float flt = tb_param_get(&eng, t, TP_FLT), res = tb_param_get(&eng, t, TP_RES), q = 0.6f + res * res * 9.0f, y[VZ_N];
+    float fc = tb_dj_hz(flt);
+    int c, mode = flt <= -TB_DJ_DEAD ? 1 : (flt >= TB_DJ_DEAD ? 2 : 0);
+    for (c = 0; c < VZ_N; c++) {
+        float f = 20.0f * tb_exp2f((float)c * 9.9658f / (float)(VZ_N - 1)), r = f / fc, a = 1.0f - r * r, m, db;
+        m = mode ? 1.0f / tb_maxf(1e-8f, a * a + r * r / (q * q)) : 1.0f; /* (the power: no square root) */
+        if (mode == 2)
+            m *= r * r * r * r;
+        db = 3.0103f * tb_log2f(tb_maxf(m, 1e-10f));
+        y[c] = (db + 30.0f) / 48.0f;
+    }
+    vz_box(mode == 1 ? "LOW-PASS" : mode == 2 ? "HIGH-PASS" : "FILTER OFF");
+    o_ink = K_DIM;
+    for (c = 0; c < VZ_N; c += 2) /* 0 dB */
+        vz_px(c, (int)((1.0f - 30.0f / 48.0f) * (float)(VZ_H - 1) + 0.5f));
+    o_ink = K_ACC;
+    vz_curve(y);
+    if (mode) {
+        o_ink = K_CY;
+        c = (int)(tb_log2f(fc / 20.0f) / 9.9658f * (float)(VZ_N - 1));
+        if (c >= 0 && c < VZ_N)
+            vz_vline(c, VZ_H - 4, VZ_H - 1);
+    }
+}
+/* the track's LFO: a bar of it (a longer cycle: one cycle), its depth as the swing, where it is now */
+static void vz_lfo(int t)
+{
+    static const float ST[11] = {1.0f, 2.0f, 8.0f / 3.0f, 4.0f, 6.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f, 256.0f}; /* (as the engine's) */
+    static const char *const LD[] = {"LEVEL", "PAN", "SEND", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "FLTR", "RESO", "DRIVE", "CRUSH"};
+    float d = tb_param_get(&eng, t, TP_LFO_DEPTH), y[VZ_N], st, span, pos;
+    int r = (int)(tb_param_get(&eng, t, TP_LFO_RATE) + 0.5f), sh = (int)(tb_param_get(&eng, t, TP_LFO_SHAPE) + 0.5f), c;
+    int dst = (int)(tb_param_get(&eng, t, TP_LFO_DEST) + 0.5f);
+    char lb[24] = "LFO > ";
+    st = ST[r < 0 ? 0 : (r > 10 ? 10 : r)];
+    span = st > 16.0f ? st : 16.0f;
+    for (c = 0; c < VZ_N; c++) {
+        float s = (float)c * span / (float)VZ_N, cy = (float)tb_floori(s / st), x = s / st - cy, v;
+        switch (sh) {
+        case 1: v = x < 0.5f ? 4.0f * x - 1.0f : 3.0f - 4.0f * x; break;
+        case 2: v = 1.0f - 2.0f * x; break;
+        case 3: v = 2.0f * x - 1.0f; break;
+        case 4: v = x < 0.5f ? 1.0f : -1.0f; break;
+        case 5: {
+            uint32_t h = (uint32_t)(int32_t)cy * 2654435761u ^ (uint32_t)(t + 1) * 40503u;
+            h ^= h >> 15;
+            h *= 2246822519u;
+            h ^= h >> 13;
+            v = (float)(h >> 8) * (2.0f / 16777216.0f) - 1.0f;
+            break;
+        }
+        default: v = tb_sin_turns(x); break;
+        }
+        y[c] = 0.5f + 0.48f * v * d;
+    }
+    text_cat(lb, LD[dst < 0 ? 0 : (dst > 14 ? 14 : dst)]);
+    vz_box(lb);
+    o_ink = K_DIM;
+    for (c = 0; c < VZ_N; c += 2)
+        vz_px(c, VZ_H / 2);
+    o_ink = K_ACC;
+    vz_curve(y);
+    if (eng.playing && (d > 0.0001f || d < -0.0001f)) {
+        pos = eng.lfo_pos - span * (float)tb_floori(eng.lfo_pos / span);
+        o_ink = K_CY;
+        vz_vline(vz_col(pos * 16.0f / span), 0, VZ_H - 1);
+    }
+}
+/* the track's duck over a bar: the level it lets through, the hits that duck it */
+static void vz_duck(int t)
+{
+    static const float UNIT[DK_N] = {0.9f, 0.45f, 0.9f, 1.8f, 3.6f}, EVERY[DK_N] = {0.0f, 1.0f, 2.0f, 4.0f, 8.0f};
+    static const char *const SRC[DK_N] = {"DUCK BY THE KICK", "DUCK EVERY 1/16", "DUCK EVERY 1/8", "DUCK EVERY 1/4", "DUCK EVERY 1/2"};
+    float dk = tb_param_get(&eng, t, TP_DUCK), tau, y[VZ_N], hit[32];
+    int s = (int)(tb_param_get(&eng, t, TP_DK_SRC) + 0.5f), nh = 0, c, i;
+    s = s < 0 || s >= DK_N ? 0 : s;
+    tau = UNIT[s] * tb_clampf(tb_param_get(&eng, t, TP_DK_REL), 0.25f, 4.0f);
+    if (s == DK_KICK) { /* the kick's trigs in this bar (its length may be another) */
+        const tb_track_t *k = &eng.prj.pat[eng.prj.cur_pat].trk[TRK_KICK];
+        int len = k->len ? k->len : 16;
+        for (i = 0; i < 16 && nh < 32; i++)
+            if (k->st[i % len].flags & SF_TRIG)
+                hit[nh++] = (float)i;
+    } else
+        for (i = 0; (float)i * EVERY[s] < 16.0f && nh < 32; i++)
+            hit[nh++] = (float)i * EVERY[s];
+    for (c = 0; c < VZ_N; c++) {
+        float st = (float)c * 16.0f / (float)VZ_N, last = -1e9f, e;
+        for (i = 0; i < nh; i++)
+            if (hit[i] <= st)
+                last = hit[i];
+        if (last < -1e8f && nh) /* (from the bar before) */
+            last = hit[nh - 1] - 16.0f;
+        e = nh ? tb_expf(-(st - last) / tau) : 0.0f;
+        y[c] = 1.0f - dk * e;
+    }
+    vz_box(SRC[s]);
+    o_ink = K_DIM;
+    for (i = 0; i < nh; i++)
+        vz_vline(vz_col(hit[i]), VZ_H - 4, VZ_H - 1);
+    o_ink = K_ACC;
+    vz_curve(y);
+    vz_head();
+}
+/* the FX delay: the echoes of a hit over a bar, each the feedback quieter */
+static void vz_delay(void)
+{
+    float dt = eng.fx_t_target / eng.step_len, fb = tb_clampf(tb_param_get(&eng, 0, FX_FB), 0.0f, 0.95f), a = 1.0f, s;
+    int c;
+    char lb[24] = "ECHOES ";
+    vz_box(0);
+    o_ink = K_FG;
+    vz_vline(0, 14, VZ_H - 1);
+    if (dt > 0.05f)
+        for (s = dt; s < 16.0f && a > 0.02f; s += dt, a *= fb) {
+            c = vz_col(s);
+            o_ink = K_ACC;
+            vz_vline(c, (int)((1.0f - a) * (float)(VZ_H - 1)), VZ_H - 1);
+            if (c + 1 < VZ_N)
+                vz_vline(c + 1, (int)((1.0f - a) * (float)(VZ_H - 1)), VZ_H - 1);
+        }
+    tb_param_text(FX_SYNC, tb_param_get(&eng, 0, FX_SYNC), lb + 7, 0);
+    text_n(vz.lab, lb, 23);
+}
+/* the SEQ page of a bass or a synth: its notes as a roll (a long note long, accents orange, slides joined) */
+static void vz_notes(void)
+{
+    const tb_track_t *tr = cur_trk();
+    int len = trk_len(), i, lo = 127, hi = 0, held = seq_step();
+    for (i = 0; i < 16; i++) {
+        int st = ui.spage * 16 + i;
+        if (st < len && (tr->st[st].flags & SF_TRIG)) {
+            lo = tr->st[st].note < lo ? tr->st[st].note : lo;
+            hi = tr->st[st].note > hi ? tr->st[st].note : hi;
+        }
+    }
+    vz_box(lo > hi ? "NOTES: NONE YET" : 0);
+    if (lo > hi) {
+        vz_head();
+        return;
+    }
+    if (hi - lo < 12) { /* at least an octave tall */
+        lo -= (12 - (hi - lo)) / 2;
+        hi = lo + 12;
+    }
+    for (i = 0; i < 16; i++) {
+        int st = ui.spage * 16 + i, c0, c1, y, c;
+        const tb_step_t *s = &tr->st[st < TB_NSTEP ? st : 0];
+        float g;
+        if (st >= len || !(s->flags & SF_TRIG))
+            continue;
+        g = (s->flags & SF_SLIDE) ? 1.0f : tb_minf(tb_gate_steps(s->gate), 16.0f - (float)i);
+        c0 = i * VZ_N / 16 + 1;
+        c1 = vz_col((float)i + tb_maxf(g, 0.15f)) - (s->flags & SF_SLIDE ? 0 : 1);
+        y = 2 + (int)((float)(hi - s->note) * (float)(VZ_H - 6) / (float)(hi - lo) + 0.5f);
+        o_ink = st == held ? K_CY : (s->flags & SF_ACCENT) ? K_ACC : K_FG;
+        for (c = c0; c <= c1 && c < VZ_N; c++) {
+            vz_px(c, y);
+            vz_px(c, y + 1);
+            vz_px(c, y + 2);
+        }
+        if ((s->flags & SF_SLIDE) && i < 15) { /* into the next note */
+            const tb_step_t *n = &tr->st[(st + 1) % (len ? len : 1)];
+            if (n->flags & SF_TRIG) {
+                int y2 = 2 + (int)((float)(hi - n->note) * (float)(VZ_H - 6) / (float)(hi - lo) + 0.5f);
+                vz_vline(c1 < VZ_N ? c1 : VZ_N - 1, y < y2 ? y : y2, (y < y2 ? y2 : y) + 2);
+            }
+        }
+    }
+    vz_head();
+}
+static void o_viz(void)
+{
+    int t = ui.trk, kind = tb_machine_desc(cur_machine())->kind;
+    switch (ui.page) {
+    case PG_SEQ:
+        if (t >= 2 && (kind == MK_BASS || kind == MK_SYNTH))
+            vz_notes();
+        else
+            vz_scope(t, "OUT, LAST BAR");
+        break;
+    case PG_TFX:
+        if (t == TRK_RUMBLE)
+            vz_scope(TRK_RUMBLE, "RUMBLE OUT");
+        else if (ui.row == 0)
+            vz_filter(t);
+        else
+            vz_scope(t, "OUT, LAST BAR");
+        break;
+    case PG_LFO:
+        if (t == TRK_RUMBLE)
+            vz_scope(TRK_RUMBLE, "RUMBLE OUT");
+        else if (ui.row == 1 && t >= 2)
+            vz_duck(t);
+        else
+            vz_lfo(t);
+        break;
+    case PG_SOUND: vz_scope(t, t == TRK_RUMBLE ? "RUMBLE OUT" : "OUT, LAST BAR"); break;
+    case PG_RUMBLE:
+    case PG_ROUTE:
+    case PG_RMACH: vz_scope(TRK_RUMBLE, "RUMBLE OUT"); break;
+    case PG_FX: vz_delay(); break;
+    default: vz_scope(TB_NTRK, "MASTER OUT"); break;
+    }
+    vz_label();
+    o_ink = K_FG;
+}
+
 static void o_page(void)
 {
     char name[24], right[8] = "", t[40];
@@ -2621,16 +2931,10 @@ static void o_page(void)
     for (j = 0; j < 4; j++)
         o_slot(page_id(ui.row, j), j * pitch, 18, pitch, 1);
     o_meters(50, 15);
-    if (ui.page == PG_SHAPER) {
+    if (ui.page == PG_SHAPER)
         o_curve(22, 49, OW - 23, 20);
-        return;
-    }
-    /* under it on the SEQ page without a step: how to reach the step's values */
-    o_ink = K_DIM;
-    if (ui.page == PG_SEQ && seq_step() < 0 && ui.row == 0) {
-        o_ts(22, 52, ui.grid ? "HOLD A STEP: ITS VALUES" : "REC: GRID, HOLD A STEP", 1);
-        o_ts(22, 59, "NOTE MICRO RATCH GATE", 1);
-    }
+    else
+        o_viz(); /* under it: what the four values do (a picture), or the sound itself */
     (void)vp, (void)vr, (void)t;
     o_ink = K_FG;
 }

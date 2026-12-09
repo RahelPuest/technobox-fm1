@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.9.0, 2026-12-08.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.9.1, 2026-12-09.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -150,6 +150,12 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | EDIT-Ebene mit zweiter Seite (OCT+/−), Rumble-Machine-Wahl auf der Rumble-Spur | gebaut, auto | app.c | H |
 | Hörprüfung der neuen Machines | **offen** | – | gemessen (Pegel, Tonhöhe, Stabilität), nicht abgehört |
 | CLEAR / INIT (ARP + REC, PRESET wählt): CLEAR PATTERN/TRACK/LOCKS, INIT SOUND/PATTERN/ALL; Undo, INIT ALL über den Slot zurück | gebaut, auto | tb_engine.c (C_TRK_CLEAR, C_TRK_INIT, C_PAT_INIT), app.c, web/ | T `test_clear_init`, H |
+
+## 0.9.1 (2026-12-09)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Bild unter der Seite: Notenrolle, Hüllkurve der Spur/des Rumble/des Masters (mittlerer Pegel über einen Takt), Filterkurve, LFO-Welle, Duck-Kurve, Echos | gebaut, auto | app.c o_viz, tb_engine.c scope_pk | H (Screenshots), G (Klang unverändert), P |
 
 ## 0.9.0 (2026-12-08)
 
