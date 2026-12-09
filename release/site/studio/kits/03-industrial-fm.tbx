@@ -1,6 +1,6 @@
 TECHNOBOX-PROJECT 1
 # INDUSTRIAL FM - Industrial Hammer, Rumble ueber Delay>Reverb mit Bitcrush im Feedback, Burst, Wire, Texture,
-# FM-Bass und ein Metal-FM-Hook.
+# FM-Bass und ein Metal-FM-Hook (hinter einem Hochpass bei 180 Hz: unten bleibt der Bass).
 g tempo 138
 g master 0.75
 g ms_finish CLUB
@@ -47,7 +47,7 @@ st 3 11 t r=2
 trk 4 ride 16 0
 tp 4 level 0.3
 tp 4 pan -0.4
-tp 4 m6 0.45
+tp 4 crush 0.25
 st 4 2 t
 st 4 6 t a
 st 4 10 t
@@ -61,15 +61,15 @@ st 5 10 t
 st 5 14 t
 trk 6 fmbass 16 0
 tp 6 level 0.573
-tp 6 m2 4
+tp 6 m1 0.632
 st 6 2 t n=38
 st 6 6 t n=38 a
 st 6 13 t n=41
 trk 7 fmhook 16 0
 tp 7 level 0.552
 tp 7 send 0.4
-tp 7 m1 3.41
-tp 7 m2 0.02
+tp 7 ftype 3
+tp 7 flt 0.317
 st 7 7 t n=60 a
 st 7 15 t n=67
 end

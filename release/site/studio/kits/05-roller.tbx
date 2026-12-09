@@ -1,6 +1,6 @@
 TECHNOBOX-PROJECT 1
 # ROLLER - der Rumble in drei Baendern (REV+MB: tief 1/8, Mitte 1/16T, hoch 1/16), Pre-Delay 1/32,
-# MODAL (Holz) in 12 gegen 16, COWBELL in 10 gegen 16, geschlossene Hats, ein kurzer Pulsbass.
+# MODAL (Holz) in 12 gegen 16, COWBELL in 10 gegen 16, geschlossene Hats, ein kurzer Pulsbass, sein Filter oeffnet bei jedem Schlag (F-ENV, 1.0).
 # Szene 1: dunkler und trockener (GLO halten + weiss 9 ruft sie ab, MORPH TO SCENE 1 gleitet hin).
 g tempo 134
 g master 0.68
@@ -44,9 +44,9 @@ trk 2 modal 12 0
 tp 2 level 0.7
 tp 2 pan -0.3
 tp 2 send 0.25
-tp 2 m0 392
-tp 2 m1 0.15
-tp 2 m2 500
+tp 2 m4 392
+tp 2 m0 0.15
+tp 2 m5 500
 st 2 0 t a
 st 2 3 t
 st 2 7 t
@@ -55,18 +55,21 @@ trk 3 cowbell 10 0
 tp 3 level 0.35
 tp 3 pan 0.35
 tp 3 send 0.3
-tp 3 m2 160
+tp 3 m5 160
 st 3 2 t
 st 3 7 t a
 trk 5 hats 16 0
 tp 5 level 0.14
-tp 5 m2 28
+tp 5 m5 28
 st 5 2 t
 st 5 6 t
 st 5 10 t
 st 5 14 t
 trk 6 pulse 16 0
 tp 6 level 0.45
+tp 6 res 0.45
+tp 6 m7 0.5
+tp 6 fe_dec 160
 st 6 3 t n=36
 st 6 11 t n=36 a
 st 6 14 t n=39

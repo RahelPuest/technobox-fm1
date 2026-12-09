@@ -257,7 +257,7 @@ function trackChoice(parent, t, id, label) {
   parent.appendChild(l);
   l.draw = () => {
     const d = tr(t);
-    if (id === K.TP_LFO_DEST && d && d.machine) /* P1..P8 by the machine's names */
+    if ((id === K.TP_LFO_DEST || id === K.TP_ENV_DEST) && d && d.machine) /* P1..P8 by the machine's names */
       [...s.options].forEach((o, i) => { if (i >= 3 && i <= 10) o.textContent = machines[d.machine].labels[i - 3]; });
     s.value = String(Math.round(d ? d.p[id] : P[id].def));
   };
@@ -328,7 +328,7 @@ function buildMachine() {
   sel.innerHTML = '';
   if (t !== K.TRK_RUMBLE) {
     // the kick takes kick machines; tracks 3..8 every percussion, bass and synth machine (or none)
-    const ok = (m) => (t === K.TRK_KICK ? m.kind === K.MK_KICK : m.kind !== K.MK_KICK);
+    const ok = (m) => (t === K.TRK_KICK ? m.kind === K.MK_KICK : m.kind !== K.MK_KICK && (m.id === 0 || m.kind !== 0)); // (ACID: merged into the 303)
     const groups = t === K.TRK_KICK ? [['Kick', [K.MK_KICK]]] : [['—', [0]], ['Percussion', [K.MK_PERC]], ['Bass', [K.MK_BASS]], ['Synth', [K.MK_SYNTH]]];
     for (const [gname, kinds] of groups) {
       const og = document.createElement('optgroup');
@@ -339,16 +339,24 @@ function buildMachine() {
     $('machineRow').hidden = false;
     const m = d ? d.machine : 0;
     $('machTitle').textContent = `${t === 0 ? 'KICK' : 'SPUR ' + (t + 1)} · ${m ? machines[m].label : 'keine Machine'}`;
-    if (m) for (let i = 0; i < 8; i++) if (machines[m].labels[i] !== '-') drawers.push(trackKnob(k, t, K.TP_M0 + i, machines[m].labels[i]));
+    // the kick: its eight; tracks 3..8: the four sounds, then PLAY (TUNE, DECAY, GLIDE), the filter envelope's AMOUNT below
+    const nm = t === K.TRK_KICK ? 8 : 7;
+    if (m) for (let i = 0; i < nm; i++) if (machines[m].labels[i] !== '-') drawers.push(trackKnob(k, t, K.TP_M0 + i, machines[m].labels[i]));
+    drawers.push(trackKnob(k, t, K.TP_ACC, 'ACCENT'));
+    // the track filter: CUTOFF, RESO, TYPE (LP24, LP12, BP, HP), DRIVE; its envelope (each hit), AMOUNT the machine's
+    drawers.push(trackKnob(k, t, K.TP_FLT, 'CUTOFF'));
+    drawers.push(trackKnob(k, t, K.TP_RES, 'RESO'));
+    drawers.push(trackChoice(k, t, K.TP_FTYPE, 'TYPE'));
+    drawers.push(trackKnob(k, t, K.TP_DRV, 'DRIVE'));
+    if (t >= 2 && m) {
+      drawers.push(trackKnob(k, t, K.TP_FE_ATK, 'F-ENV ATTACK'));
+      drawers.push(trackKnob(k, t, K.TP_FE_DEC, 'F-ENV DECAY'));
+      drawers.push(trackKnob(k, t, K.TP_M0 + 7, m === K.M_TB303 ? 'ENV MOD' : 'F-ENV AMOUNT'));
+    }
     drawers.push(trackKnob(k, t, K.TP_LEVEL, 'LEVEL'));
     drawers.push(trackKnob(k, t, K.TP_PAN, 'PAN'));
     drawers.push(trackKnob(k, t, K.TP_SEND, t === 0 ? 'RUMBLE SEND' : 'FX SEND'));
-    // the track's own effects: DJ filter (left low-pass, right high-pass), resonance, drive, crush
-    drawers.push(trackKnob(k, t, K.TP_FLT, 'FILTER'));
-    drawers.push(trackKnob(k, t, K.TP_RES, 'RESO'));
-    drawers.push(trackKnob(k, t, K.TP_DRV, 'DRIVE'));
     drawers.push(trackKnob(k, t, K.TP_CRUSH, 'CRUSH'));
-    drawers.push(trackKnob(k, t, K.TP_ACC, 'ACCENT'));
     if (t >= 2) { // the track's duck: against the kick or a fixed beat
       drawers.push(trackKnob(k, t, K.TP_DUCK, 'DUCK'));
       drawers.push(trackChoice(k, t, K.TP_DK_SRC, 'DUCK GEGEN'));
