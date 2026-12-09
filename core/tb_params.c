@@ -34,7 +34,13 @@ static const char *const CH_LRATE[] = {"1/16", "1/8", "1/4T", "1/4", "1/4D", "1/
 static const char *const CH_LSHAPE[] = {"SINE", "TRI", "SAW DN", "SAW UP", "SQUARE", "RANDOM"};
 static const char *const CH_DKSRC[] = {"KICK", "1/16", "1/8", "1/4", "1/2"};
 static const char *const CH_FINISH[] = {"OFF", "SOFT", "CLUB", "HOT"};
-static const char *const CH_LDEST[] = {"LEVEL", "PAN", "SEND", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "FLTR", "RESO", "DRIVE", "CRUSH"};
+static const char *const CH_LDEST[] = {"LEVEL", "PAN", "SEND", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "FLTR", "RESO", "DRIVE", "CRUSH",
+                                       "DUCK", "ACCENT", "R TONE", "R DECAY", "R LEVEL", "SH DEPTH", "DLY FB", "DLY LVL", "M FLTR"};
+int tb_mod_global(int k)
+{
+    static const int16_t G[TB_MOD_NG] = {R_LP, R_DECAY, R_LEVEL, SH_DEPTH, FX_FB, FX_LEVEL, MS_FLT};
+    return k >= 0 && k < TB_MOD_NG ? G[k] : -1;
+}
 
 #define C(nm, lb, mn, mx, df, cv, lk, un) {nm, lb, mn, mx, df, PK_CONT, cv, lk, 0, 0, un}
 #define E(nm, lb, df, lk, ch) {nm, lb, 0.0f, (float)(sizeof ch / sizeof ch[0]) - 1.0f, df, PK_ENUM, PC_LIN, lk, (uint8_t)(sizeof ch / sizeof ch[0]), ch, ""}
@@ -65,6 +71,10 @@ static const tb_param_desc_t TRACK[TP_COUNT] = {
     E("lfo_dest", "LFO DEST", 11.0f, 0, CH_LDEST),
     E("dk_src", "SOURCE", 0.0f, 0, CH_DKSRC),
     C("dk_rel", "RETURN", 0.25f, 4.0f, 1.0f, PC_EXP, 1, "x"),
+    C("env_atk", "ATTACK", 0.0f, 2000.0f, 2.0f, PC_SQR, 1, "ms"),
+    C("env_dec", "DECAY", 10.0f, 8000.0f, 300.0f, PC_EXP, 1, "ms"),
+    C("env_depth", "DEPTH", -1.0f, 1.0f, 0.0f, PC_LIN, 1, ""),
+    E("env_dest", "DEST", 11.0f, 0, CH_LDEST),
 };
 
 static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
@@ -75,7 +85,7 @@ static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
     E("r_tap_post", "TAP AT", 0.0f, 0, CH_PREPOST),
     E("r_route", "ROUTE", 0.0f, 0, CH_ROUTE),
     C("r_predelay", "PREDLY", 0.0f, 200.0f, 12.0f, PC_LIN, 0, "ms"),
-    C("r_decay", "DECAY", 0.2f, 20.0f, 3.5f, PC_EXP, 1, "s"),
+    C("r_decay", "DECAY", 0.3f, 12.0f, 3.5f, PC_EXP, 1, "s"),
     C("r_size", "SIZE", 0.0f, 1.0f, 0.7f, PC_LIN, 0, ""),
     C("r_damp", "DAMP", 500.0f, 16000.0f, 3500.0f, PC_EXP, 0, "Hz"),
     C("r_dtime", "D TIME", 1.0f, 1000.0f, 340.0f, PC_EXP, 0, "ms"),
@@ -83,16 +93,16 @@ static const tb_param_desc_t GLOBAL[TB_NGLOBAL] = {
     C("r_fb", "FEEDBK", 0.0f, 0.98f, 0.45f, PC_LIN, 0, ""),
     C("r_fblp", "FB LP", 200.0f, 16000.0f, 2400.0f, PC_EXP, 0, "Hz"),
     E("r_in_type", "IN DRV", 1.0f, 0, CH_INDRV),
-    C("r_in_drive", "PRE DRV", 0.0f, 36.0f, 6.0f, PC_LIN, 1, "dB"),
+    C("r_in_drive", "PRE DRV", 0.0f, 24.0f, 6.0f, PC_LIN, 1, "dB"),
     C("r_in_trim", "IN TRIM", -24.0f, 6.0f, -3.0f, PC_LIN, 0, "dB"),
     E("r_fb_type", "FB DRV", 0.0f, 0, CH_FBDRV),
-    C("r_fb_drive", "FB AMT", 0.0f, 36.0f, 6.0f, PC_LIN, 0, "dB"),
+    C("r_fb_drive", "FB AMT", 0.0f, 24.0f, 6.0f, PC_LIN, 0, "dB"),
     C("r_fb_trim", "FB TRIM", -24.0f, 0.0f, -3.0f, PC_LIN, 0, "dB"),
     E("r_ret_type", "RET DRV", 1.0f, 0, CH_RETDRV),
-    C("r_ret_drive", "GRIT", 0.0f, 36.0f, 9.0f, PC_LIN, 1, "dB"),
+    C("r_ret_drive", "GRIT", 0.0f, 24.0f, 9.0f, PC_LIN, 1, "dB"),
     C("r_ret_trim", "RET TRM", -24.0f, 6.0f, -2.0f, PC_LIN, 0, "dB"),
-    C("r_hp", "HP", 20.0f, 1000.0f, 40.0f, PC_EXP, 1, "Hz"),
-    C("r_lp", "TONE", 80.0f, 6000.0f, 900.0f, PC_EXP, 1, "Hz"),
+    C("r_hp", "HP", 20.0f, 300.0f, 40.0f, PC_EXP, 1, "Hz"),
+    C("r_lp", "TONE", 60.0f, 2500.0f, 900.0f, PC_EXP, 1, "Hz"),
     C("r_postlp", "POST LP", 200.0f, 20000.0f, 20000.0f, PC_EXP, 0, "Hz"),
     C("r_level", "LEVEL", 0.0f, 1.5f, 0.8f, PC_SQR, 0, ""),
     B("r_mute", "RET MUTE", 0.0f, 0),

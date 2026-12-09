@@ -32,6 +32,7 @@
  *   SEL      + PLAY panic, + LFO shape A/B, + SELECT tempo (tenths), + K fine; alone: the next page
  * A stop or the end of the PERFORM layer lets every held punch-in go. */
 #define TB_SR_MAX 44118 /* as dsp_o2.c: one layout of the engine in both units */
+#define TB_NLOG 16      /* as dsp_o2.c: no log on the FM-1 (log_on 0): 6 KB of the pool back */
 #include "../../core/tb_engine.h"
 #include "help.h"
 
@@ -180,7 +181,7 @@ static const int16_t PAGE[PG_N][ROWS][4] = {
     {{TP_LEVEL, TP_PAN, TP_SEND, TP_FLT}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{Q_LEN, Q_RESET, Q_SWITCH, Q_SPEED}, {Q_EUCLID, Q_EROT, Q_MUTATE, NONE}, {Q_AGEN, Q_ASCALE, Q_ADENS, Q_AKEYS}}, /* (SWING: GLOBAL, ARP held) */
     {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {NONE, NONE, NONE, NONE}}, /* (the kick: LAYER) */
-    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_ACC, NONE}, {NONE, NONE, NONE, NONE}},
+    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_ACC, NONE}, {TP_ENV_ATK, TP_ENV_DEC, TP_ENV_DEPTH, TP_ENV_DEST}},
     {{TP_LFO_RATE, TP_LFO_SHAPE, TP_LFO_DEPTH, TP_LFO_DEST}, {TP_DUCK, TP_DK_SRC, TP_DK_REL, NONE}, {NONE, NONE, NONE, NONE}},
     {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
     {{R_ROUTE, R_DSYNC, R_FB, R_WIDTH}, {R_HP, R_RES, R_GHOST, R_IN_DRIVE}, {R_HALL, R_PSYNC, R_PREDELAY, R_DAMP}},
@@ -200,7 +201,7 @@ static const int16_t LANE[ROWS][4] = {{R_GHOST, SH_DEPTH, SH_SHIFT, SH_AB}, {R_D
 static const int16_t KICK_LYR[4] = {K_LAYER, K_LYR_LVL, K_LYR_TUNE, NONE};
 /* each page's name on its tab (the PG_* by its rows) */
 static const char *const VIEW_NAME[PG_N][ROWS] = {
-    {"MIX", "", ""}, {"TRACK", "EUCLID", "303"}, {"SOUND 1", "SOUND 2", "LAYER"}, {"FILTER", "AMP", ""}, {"LFO", "DUCK", ""},
+    {"MIX", "", ""}, {"TRACK", "EUCLID", "303"}, {"SOUND 1", "SOUND 2", "LAYER"}, {"FILTER", "AMP", "MOD ENV"}, {"LFO", "DUCK", ""},
     {"RUMBLE", "BODY", ""}, {"ROUTE", "TONE", "HALL"}, {"MACHINE", "OWN", ""}, {"SHAPER", "DEPTH", "SPLIT"},
     {"DELAY", "DLY OUT", ""}, {"MASTER", "M DRIVE", "FINISH"}, {"TARGETS", "QUANT", "BRAKE"}, {"ACCENT", "ACC 3", ""},
     {"QUANT", "MORPH", "SONG"}, {"GROOVE", "TEMPO", "CLOCK"}};
@@ -798,6 +799,17 @@ static float param_value(int id, int *locked)
     }
     return tb_param_get(&eng, ui.trk, id);
 }
+/* an LFO's or ENV's target by its name: P1..P8 the machine's own label */
+static void mod_dest_text(int dst, char *t)
+{
+    const tb_param_desc_t *d = tb_param_desc(TP_LFO_DEST);
+    dst = dst < 0 ? 0 : (dst >= d->nchoices ? d->nchoices - 1 : dst);
+    t[0] = 0;
+    if (dst >= TP_M0 && dst <= TP_M7 && cur_machine() != M_NONE && tb_machine_desc(cur_machine())->p[dst - TP_M0].label[0] != '-')
+        text_cat(t, tb_machine_desc(cur_machine())->p[dst - TP_M0].label);
+    else
+        text_cat(t, d->choices[dst]);
+}
 /* label, text and 0..1 position of any page id */
 static float id_show(int id, char *t, int *locked)
 {
@@ -807,7 +819,10 @@ static float id_show(int id, char *t, int *locked)
     if (id >= Q_LEN)
         return q_value(id, t);
     v = param_value(id, locked);
-    tb_param_text(id, v, t, m);
+    if (id == TP_LFO_DEST || id == TP_ENV_DEST)
+        mod_dest_text((int)(v + 0.5f), t);
+    else
+        tb_param_text(id, v, t, m);
     k = tb_tparam_to_knob(m, id, v);
     return k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
 }
@@ -870,8 +885,9 @@ static void turn_param(int id, int32_t det, int fine)
         nv = tb_tparam_clamp(m, id, (float)tb_floori(v + 0.5f) + (float)(det > 0 ? 1 : -1));
     } else if (id == G_TEMPO) { /* whole BPM a detent, a tenth with SEL; no acceleration (no jumps on the floor) */
         nv = tb_param_clamp(id, fine ? v + (float)det * 0.1f : (float)tb_floori(v + 0.5f) + (float)det);
-    } else if (d->kind != PK_CONT && id >= TB_G0) {
-        nv = tb_param_clamp(id, v + (float)(det > 0 ? 1 : -1));
+    } else if (d->kind != PK_CONT && (id >= TB_G0 || id < TP_M0 || id > TP_M7)) { /* a choice: the next one a detent */
+        nv = id >= TB_G0 ? tb_param_clamp(id, v + (float)(det > 0 ? 1 : -1))
+                         : tb_tparam_clamp(m, id, (float)tb_floori(v + 0.5f) + (float)(det > 0 ? 1 : -1));
     } else {
         k = tb_tparam_to_knob(m, id, v) + (float)(det * acc) * (fine ? 0.002f : 0.01f);
         nv = tb_tparam_from_knob(m, id, k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k));
@@ -888,7 +904,10 @@ static void turn_param(int id, int32_t det, int fine)
     } else {
         tb_set_param(&eng, id >= TB_G0 ? -1 : ptrk(id), id, nv);
     }
-    tb_param_text(id, nv, t, m);
+    if (id == TP_LFO_DEST || id == TP_ENV_DEST)
+        mod_dest_text((int)(nv + 0.5f), t);
+    else
+        tb_param_text(id, nv, t, m);
     app_pop(param_name(id), t);
     text_n(ui.pop_short, param_label(id), 11);
     ui.pop_lock = (uint8_t)(lockable || motion);
@@ -2295,8 +2314,9 @@ static void input(void)
             t[6] = 0;
             text_cat(t, v == slot_now ? " (THIS)" : (slot_used(v) ? "" : " (EMPTY)"));
             browse_arm(BR_SLOT, v, t);
-        } else if (ui.trk == TRK_RUMBLE) {
-            app_say("RUMBLE LANE", "NO MACHINE");
+        } else if (ui.trk == TRK_RUMBLE) { /* the RUMBLE lane: the Rumble presets, each with its machine */
+            int v = ui.browse == BR_RUMBLE ? (ui.browse_v + TB_RPRESETS + dir) % TB_RPRESETS : ui.rpreset;
+            browse_arm(BR_RUMBLE, v, tb_rumble_preset_name(v));
         } else { /* a machine chosen, not yet loaded: one stray detent never replaces a sound */
             int v = next_machine(ui.browse == BR_MACH ? ui.browse_v : cur_machine(), (int)e, sel);
             browse_arm(BR_MACH, v, tb_machine_desc(v)->label);
@@ -2729,7 +2749,6 @@ static void vz_filter(int t)
 static void vz_lfo(int t)
 {
     static const float ST[11] = {1.0f, 2.0f, 8.0f / 3.0f, 4.0f, 6.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f, 256.0f}; /* (as the engine's) */
-    static const char *const LD[] = {"LEVEL", "PAN", "SEND", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "FLTR", "RESO", "DRIVE", "CRUSH"};
     float d = tb_param_get(&eng, t, TP_LFO_DEPTH), y[VZ_N], st, span, pos;
     int r = (int)(tb_param_get(&eng, t, TP_LFO_RATE) + 0.5f), sh = (int)(tb_param_get(&eng, t, TP_LFO_SHAPE) + 0.5f), c;
     int dst = (int)(tb_param_get(&eng, t, TP_LFO_DEST) + 0.5f);
@@ -2755,7 +2774,7 @@ static void vz_lfo(int t)
         }
         y[c] = 0.5f + 0.48f * v * d;
     }
-    text_cat(lb, LD[dst < 0 ? 0 : (dst > 14 ? 14 : dst)]);
+    mod_dest_text(dst, lb + 6);
     vz_box(lb);
     o_ink = K_DIM;
     for (c = 0; c < VZ_N; c += 2)
@@ -2766,6 +2785,29 @@ static void vz_lfo(int t)
         pos = eng.lfo_pos - span * (float)tb_floori(eng.lfo_pos / span);
         o_ink = K_CY;
         vz_vline(vz_col(pos * 16.0f / span), 0, VZ_H - 1);
+    }
+}
+/* the track's ENV: its rise and fall over its own time (ATTACK + DECAY), the depth as its height, where it is now */
+static void vz_env(int t)
+{
+    float a = tb_param_get(&eng, t, TP_ENV_ATK), dc = tb_param_get(&eng, t, TP_ENV_DEC), d = tb_param_get(&eng, t, TP_ENV_DEPTH);
+    float span = (a + dc) * 1.1f, y[VZ_N], mid = d < 0.0f ? 1.0f : 0.0f;
+    int c, dst = (int)(tb_param_get(&eng, t, TP_ENV_DEST) + 0.5f);
+    char lb[24] = "ENV > ";
+    for (c = 0; c < VZ_N; c++) {
+        float ms = (float)c * span / (float)VZ_N, v = ms < a ? ms / a : tb_expf(-4.6f * (ms - a) / tb_maxf(dc, 1.0f));
+        y[c] = mid + (d < 0.0f ? -1.0f : 1.0f) * v * (0.08f + 0.9f * (d < 0.0f ? -d : d));
+    }
+    mod_dest_text(dst, lb + 6);
+    vz_box(lb);
+    o_ink = K_ACC;
+    vz_curve(y);
+    if (eng.rt[t].env_on && eng.env_raw[t] > 0.0f) { /* where it is: from its start */
+        float ms = (float)(int32_t)(eng.now - eng.rt[t].env_t0) * 1000.0f * eng.inv_sr;
+        if (ms >= 0.0f && ms < span) {
+            o_ink = K_CY;
+            vz_vline((int)(ms * (float)VZ_N / span), 0, VZ_H - 1);
+        }
     }
 }
 /* the track's duck over a bar: the level it lets through, the hits that duck it */
@@ -2886,6 +2928,8 @@ static void o_viz(void)
             vz_scope(TRK_RUMBLE, "RUMBLE OUT");
         else if (ui.row == 0)
             vz_filter(t);
+        else if (ui.row == 2)
+            vz_env(t);
         else
             vz_scope(t, "OUT, LAST BAR");
         break;

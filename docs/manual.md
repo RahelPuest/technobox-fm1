@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.9.1)
+# TECHNOBOX – Bedienungsanleitung (0.9.2)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -70,6 +70,36 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   k-ter von n Durchläufen). Spurlänge 1–64, Reset nach N Takten (0 = frei laufend; so läuft 15 gegen 16).
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
+
+## Neu in 0.9.2 (2026-12-09): MOD ENV, mehr LFO-Ziele, Rumble-Presets mit Machine, engere Regelwege
+
+- **MOD ENV** (ENV, Reiter MOD ENV; jede Spur außer der Rumble-Spur): eine Hüllkurve, die jeder Schlag der Spur
+  startet – **ATTACK** (0–2000 ms), **DECAY** (10–8000 ms, bis etwa 1 %), **DEPTH** (±, negativ zieht nach unten),
+  **DEST** (das Ziel, dieselbe Liste wie beim LFO). Sie steigt von dort, wo sie gerade ist (kein Knacks bei schnellen
+  Noten); mit ATTACK 0 wirkt sie schon auf den Schlag selbst (Filter-Pluck, Pitch-Knick, Pan-Wurf). Das Bild zeigt
+  ihre Form und, cyan, wo sie gerade steht.
+- **Mehr Ziele für LFO und MOD ENV:** neben LEVEL, PAN, SEND, P1–P8, FLTR, RESO, DRIVE, CRUSH jetzt auch **DUCK**,
+  **ACCENT** und die Ziele des Songs: **R TONE**, **R DECAY**, **R LEVEL** (der Rumble), **SH DEPTH** (der Shaper),
+  **DLY FB**, **DLY LVL** (das FX-Delay) und **M FLTR** (der Master-Filter). So moduliert etwa der LFO einer Hat-Spur
+  den Rumble-Ton im Takt, oder die MOD ENV der Clap öffnet bei jedem Schlag den Master-Filter. Die Song-Ziele bewegen
+  sich entlang des Reglers (TONE und DECAY in Oktaven); mehrere Spuren auf demselben Ziel addieren sich.
+- **P1–P8 mit Namen:** Das Ziel zeigt den Namen des Machine-Reglers (bei der 303 etwa CUTOFF, ENV MOD, ACCENT).
+- **Behoben:** Auswahl-Regler einer Spur (LFO RATE, WAVE, DEST, Duck-SOURCE) schalten jetzt mit jeder Rastung eine
+  Auswahl weiter; vorher blieben sie stehen.
+
+- **PRESET auf der RUMBLE-Spur** wählt jetzt ein Rumble-Preset (vorher: „NO MACHINE“); **OCT+ lädt** es, OCT−
+  behält das alte, SEL + HOME nimmt das Laden zurück. Auf den FX-Seiten RUMBLE, SPACE, MACHINE wie bisher.
+- **Jedes Preset bringt seine Machine mit.** Zu den sechs HALL-Presets (DARK HALL, WAREHOUSE, DUB, GRIND, BANDS,
+  TIGHT) kommen je zwei für die anderen Machines:
+  **ROLL DEEP** / **ROLL BITE** (ROLLER: rund mit Sub / heller, resonanter, kürzer),
+  **RESO DRONE** / **RESO CHORD** (RESONATOR: dunkler Grundton / Grundton, Quinte, Oktave verstimmt),
+  **TAPE DUB** / **TAPE WORN** (DUB TAPE: punktierte Echos / langsame, verschliffene Viertel),
+  **SMEAR** / **SMEAR REV** (SMEAR: Körnerwolke / lange Körner rückwärts, eine Oktave tiefer).
+  So springt man mit PRESET + OCT+ von einem guten Punkt zum nächsten und dreht von dort.
+- **Engere Regelwege, mehr Sweetspots:** DECAY 0,3–12 s (vorher bis 20), TONE 60–2500 Hz (vorher bis 6000),
+  HP 20–300 Hz (vorher bis 1000), PRE DRV, GRIT und FB AMT bis 24 dB (vorher 36). Der Regelweg liegt damit dort,
+  wo der Rumble klingt; die Kits bleiben unverändert. Ältere Projekte mit Werten außerhalb werden beim Laden auf
+  die Grenze gesetzt.
 
 ## Neu in 0.9.1 (2026-12-09): Bilder unter der Seite
 
@@ -351,7 +381,7 @@ abgehört** – bitte vor einem Release anhören.
 - **Rumble-Presets.** Auf den Seiten RUMBLE und SPACE wählt **PRESET** einen Charakter, **OCT+ lädt** ihn, OCT−
   behält den alten (SEL + HOME nimmt das Laden zurück): **DARK HALL** (langer dunkler Hall, TONE 180 Hz),
   **WAREHOUSE** (kürzerer Raum, mehr Grit, offener), **DUB** (Hall und punktierte Echos nebeneinander),
-  **GRIND** (dichte Platte, gefaltet und hart geclippt, dann tief zu), **ROLLER** (Hall mit Echos in drei Bändern),
+  **GRIND** (dichte Platte, gefaltet und hart geclippt, dann tief zu), **BANDS** (Hall mit Echos in drei Bändern; bis 0.9.1 hieß es ROLLER),
   **TIGHT** (kleiner Raum, kurz und pumpend). Ein Preset setzt Route, Hall, Ton, Drives, Breite und Ducking;
   Pegel, Send, Tap und Mutes bleiben.
 - **ROUTE REV+MB (Mehrband-Rumble, nach Bonedo):** Der Hall plus seine Echos in drei Bändern mit eigener Zeit:

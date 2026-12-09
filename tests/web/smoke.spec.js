@@ -186,7 +186,7 @@ test('0.4: Rumble presets, scenes store and recall, undo', async ({ page }, info
   const tone = page.locator('#rumbleMain [role=slider][aria-label="TONE"]');
   const scenes = page.locator('#scenes button.scene');
   await expect(scenes).toHaveCount(4);
-  await expect(page.locator('#rpreset option')).toHaveCount(6);
+  await expect(page.locator('#rpreset option')).toHaveCount(14);
   await page.locator('#rpreset').selectOption({ label: 'DARK HALL' });
   await page.locator('#rpresetApply').click();
   await expect(tone).toHaveAttribute('aria-valuetext', /^180/);

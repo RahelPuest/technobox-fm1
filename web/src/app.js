@@ -359,6 +359,11 @@ function buildMachine() {
     drawers.push(trackChoice(k, t, K.TP_LFO_SHAPE, 'LFO WAVE'));
     drawers.push(trackKnob(k, t, K.TP_LFO_DEPTH, 'LFO DEPTH'));
     drawers.push(trackChoice(k, t, K.TP_LFO_DEST, 'LFO ZIEL'));
+    // the modulation envelope: each hit starts it, its targets as the LFO's
+    drawers.push(trackKnob(k, t, K.TP_ENV_ATK, 'ENV ATTACK'));
+    drawers.push(trackKnob(k, t, K.TP_ENV_DEC, 'ENV DECAY'));
+    drawers.push(trackKnob(k, t, K.TP_ENV_DEPTH, 'ENV DEPTH'));
+    drawers.push(trackChoice(k, t, K.TP_ENV_DEST, 'ENV ZIEL'));
   } else {
     $('machineRow').hidden = true;
     $('machTitle').textContent = 'RUMBLE-SPUR';

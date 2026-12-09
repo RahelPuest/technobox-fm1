@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.9.1"
+#define TB_VERSION_STR "0.9.2"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -31,7 +31,9 @@
 #define TB_SNAP_LOCKS 384 /* the locks a snapshot or the undo keeps of its pattern */
 #define TB_NEVT 192
 #define TB_NCMD 256
+#ifndef TB_NLOG /* (the FM-1 keeps no log: app.c sets log_on 0; its build defines a small one) */
 #define TB_NLOG 512
+#endif
 #define TB_FX_MAX (TB_SR_MAX * 2 / 5 + 64)  /* the FX delay: 400 ms (int16); longer synced times are halved */
 #define TB_REP_MAX (TB_SR_MAX / 4 + 64)     /* REPEAT: 250 ms (int16); a longer division is halved */
 #define TB_LIM_MAX (TB_SR_MAX / 1000 + 8)    /* the limiter's look-ahead: 1 ms */
@@ -161,7 +163,7 @@ enum {
     C_PAT_CLEAR,           /* b: pattern (TB_PAT_NOW: the playing one): its steps and locks cleared (sounds, lengths kept) */
     C_SCENE_STORE,         /* b: scene 0..3: the sound as it is now */
     C_SCENE_RECALL,        /* b: scene 0..3, quantized by SN_Q; the waiting one again: taken back */
-    C_RUMBLE_PRESET,       /* b: preset: the Rumble's character set (TB_RPRESETS) */
+    C_RUMBLE_PRESET,       /* b: preset: the Rumble's character set (TB_RPRESETS), its machine with it */
     C_REDO,                /* forward again after an undo */
     C_TRK_SHIFT,           /* a: track, b: TS_*: its steps (and locks) rotated or reversed over its length (C_UNDO_MARK
                             * first to undo it: once for a gesture of many) */
@@ -216,6 +218,9 @@ typedef struct {
     uint8_t cond_last;       /* the last conditional step's outcome (for CND_PRE / CND_NPRE) */
     uint32_t trig_g;         /* the last trig's global step, step and ratchet: only its own gate end closes it */
     uint8_t trig_st, trig_rat;
+    uint32_t env_t0;         /* the ENV: its last start (samples), the value it rose from, running */
+    float env_from;
+    uint8_t env_on;
 } tb_trkrt_t;
 
 typedef struct {
@@ -238,6 +243,9 @@ typedef struct {
     float lfo_pos;           /* the track LFOs' clock in steps (wraps at 1536: every rate's cycle fits); from the start's
                               * step when playing, running on when stopped */
     float lfo_v[TB_NTRK];    /* each track's LFO now, times its depth (per block; 0: off) */
+    float env_v[TB_NTRK];    /* each track's ENV now, times its depth (per block, and at a hit; 0: off) */
+    float env_raw[TB_NTRK];  /* the ENV itself 0..1 */
+    float gmod[TB_MOD_NG];   /* the LFOs' and ENVs' sum on each of the song's targets (tb_mod_global), of its range */
     uint32_t cur_step;       /* the global step whose boundary passed last */
     tb_trkrt_t rt[TB_NTRK];
     /* events, sorted by time */
@@ -389,5 +397,5 @@ uint32_t tb_project_write(const tb_project_t *p, char *buf, uint32_t cap);
 /* the globals a scene (and MORPH) leaves alone: the tempo, the master, the live settings, the toggles */
 int tb_scene_skip(int id);
 /* the Rumble presets (C_RUMBLE_PRESET): starting points, each a sweet spot; what they leave out stays */
-#define TB_RPRESETS 6
+#define TB_RPRESETS 14 /* 0..5 the HALL's (as before 0.9.2), then two for each other Rumble machine */
 const char *tb_rumble_preset_name(int i);

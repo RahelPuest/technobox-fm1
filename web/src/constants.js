@@ -4,7 +4,7 @@ export const K = {
   TP_PAN: 1,
   TP_SEND: 2,
   TP_M0: 3,
-  TP_COUNT: 23,
+  TP_COUNT: 27,
   TB_G0: 64,
   G_END: 166,
   G_TEMPO: 64,
@@ -172,6 +172,10 @@ export const K = {
   TP_DK_SRC: 21,
   TP_DK_REL: 22,
   M_TB303: 38,
+  TP_ENV_ATK: 23,
+  TP_ENV_DEC: 24,
+  TP_ENV_DEPTH: 25,
+  TP_ENV_DEST: 26,
   SFLD_LOCKTRIG: 12,
   TF_SPEED: 14,
   TF_SPEED_SHIFT: 1,
@@ -183,7 +187,7 @@ export const K = {
   C_SCENE_RECALL: 35,
   C_RUMBLE_PRESET: 36,
   TB_NSCENE: 4,
-  TB_RPRESETS: 6,
+  TB_RPRESETS: 14,
   R_HALL: 142,
   R_PSYNC: 143,
   G_MORPH_TO: 144,
@@ -212,6 +216,6 @@ export const K = {
   M_HATS: 10,
   TF_RESET_ON_SWITCH: 1,
 };
-export const VERSION = '0.9.0';
+export const VERSION = '0.9.2';
 export const SHAPER_PRESETS = ['DUCK', 'SWELL', 'DOUBLE', 'GATE', 'GAPS', 'SLICE', 'FLAT'];
-export const RUMBLE_PRESETS = ['DARK HALL', 'WAREHOUSE', 'DUB', 'GRIND', 'ROLLER', 'TIGHT'];
+export const RUMBLE_PRESETS = ['DARK HALL', 'WAREHOUSE', 'DUB', 'GRIND', 'BANDS', 'TIGHT', 'ROLL DEEP', 'ROLL BITE', 'RESO DRONE', 'RESO CHORD', 'TAPE DUB', 'TAPE WORN', 'SMEAR', 'SMEAR REV'];

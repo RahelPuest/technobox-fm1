@@ -444,6 +444,12 @@ float tb_eff(const tb_engine_t *e, int t, int id)
             v = GB(e, id);
         if (mo > 0.0005f && !tb_scene_skip(id))
             v = morph_to(v, mg[id - TB_G0], tb_param_desc(id)->kind == PK_CONT, mo);
+        { /* a track's LFO or ENV on one of the song's targets */
+            int k;
+            for (k = 0; k < TB_MOD_NG; k++)
+                if (e->gmod[k] != 0.0f && tb_mod_global(k) == id) /* (along the knob: TONE and DECAY by octaves) */
+                    v = tb_param_from_knob(id, tb_clampf(tb_param_to_knob(id, v) + e->gmod[k], 0.0f, 1.0f));
+        }
         if (m > 0.0005f) { /* the transition macro thins the Rumble */
             if (id == R_HP)
                 v = tb_minf(1000.0f, v * (1.0f + 6.0f * m));
@@ -473,11 +479,15 @@ float tb_eff(const tb_engine_t *e, int t, int id)
                     lock_find(e->rt[t].lk_id, e->rt[t].lk_v, TP_ACC, &ad);
                     v += ad >= 1.0f ? GB(e, AC1_A + 2 * s) * (mx - mn) : GB(e, AC1_A + 2 * s) * (mx - mn) * ad; /* (ACCENT's depth) */
                 }
-        if (e->lfo_v[t] != 0.0f && id == tb_floori(tk->p[TP_LFO_DEST] + 0.5f)) { /* the track's LFO on its target */
+        if (id <= TB_MOD_TRK && ((e->lfo_v[t] != 0.0f && id == tb_floori(tk->p[TP_LFO_DEST] + 0.5f)) ||
+                                 (e->env_v[t] != 0.0f && id == tb_floori(tk->p[TP_ENV_DEST] + 0.5f)))) { /* the LFO, the ENV on their target */
             float mn, mx, df;
             uint8_t cv;
             tb_tparam_range(tk->machine, id, &mn, &mx, &df, &cv);
-            v += e->lfo_v[t] * (mx - mn);
+            if (id == tb_floori(tk->p[TP_LFO_DEST] + 0.5f))
+                v += e->lfo_v[t] * (mx - mn);
+            if (id == tb_floori(tk->p[TP_ENV_DEST] + 0.5f))
+                v += e->env_v[t] * (mx - mn);
         }
         if (id == TP_SEND) {
             if (t == TRK_KICK && e->fill && GB(e, FILL_SEND) > 0.001f)
@@ -1067,31 +1077,63 @@ static void scene_apply(tb_engine_t *e, int k)
 
 /* ---------------------------------------------------- Rumble presets --- */
 typedef struct { int16_t id; float v; } rp_val_t;
-static const struct { const char *name; rp_val_t v[20]; } RPRESET[TB_RPRESETS] = {
+static const struct { const char *name; rp_val_t v[24]; } RPRESET[TB_RPRESETS] = {
     /* a long dark hall, a deep TONE, a soft growl: the classic Berghain rumble */
-    {"DARK HALL", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_HALL}, {R_DECAY, 5.5f}, {R_SIZE, 0.85f}, {R_DAMP, 2500}, {R_PSYNC, 0},
+    {"DARK HALL", {{R_MACH, RM_HALL}, {R_ROUTE, RT_REVERB}, {R_HALL, HC_HALL}, {R_DECAY, 5.5f}, {R_SIZE, 0.85f}, {R_DAMP, 2500}, {R_PSYNC, 0},
                    {R_PREDELAY, 20}, {R_LP, 180}, {R_RES, 0.15f}, {R_HP, 32}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6},
                    {R_RET_TYPE, 2}, {R_RET_DRIVE, 14}, {R_WIDTH, 0.3f}, {SH_DEPTH, 0.9f}, {SH_LEN, 450}, {-1, 0}}},
     /* a shorter room, more grit, the mids open: concrete and noise */
-    {"WAREHOUSE", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_ROOM}, {R_DECAY, 2.4f}, {R_SIZE, 0.6f}, {R_DAMP, 4500}, {R_PSYNC, 0},
+    {"WAREHOUSE", {{R_MACH, RM_HALL}, {R_ROUTE, RT_REVERB}, {R_HALL, HC_ROOM}, {R_DECAY, 2.4f}, {R_SIZE, 0.6f}, {R_DAMP, 4500}, {R_PSYNC, 0},
                    {R_PREDELAY, 8}, {R_LP, 320}, {R_RES, 0.2f}, {R_HP, 40}, {R_IN_TYPE, 2}, {R_IN_DRIVE, 9},
                    {R_RET_TYPE, 1}, {R_RET_DRIVE, 18}, {R_WIDTH, 0.45f}, {SH_DEPTH, 0.85f}, {SH_LEN, 320}, {-1, 0}}},
     /* the hall and dotted echoes side by side, the repeats darkening: dub techno */
-    {"DUB", {{R_ROUTE, RT_PARALLEL}, {R_HALL, HC_HALL}, {R_DECAY, 3.0f}, {R_SIZE, 0.7f}, {R_DAMP, 3000}, {R_PSYNC, 0},
+    {"DUB", {{R_MACH, RM_HALL}, {R_ROUTE, RT_PARALLEL}, {R_HALL, HC_HALL}, {R_DECAY, 3.0f}, {R_SIZE, 0.7f}, {R_DAMP, 3000}, {R_PSYNC, 0},
              {R_PREDELAY, 12}, {R_DSYNC, 8}, {R_FB, 0.55f}, {R_FBLP, 1200}, {R_FB_TYPE, 1}, {R_FB_DRIVE, 6},
              {R_LP, 450}, {R_RES, 0.1f}, {R_HP, 45}, {R_RET_TYPE, 1}, {R_RET_DRIVE, 8}, {R_WIDTH, 0.5f}, {SH_DEPTH, 0.8f}, {-1, 0}}},
     /* a bright dense plate folded and hard-clipped, then shut down to a low growl */
-    {"GRIND", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_PLATE}, {R_DECAY, 2.8f}, {R_SIZE, 0.5f}, {R_DAMP, 5000}, {R_PSYNC, 0},
+    {"GRIND", {{R_MACH, RM_HALL}, {R_ROUTE, RT_REVERB}, {R_HALL, HC_PLATE}, {R_DECAY, 2.8f}, {R_SIZE, 0.5f}, {R_DAMP, 5000}, {R_PSYNC, 0},
                {R_PREDELAY, 4}, {R_LP, 250}, {R_RES, 0.35f}, {R_HP, 38}, {R_IN_TYPE, 3}, {R_IN_DRIVE, 12},
                {R_RET_TYPE, 3}, {R_RET_DRIVE, 26}, {R_WIDTH, 0.2f}, {SH_DEPTH, 0.9f}, {SH_LEN, 380}, {-1, 0}}},
     /* the hall rolling in three bands (1/8, 1/16T, 1/16): a tail with its own groove */
-    {"ROLLER", {{R_ROUTE, RT_MULTI}, {R_HALL, HC_HALL}, {R_DECAY, 3.5f}, {R_SIZE, 0.7f}, {R_DAMP, 3500}, {R_PSYNC, 3},
+    {"BANDS", {{R_MACH, RM_HALL}, {R_ROUTE, RT_MULTI}, {R_HALL, HC_HALL}, {R_DECAY, 3.5f}, {R_SIZE, 0.7f}, {R_DAMP, 3500}, {R_PSYNC, 3},
                 {R_DSYNC, 6}, {R_FB, 0.45f}, {R_FBLP, 2000}, {R_FB_TYPE, 0}, {R_LP, 220}, {R_RES, 0.2f}, {R_HP, 36},
                 {R_RET_TYPE, 2}, {R_RET_DRIVE, 12}, {R_WIDTH, 0.3f}, {SH_DEPTH, 0.9f}, {SH_LEN, 400}, {-1, 0}}},
     /* a small room, short and pumping: the rumble as a pulse under fast kicks */
-    {"TIGHT", {{R_ROUTE, RT_REVERB}, {R_HALL, HC_ROOM}, {R_DECAY, 1.3f}, {R_SIZE, 0.4f}, {R_DAMP, 4000}, {R_PSYNC, 0},
+    {"TIGHT", {{R_MACH, RM_HALL}, {R_ROUTE, RT_REVERB}, {R_HALL, HC_ROOM}, {R_DECAY, 1.3f}, {R_SIZE, 0.4f}, {R_DAMP, 4000}, {R_PSYNC, 0},
                {R_PREDELAY, 6}, {R_LP, 400}, {R_RES, 0.1f}, {R_HP, 42}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6},
                {R_RET_TYPE, 2}, {R_RET_DRIVE, 10}, {R_WIDTH, 0.25f}, {SH_DEPTH, 0.95f}, {SH_LEN, 250}, {-1, 0}}},
+    /* ROLLER: a bass tone on the kick's pitch, ducked by each hit: deep and round, the sub under it */
+    {"ROLL DEEP", {{R_MACH, RM_ROLLER}, {R_MA, 0.45f}, {R_MB, 0.5f}, {R_TUNE, 0}, {R_RO_WAVE, 0.25f}, {R_RO_SUB, 0.6f},
+                   {R_LP, 200}, {R_RES, 0.15f}, {R_HP, 30}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6}, {R_RET_TYPE, 1},
+                   {R_RET_DRIVE, 8}, {R_WIDTH, 0.2f}, {SH_DEPTH, 0.9f}, {SH_LEN, 400}, {-1, 0}}},
+    /* ROLLER: brighter, a resonant edge, shorter: a rolling bassline of its own */
+    {"ROLL BITE", {{R_MACH, RM_ROLLER}, {R_MA, 0.25f}, {R_MB, 0.35f}, {R_TUNE, 0}, {R_RO_WAVE, 0.75f}, {R_RO_SUB, 0.25f},
+                   {R_LP, 450}, {R_RES, 0.4f}, {R_HP, 38}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 8}, {R_RET_TYPE, 2},
+                   {R_RET_DRIVE, 12}, {R_WIDTH, 0.25f}, {SH_DEPTH, 0.85f}, {SH_LEN, 320}, {-1, 0}}},
+    /* RESONATOR: the kick rings in tuned combs: a dark drone on the root */
+    {"RESO DRONE", {{R_MACH, RM_RESON}, {R_MA, 0.6f}, {R_MB, 0.0f}, {R_TUNE, 0}, {R_RS_DETUNE, 0.2f}, {R_LP, 260},
+                    {R_RES, 0.1f}, {R_HP, 34}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6}, {R_RET_TYPE, 1}, {R_RET_DRIVE, 8},
+                    {R_WIDTH, 0.35f}, {SH_DEPTH, 0.85f}, {SH_LEN, 420}, {-1, 0}}},
+    /* RESONATOR: root, fifth and octave, a little apart: a chord that swells off each kick */
+    {"RESO CHORD", {{R_MACH, RM_RESON}, {R_MA, 0.5f}, {R_MB, 0.7f}, {R_TUNE, 0}, {R_RS_DETUNE, 0.45f}, {R_LP, 600},
+                    {R_RES, 0.1f}, {R_HP, 45}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 4}, {R_RET_TYPE, 1}, {R_RET_DRIVE, 6},
+                    {R_WIDTH, 0.5f}, {SH_DEPTH, 0.8f}, {SH_LEN, 380}, {-1, 0}}},
+    /* DUB TAPE: dotted echoes on a tape that wows a little, each repeat darker */
+    {"TAPE DUB", {{R_MACH, RM_TAPE}, {R_MA, 0.3f}, {R_MB, 0.45f}, {R_TP_FLUT, 0.4f}, {R_DSYNC, 8}, {R_FB, 0.55f},
+                  {R_LP, 380}, {R_RES, 0.1f}, {R_HP, 42}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6}, {R_RET_TYPE, 1},
+                  {R_RET_DRIVE, 8}, {R_WIDTH, 0.45f}, {SH_DEPTH, 0.8f}, {SH_LEN, 400}, {-1, 0}}},
+    /* DUB TAPE: a worn tape, slow quarter echoes that smear and sink */
+    {"TAPE WORN", {{R_MACH, RM_TAPE}, {R_MA, 0.6f}, {R_MB, 0.8f}, {R_TP_FLUT, 0.7f}, {R_DSYNC, 9}, {R_FB, 0.6f},
+                   {R_LP, 300}, {R_RES, 0.15f}, {R_HP, 40}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6}, {R_RET_TYPE, 2},
+                   {R_RET_DRIVE, 10}, {R_WIDTH, 0.4f}, {SH_DEPTH, 0.85f}, {SH_LEN, 420}, {-1, 0}}},
+    /* SMEAR: the tail cut into grains and spread: a cloud under the kick */
+    {"SMEAR", {{R_MACH, RM_SMEAR}, {R_MA, 0.5f}, {R_MB, 0.5f}, {R_TUNE, 0}, {R_SM_REV, 0.0f}, {R_LP, 400},
+               {R_RES, 0.1f}, {R_HP, 40}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6}, {R_RET_TYPE, 1}, {R_RET_DRIVE, 8},
+               {R_WIDTH, 0.45f}, {SH_DEPTH, 0.85f}, {SH_LEN, 400}, {-1, 0}}},
+    /* SMEAR: long grains backwards, an octave down: a sucking, dark swell */
+    {"SMEAR REV", {{R_MACH, RM_SMEAR}, {R_MA, 0.65f}, {R_MB, 0.65f}, {R_TUNE, -12}, {R_SM_REV, 0.7f}, {R_LP, 320},
+                   {R_RES, 0.1f}, {R_HP, 36}, {R_IN_TYPE, 1}, {R_IN_DRIVE, 6}, {R_RET_TYPE, 1}, {R_RET_DRIVE, 8},
+                   {R_WIDTH, 0.4f}, {SH_DEPTH, 0.9f}, {SH_LEN, 450}, {-1, 0}}},
 };
 const char *tb_rumble_preset_name(int i) { return (i >= 0 && i < TB_RPRESETS) ? RPRESET[i].name : ""; }
 static void rumble_preset(tb_engine_t *e, int k)
@@ -1099,7 +1141,7 @@ static void rumble_preset(tb_engine_t *e, int k)
     int i;
     if (k < 0 || k >= TB_RPRESETS)
         return;
-    for (i = 0; i < 20 && RPRESET[k].v[i].id >= 0; i++)
+    for (i = 0; i < 24 && RPRESET[k].v[i].id >= 0; i++)
         e->prj.g[RPRESET[k].v[i].id - TB_G0] = tb_param_clamp(RPRESET[k].v[i].id, RPRESET[k].v[i].v);
 }
 
@@ -2115,6 +2157,14 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
         }
         if (t != TRK_KICK && e->prj.mute[t])
             return; /* the kick's mute is the dry level only: muted, it still feeds the Rumble */
+        if (t != TRK_RUMBLE) { /* the ENV starts (from where it is: no jump); at once, for this hit's sound */
+            r->env_from = e->env_raw[t];
+            r->env_t0 = v->at;
+            r->env_on = 1;
+            if (tb_eff(e, t, TP_ENV_ATK) < 0.5f)
+                e->env_raw[t] = 1.0f;
+            e->env_v[t] = e->env_raw[t] * tb_eff(e, t, TP_ENV_DEPTH);
+        }
         if (v->rat == 0) {
             uint8_t ids[TB_NLOCK];
             float vs[TB_NLOCK];
@@ -2769,7 +2819,29 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
 static const float LFO_STEPS[11] = {1.0f, 2.0f, 8.0f / 3.0f, 4.0f, 6.0f, 8.0f, 16.0f, 32.0f, 64.0f, 128.0f, 256.0f};
 static void lfo_update(tb_engine_t *e)
 {
-    int t;
+    int t, k;
+    for (k = 0; k < TB_MOD_NG; k++)
+        e->gmod[k] = 0.0f;
+    for (t = 0; t < TB_NTRK; t++) { /* the ENVs: rise from where they were, fall to about 1 % over DECAY */
+        tb_trkrt_t *r = &e->rt[t];
+        float d = tb_eff(e, t, TP_ENV_DEPTH), raw = 0.0f;
+        if (r->env_on) {
+            float dt = (float)(int32_t)(e->now - r->env_t0) * e->inv_sr, a = tb_eff(e, t, TP_ENV_ATK) * 0.001f,
+                  dc = tb_maxf(tb_eff(e, t, TP_ENV_DEC), 1.0f) * 0.001f;
+            dt = tb_maxf(dt, 0.0f);
+            if (dt < a)
+                raw = r->env_from + (1.0f - r->env_from) * dt / a;
+            else {
+                raw = tb_expf(-4.6f * (dt - a) / dc);
+                if (raw < 1e-4f) {
+                    raw = 0.0f;
+                    r->env_on = 0;
+                }
+            }
+        }
+        e->env_raw[t] = raw;
+        e->env_v[t] = (d > -0.0001f && d < 0.0001f) ? 0.0f : raw * d;
+    }
     for (t = 0; t < TB_NTRK; t++) {
         const tb_track_t *tk = ctrk(e, t);
         float d = tb_eff(e, t, TP_LFO_DEPTH), st, x, y, c;
@@ -2799,6 +2871,14 @@ static void lfo_update(tb_engine_t *e)
         default: y = tb_sin_turns(x); break;
         }
         e->lfo_v[t] = y * d;
+    }
+    for (t = 0; t < TB_NTRK; t++) { /* the song's targets: the sum of the tracks' LFOs and ENVs on each */
+        const tb_track_t *tk = ctrk(e, t);
+        int ld = tb_floori(tk->p[TP_LFO_DEST] + 0.5f) - TB_MOD_TRK - 1, ed = tb_floori(tk->p[TP_ENV_DEST] + 0.5f) - TB_MOD_TRK - 1;
+        if (ld >= 0 && ld < TB_MOD_NG)
+            e->gmod[ld] += e->lfo_v[t];
+        if (ed >= 0 && ed < TB_MOD_NG)
+            e->gmod[ed] += e->env_v[t];
     }
 }
 

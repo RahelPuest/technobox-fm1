@@ -714,6 +714,55 @@ static void test_09(void)
     CHECK(same && diff && n >= 8 && n <= 16, "303 LINE: repeatable by its seed, another seed another (%d trigs)", n);
 }
 
+/* 0.9.2: the ENV (each hit starts it, its targets as the LFO's) and the LFO on the song's targets */
+static void test_mod(void)
+{
+    float a, b, c, base;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 2, M_PULSE, 0);
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_param(&E, 2, TP_ENV_DEPTH, -0.3f);
+    tb_set_param(&E, 2, TP_ENV_DEST, (float)TP_LEVEL);
+    tb_set_param(&E, 2, TP_ENV_ATK, 0.0f);
+    tb_set_param(&E, 2, TP_ENV_DEC, 300.0f);
+    run(0.01f, 0);
+    base = tb_eff(&E, 2, TP_LEVEL);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.01f, 0);
+    a = tb_eff(&E, 2, TP_LEVEL);
+    run(0.6f, 0);
+    b = tb_eff(&E, 2, TP_LEVEL);
+    CHECK(a < base - 0.33f && a > base - 0.46f && fabsf(b - base) < 0.01f && E.nan_count == 0,
+          "ENV on LEVEL: down at the hit (%g of %g), back after its DECAY (%g)", a, base, b);
+    /* a slow rise: halfway up after half the ATTACK */
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 2, M_PULSE, 0);
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_param(&E, 2, TP_ENV_DEPTH, 1.0f);
+    tb_set_param(&E, 2, TP_ENV_DEST, (float)TP_DUCK);
+    tb_set_param(&E, 2, TP_ENV_ATK, 400.0f);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.2f, 0);
+    a = tb_eff(&E, 2, TP_DUCK);
+    CHECK(a > 0.4f && a < 0.6f, "ENV ATTACK 400 ms on DUCK: halfway at 200 ms (%g)", a);
+    /* the LFO on the Rumble's TONE (a song target): it moves, by octaves along the knob */
+    fresh();
+    tb_set_param(&E, -1, R_LP, 300.0f);
+    tb_set_param(&E, 3, TP_LFO_SHAPE, 4.0f); /* square */
+    tb_set_param(&E, 3, TP_LFO_RATE, 6.0f);  /* a bar */
+    tb_set_param(&E, 3, TP_LFO_DEPTH, 0.2f);
+    tb_set_param(&E, 3, TP_LFO_DEST, (float)(TB_MOD_TRK + 1));
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.2f, 0);
+    a = tb_eff(&E, 0, R_LP);
+    run(1.0f, 0);
+    b = tb_eff(&E, 0, R_LP);
+    c = tb_param_get(&E, 0, R_LP);
+    CHECK(c == 300.0f && a > 400.0f && b < 230.0f && E.nan_count == 0, "LFO on R TONE: up then down around 300 Hz (%g, %g), the setting kept", a, b);
+}
+
 /* the keys: a track played live (stopped and playing), its gate, and live recording into the nearest sixteenth */
 static void test_live(void)
 {
@@ -1008,14 +1057,14 @@ static void test_snapshot_pattern_loop(void)
     tb_cmd(&E, C_PLAY, 0, 0, 0);
     run(0.2f, 0);
     tb_cmd(&E, C_SNAP, 0, 0, 0);
-    tb_set_param(&E, -1, R_LP, 3000);
+    tb_set_param(&E, -1, R_LP, 2000);
     tb_cmd(&E, C_MUTE, 3, Q_NOW, 1);
     tb_set_step(&E, 0, 2, SFLD_TRIG, 1);
     run(1.0f, 0); /* into bar 2 */
     E.nlog = 0;
     tb_cmd(&E, C_RECALL, 0, 0, 0);
     run(0.01f, 0);
-    CHECK(E.recall_pend && GB_(R_LP) == 3000.0f, "recall waits for the one");
+    CHECK(E.recall_pend && GB_(R_LP) == 2000.0f, "recall waits for the one");
     {
         float before = E.rumble.meter_out;
         run(1.0f, 0);
@@ -1665,7 +1714,19 @@ static void test_v04(void)
         CHECK(E.nan_count == 0 && pk > 0.05f && pk < 2.0f && E.rumble.meter_out > 0.005f, "Rumble preset %s sounds, bounded (pk %g)",
               tb_rumble_preset_name(i), pk);
     }
+    fresh();
+    tb_cmd(&E, C_RUMBLE_PRESET, 0, 5, 0);
+    run(0.01f, 0);
     CHECK(tb_param_get(&E, -1, R_ROUTE) == (float)RT_REVERB, "TIGHT: the hall alone");
+    for (i = 0; i < TB_RPRESETS; i++) { /* each preset brings its machine: two for each after the HALL's six */
+        fresh();
+        tb_set_param(&E, -1, R_MACH, (float)RM_SMEAR);
+        tb_cmd(&E, C_RUMBLE_PRESET, 0, (uint16_t)i, 0);
+        run(0.01f, 0);
+        if (tb_param_get(&E, -1, R_MACH) != (float)(i < 6 ? RM_HALL : 1 + (i - 6) / 2))
+            break;
+    }
+    CHECK(i == TB_RPRESETS, "each Rumble preset sets its machine (all %d)", TB_RPRESETS);
     fresh();
     tb_cmd(&E, C_RUMBLE_PRESET, 0, 0, 0);
     run(0.01f, 0);
@@ -2683,6 +2744,7 @@ int main(int argc, char **argv)
     test_effects();
     test_finish();
     test_09();
+    test_mod();
     test_live();
     test_punchins();
     test_snapshot_pattern_loop();

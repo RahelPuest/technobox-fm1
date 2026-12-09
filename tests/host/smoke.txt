@@ -399,6 +399,11 @@ tap ENV
 wait 50
 expect page 3
 expect row 1
+tap ENV
+wait 50
+expect page 3
+expect row 2
+shot mod-env.png
 # FX to MASTER (filter, reso, low, high): RUMBLE, BODY, ROUTE, TONE, HALL, MACHINE, DELAY, DLY OUT, MASTER
 tap FX
 turn ALGO 8

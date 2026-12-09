@@ -36,10 +36,21 @@ enum {
     /* added in 0.9 */
     TP_DK_SRC,     /* enum DK_*: what TP_DUCK ducks against: the kick heard, or a fixed beat (in time with the song) */
     TP_DK_REL,     /* 0.25..4: how long the duck takes to come back (1: about a step for the kick, the unit's half) */
+    /* added in 0.9.2: a modulation envelope, started by each of the track's hits; its targets as the LFO's */
+    TP_ENV_ATK,    /* ms: the rise */
+    TP_ENV_DEC,    /* ms: the fall (to about 1 %) */
+    TP_ENV_DEPTH,  /* -1..1 of the target's range; 0 off */
+    TP_ENV_DEST,   /* the target, as TP_LFO_DEST */
     TP_COUNT
 };
 #define TB_NMP 8 /* machine parameters per machine */
 enum { DK_KICK = 0, DK_16, DK_8, DK_4, DK_2, DK_N }; /* TP_DK_SRC: the kick, or every 1/16, 1/8, 1/4, 1/2 */
+/* the LFO's and the ENV's targets (TP_LFO_DEST, TP_ENV_DEST): 0..TB_MOD_TRK the track parameter of that id (LEVEL ..
+ * CRUSH, DUCK, ACCENT); above it the song's (tb_mod_global): the Rumble's TONE, DECAY, LEVEL, the shaper's depth, the
+ * delay's feedback and level, the master filter */
+#define TB_MOD_TRK 16
+#define TB_MOD_NG 7
+int tb_mod_global(int k); /* k 0..TB_MOD_NG-1: its global parameter id */
 
 /* ------------------------------------------------------------------ globals --- */
 #define TB_G0 64

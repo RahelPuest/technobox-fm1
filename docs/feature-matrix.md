@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.9.1, 2026-12-09.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.9.2, 2026-12-09.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -150,6 +150,17 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | EDIT-Ebene mit zweiter Seite (OCT+/−), Rumble-Machine-Wahl auf der Rumble-Spur | gebaut, auto | app.c | H |
 | Hörprüfung der neuen Machines | **offen** | – | gemessen (Pegel, Tonhöhe, Stabilität), nicht abgehört |
 | CLEAR / INIT (ARP + REC, PRESET wählt): CLEAR PATTERN/TRACK/LOCKS, INIT SOUND/PATTERN/ALL; Undo, INIT ALL über den Slot zurück | gebaut, auto | tb_engine.c (C_TRK_CLEAR, C_TRK_INIT, C_PAT_INIT), app.c, web/ | T `test_clear_init`, H |
+
+## 0.9.2 (2026-12-09)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| MOD ENV pro Spur (ATTACK, DECAY, DEPTH, DEST), startet bei jedem Schlag, steigt vom aktuellen Wert | gebaut, auto | tb_engine.c lfo_update, EV_TRIG, tb_eff | T `test_mod`, G |
+| LFO-/ENV-Ziele: DUCK, ACCENT, R TONE, R DECAY, R LEVEL, SH DEPTH, DLY FB, DLY LVL, M FLTR (Song-Ziele entlang des Reglers) | gebaut, auto | tb_params.c tb_mod_global, tb_engine.c gmod | T `test_mod`, G |
+| Auswahl-Regler einer Spur schalten pro Rastung weiter (vorher stehen geblieben) | behoben | app.c | H |
+| Rumble-Presets setzen ihre Machine; 8 neue (je 2 für ROLLER, RESONATOR, DUB TAPE, SMEAR); PRESET auf der RUMBLE-Spur | gebaut, auto | tb_engine.c RPRESET, app.c | T (jedes Preset klingt, begrenzt; setzt seine Machine), H |
+| Engere Regelwege: DECAY, TONE, HP, PRE DRV, GRIT, FB AMT | gebaut, auto | tb_params.c | G (Kits unverändert) |
+| Hörprüfung der neuen Rumble-Presets | **offen** | – | gemessen (Pegel, Begrenzung), nicht abgehört |
 
 ## 0.9.1 (2026-12-09)
 
