@@ -51,13 +51,13 @@ st 3 10 t a
 st 3 14 t
 trk 4 skin 64 0
 tp 4 level 1.268
-tp 4 m0 62
-tp 4 m3 1400
+tp 4 m4 62
+tp 4 m5 1400
 st 4 0 t a
 st 4 46 t u=12
 trk 5 hats 16 0
 tp 5 level 0.136
-tp 5 m2 30
+tp 5 m5 30
 st 5 2 t n=46
 st 5 6 t n=46
 st 5 10 t n=46
@@ -66,7 +66,7 @@ st 5 7 t
 st 5 15 t
 trk 6 impulse 16 0
 tp 6 level 0.37
-tp 6 m1 180
+tp 6 m5 180
 st 6 3 t n=36
 st 6 7 t n=39 a
 st 6 11 t n=36 s

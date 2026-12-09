@@ -17,7 +17,7 @@
 #include "tb_shaper.h"
 #include "tb_voice.h"
 
-#define TB_VERSION_STR "0.9.2"
+#define TB_VERSION_STR "1.0.0"
 #define TB_PROJECT_VERSION 1
 #define TB_NTRK 8
 #define TB_NVOICE (TB_NTRK - 2)
@@ -259,7 +259,7 @@ typedef struct {
     tb_rumble_t rumble;
     tb_shaper_t shaper;
     tb_voice_t voice[TB_NVOICE];
-    float vp_last[TB_NTRK][TB_NMP]; /* the machine parameters each voice was last given, and for which machine */
+    float vp_last[TB_NTRK][TB_VNP]; /* the machine parameters each voice was last given, and for which machine */
     int8_t vp_mach[TB_NTRK];
     uint8_t ab_now, ab_pend, ab_pend_set;
     float send_now, kick_lvl_now, master_now;
@@ -268,9 +268,12 @@ typedef struct {
     tb_svf_coef_t band_c;
     /* the tracks' own effects (TP_FLT..TP_CRUSH) and the master bus (MS_*); the filters' coefficients glide (c: the
      * target, cn: now), the drives run at twice the rate (os: every track's signal TB_OS_LAT samples late, always) */
-    tb_svf_t tfx_f[TB_NTRK];
-    tb_svf_coef_t tfx_c[TB_NTRK], tfx_cn[TB_NTRK];
+    tb_svf_t tfx_f[TB_NTRK], tfx_f2[TB_NTRK];     /* the filter: the resonant stage; LP24's first (Butterworth) */
+    tb_svf_coef_t tfx_c[TB_NTRK], tfx_c2[TB_NTRK];
+    float tfx_oct[TB_NTRK];                       /* the cutoff as it glides (octaves above 20 Hz) */
     uint8_t tfx_was[TB_NTRK];
+    float fe_v[TB_NTRK], fe_pk[TB_NTRK];          /* the filter envelope 0..1; its peak (an accent: higher) */
+    uint8_t fe_up[TB_NTRK], fe_kick[TB_NTRK];     /* rising; a hit: the filter set at once */
     tb_os_t tfx_os[TB_NTRK];
     float tfx_dmix[TB_NTRK];
     float tfx_hold[TB_NTRK], tfx_ph[TB_NTRK];

@@ -1,4 +1,4 @@
-# TECHNOBOX – Bedienungsanleitung (0.9.2)
+# TECHNOBOX – Bedienungsanleitung (1.0.0)
 
 TECHNOBOX ist eine Berlin-Techno-Groovebox für das M-VAVE FM-1: eine Kick, aus der die **Rumble Machine** ihre
 Fahne formt, sechs Machine-Spuren (Percussion, Bass, Synth), ein sample-genauer Step-Sequencer und eine
@@ -35,30 +35,11 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   1/2) statt LENGTH in ms: Das Ducking bleibt bei jedem Tempo gleich lang im Verhältnis zum Beat.
 - **Spuren:** 1 KICK · 2 RUMBLE (Ghost-Hits, Trigger-Spur des Shapers) · 3–8 Machine-Spuren. Auf 3–8 ist jede Machine
   wählbar:
-  - Percussion: RIM (TUNE, SPREAD, DAMP; Accent verlängert die Resonanz), SCRAPE (FREQ, SWEEP, DIRECT,
-    HIT, FRICTION, Q, RATE; Accent öffnet den Bandpass), SKIN (PITCH, TENSION, STRIKE, DECAY, NOISE, BEND; Accent
-    verschiebt den Anschlag), WIRE (LENGTH = Tonhöhe, DAMP = Schärfe, BURST, TONE, DECAY; Accent: längerer,
-    hellerer Impuls), BURST (COUNT 2–4, SPACING, FREQ, Q, ENV, DECAY, TAIL; Accent: ein Impuls mehr, heller),
-    NOISE HATS (COLOR, TONE, CLOSED, OPEN, RING; **Note 46 = offen**, sonst geschlossen; eine Spur = gemeinsamer
-    Choke; Accent länger/lauter), RIDE (ein Ride-Becken nach dem 808-Cymbal: sechs Rechteck-Oszillatoren durch zwei Bänder, das tiefe „Wash“ klingt
-    lang, das hohe Zischen kürzer; dazu eine Glocke aus drei Stab-Moden und der Stockanschlag; PITCH, BELL, DECAY,
-    TONE, SPREAD, STICK, LO-FI (das 6-Bit-ROM der 909: Rate und Bits runter), DRIVE; Accent heller, länger, mehr Glocke;
-    ersetzt TEXTURE – alte Projekte laden dort RIDE),
-    SNARE (nach der 909: zwei geformte Sinus um 180/330 Hz mit eigenen Abklingzeiten, Rauschen in einen „snappy“
-    Hochpass- und einen Körper-Pfad geteilt; TUNE, SPREAD, BODY, SNAPPY, SNAP DEC, TONE, BEND, DRIVE – für Techno
-    tiefer gestimmt und gefahren), METAL (Industrial-FM-Schlag: Träger, Modulator mit kurzem HIT, ein zweiter weit
-    oben als RING; PITCH, RATIO, INDEX, HIT, DECAY, RING, TONE, DRIVE), **MODAL** (ein angeschlagener Stab: vier
-    Moden, MATERIAL von Holz (Marimba-Stimmung 1 : 4 : 10 : 17, die hohen Moden sterben schnell) bis Metall
-    (1 : 2,3 : 4,3 : 6,6, lang und hell); PITCH, MATERIAL, DECAY, STRIKE (Schlägel weich und dunkel bis hart und
-    hell), POSITION (wo der Stab getroffen wird: welche Moden klingen), SPREAD (Moden verstimmt), NOISE, DRIVE;
-    Accent härter), **COWBELL** (nach der 808: zwei Rechteckwellen, 540 und 800 Hz, durch einen Bandpass, ein kurzer
-    Schlag auf einem längeren Klingen; PITCH, RATIO, DECAY, TONE, HIT, Q, LO-FI, DRIVE).
-  - Bass/Synth (spielen die Step-Note + TUNE): IMPULSE BS (BALANCE, RATIO, HOLLOW), RES PAIR (BEND, DAMP, MOVE),
-    FILT VOICE (durchlaufender Oszillator, zwei Bandpässe pro Step, SPREAD, Gate = Step-Gate), FB STAB (zwei
-    gekoppelte Delay-Leitungen, COUPLING, INTERVAL), PULSE BASS (WIDTH, CUTOFF, ENV), FM BASS (RATIO, INDEX, BITE),
-    RES BASS (DAMP, TONE, SUB, PUNCH), CHORD STAB (VOICING: Quinte, sus2, Moll ohne Grundton, sus4, m9 ohne
-    Grundton), FM HOOK (RATIO, DETUNE, INDEX, IDX DEC, FEEDBK: Glocke bis Stahlplatte), SYNC LEAD (SWEEP, SWP DEC,
-    RATIO), RES DRONE (zwei driftende schmale Bandpässe, SPREAD, ATTACK/RELEASE am Gate). GLIDE = Slide-Zeit.
+  - Percussion: RIM, SCRAPE, SKIN, WIRE, BURST, NOISE HATS (**Note 46 = offen**, eine Spur = gemeinsamer Choke),
+    RIDE, SNARE, METAL, MODAL, COWBELL, CLAP, TOM.
+  - Bass/Synth (spielen die Step-Note + TUNE): IMPULSE BS, RES PAIR, FILT VOICE, FB STAB, PULSE BASS, FM BASS,
+    RES BASS, CHORD STAB, FM HOOK, SYNC LEAD, RES DRONE, REESE, SUB BOOM, HOOVER, 303.
+  - Jede Machine auf 3–8 hat seit 1.0 **vier Klangregler** und dieselben Spielregler (siehe „Neu in 1.0.0“).
   - Werks-Presets: die Grundwerte jeder Machine. **Slide** auf einem Step zieht die Tonhöhe zur nächsten Note,
     die Hüllkurve läuft weiter.
 - **FX-Delay:** Send der Spuren 3–8 (FX SEND), dunkel (Tiefpass im Feedback), Feedback weich begrenzt, synchron
@@ -70,6 +51,65 @@ Punch-in-Bank für den Live-Einsatz. Dieselbe Engine läuft im Browser-Emulator.
   k-ter von n Durchläufen). Spurlänge 1–64, Reset nach N Takten (0 = frei laufend; so läuft 15 gegen 16).
 - **Quantisierung:** Mutes sofort / nächster Beat / nächste Eins; Shape-A/B-Wechsel nach AB QUANT; ein geladenes
   Projekt übernimmt bei laufendem Sequencer auf der nächsten Eins. Laufende Fahnen werden nie hart zurückgesetzt.
+
+## Neu in 1.0.0 (2026-12-09): Machines mit vier Reglern, ein echtes Spurfilter, F-ENV
+
+Die Machines der Spuren 3–8 funktionieren jetzt wie bei einer Groovebox der EMX-Art: **vier Klangregler** pro Machine
+mit großen Sweetspots, dazu dieselben Spielregler überall und ein gemeinsames Filter mit eigener Hüllkurve. Die Kick-
+Machines und der Rumble bleiben, wie sie waren. Alte Projekte und Kits laden, ihre Machine-Regler stehen aber auf
+anderen Plätzen: die mitgelieferten Kits sind neu abgestimmt.
+
+- **SOUND (Seite 1): A, B, C, D** – die vier Klangregler der Machine. Jeder ist über den ganzen Weg brauchbar; ein
+  Ausgleich hält den Pegel beim Drehen etwa gleich (Ausnahmen mit Absicht: SWELL, TAIL, OPEN, die 303-DELAY).
+- **PLAY (Seite 2): TUNE** (Halbtöne; bei Percussion PITCH in Hz, bei HATS und CLAP „TONE“), **DECAY**, **GLIDE**
+  (Slide-Zeit; bei Percussion leer) und **ACCENT**.
+- **FILTER (FX-Seite 1): CUTOFF** (20 Hz–20 kHz), **RESO**, **TYPE** (LP24 tief, LP12 offener, BP ein Band, HP
+  dünnt aus), **DRIVE**. Das Bild zeigt die Kurve des Typs, gepunktet den Höchststand der Hüllkurve, cyan den
+  Cutoff gerade jetzt.
+- **F-ENV (FX-Seite 2): ATTACK, DECAY, AMOUNT** – jeder Schlag öffnet das Filter (AMOUNT negativ: schließt es), bis
+  zu sieben Oktaven; ein Accent schiebt es weiter. Bei ATTACK 0 wirkt sie schon auf den Schlag selbst.
+- **Voicing:** Jede Machine bringt beim Wählen ihr Filter mit – PULSE BASS, REESE, CHORD, SYNC, HOOVER und die 303
+  kommen gefiltert (Cutoff, Reso, Typ, F-ENV), alle anderen offen. Ihre eigenen Filter sind dafür entfallen.
+- **MOD ENV** (FX-Seite 3) und **LFO** wie in 0.9.2; neue Ziele: **CUTOFF** (vorher FLTR) und **TUNE** (P5: Vibrato,
+  Pitch-Knick per MOD ENV).
+- **ACID und 303 sind eine Machine:** die 303 (WAVE, ACCENT, DIST, DELAY; PLAY: TUNE, DECAY, GLIDE; ENV MOD auf dem
+  Platz von AMOUNT). Ihr Ladder-Filter nimmt CUTOFF, RESO und F-ENV DECAY der Spur; das Spurfilter selbst ist bei
+  ihr aus. Projekte mit ACID laden die 303.
+
+| Machine | A | B | C | D |
+|---|---|---|---|---|
+| RIM | TONE | SPREAD | CLICK | DIRT |
+| SCRAPE | SWEEP | DIRECT | Q | RATE |
+| SKIN | TENSION | STRIKE | NOISE | BEND |
+| WIRE | DAMP | BURST | TONE | DIRT |
+| BURST | COUNT (2–4) | SPACING | Q | TAIL |
+| NOISE HATS | METAL | OPEN | RING | DIRT |
+| RIDE | BELL | TONE | SPREAD | STICK |
+| SNARE | SNAPPY | TONE | SPREAD | BEND |
+| METAL | RATIO | INDEX | RING | TONE |
+| MODAL | MATERIAL | STRIKE | POSITION | NOISE |
+| COWBELL | RATIO | TONE | HIT | LO-FI |
+| CLAP | SPREAD | COUNT (1–5) | FOCUS | SNAP |
+| TOM | BEND | NOISE | TONE | STICK |
+| IMPULSE BS | BALANCE | RATIO | HOLLOW | DRIVE |
+| RES PAIR | RATIO | BEND | MOVE | DRIVE |
+| FILT VOICE | VOWEL | SPREAD | LEAK | DRIVE |
+| FB STAB | COUPLING | INTERVAL (0, 3, 4, 5, 7, 10, 12 st) | EXCITE | TONE |
+| PULSE BASS | WIDTH | PWM | SUB | DRIVE |
+| FM BASS | RATIO (0,5 … 8) | INDEX | BITE | FEEDBK |
+| RES BASS | TONE | NOISE | SUB | PUNCH |
+| CHORD STAB | TYPE (Quinte, sus2, Moll, sus4, m9) | DETUNE | SPREAD (eng, offen, weit) | DRIVE |
+| FM HOOK | RATIO | INDEX | IDX DEC | FEEDBK |
+| SYNC LEAD | SWEEP | SWP DEC | RATIO | DRIVE |
+| RES DRONE | SPREAD | SWELL | Q | BODY |
+| REESE | DETUNE | MOTION | SUB | GRIT |
+| SUB BOOM | P ENV | HARMON | CLICK | DRIVE |
+| HOOVER | WIDTH | BEND | CHORUS | DRIVE |
+| 303 | WAVE (Saw → Square) | ACCENT | DIST | DELAY |
+
+- **HOME** (Spur): LEVEL, PAN, SEND, CRUSH. **RANDOM** würfelt nur die vier Klangregler.
+- **Projektdatei:** neue Spur-Parameter `ftype`, `fe_atk`, `fe_dec`; `flt` ist jetzt der Cutoff (0–1). Werte, die dem
+  Voicing der Machine entsprechen, werden nicht geschrieben.
 
 ## Neu in 0.9.2 (2026-12-09): MOD ENV, mehr LFO-Ziele, Rumble-Presets mit Machine, engere Regelwege
 
@@ -279,7 +319,6 @@ Spur-Locks weg und Sound init.
 | TOM | weiß 2 | PITCH, BEND, BEND T, DECAY, NOISE, TONE, STICK, DRIVE |
 | REESE | weiß 10 | TUNE, DETUNE, FILTER, MOTION, RESO, DECAY, DRIVE, GLIDE |
 | SUB BOOM | weiß 11 | TUNE, DECAY, P ENV, P TIME, DRIVE, HARMON, CLICK, GLIDE |
-| ACID | weiß 12 | TUNE, CUTOFF, RESO, ENV MOD, DECAY, WAVE, DRIVE, GLIDE (Accent und Slide aus den Steps) |
 | HOOVER | schwarz 1 | TUNE, WIDTH, BEND, BEND T, CHORUS, FILTER, DECAY, DRIVE |
 
 **Rumble-Machines** (Rumble-Spur, EDIT halten, weiße Tasten 1–5; oder FX, Seite MACHINE: die Machine und ihre Regler):
@@ -542,7 +581,7 @@ mit dem, was die Tasten dann tun.
 **HOME – die Spurübersicht.** Alle acht Spuren als Zeilen: jede Spur in ihrer festen Farbe, Nummer und Machine
 (Kurzname), LEVEL als Balken, die 16 Steps des Fensters, in dem der Playhead gerade steht (Accent höher), der
 Playhead darunter, ein laufender Loop als Strich vor den Steps; stumme Spuren grau und durchgestrichen, die gewählte
-Spurnummer invertiert. Darunter die Werte von K1–K4: LEVEL, PAN, SEND, FLTR (DJ-Filter) der gewählten Spur; auf der
+Spurnummer invertiert. Darunter die Werte von K1–K4: LEVEL, PAN, SEND, CRUSH der gewählten Spur; auf der
 RUMBLE-Spur R SND (Send der Kick in den Rumble), R LVL (Return), TONE, DECAY. Das Tempo liegt auf keinem Knopf
 einer ersten Reihe (kein versehentlicher Sprung): SEL + SELECT (Zehntel) oder GLO, Seite TEMPO (ganze BPM).
 
@@ -592,10 +631,10 @@ damit ein Dreh in der Tonart bleibt; COUNT (BURST) und VOICING (CHORD STAB) gehe
 
 | Knopf | Antippen: die erste Seite der Taste; nochmal: die nächste (nach der letzten wieder die erste), SEL + Knopf: die vorige (außer FX und LFO: dort ALGO); ALGO blättert durch alle Seiten der Taste; „3/10“ im Kopf zeigt, welche | Halten: Ebene, solange gehalten |
 |---|---|---|
-| HOME | MIX: die Werte von K1–K4 der Spur (Level, Pan, Send, Filter) | – |
+| HOME | MIX: die Werte von K1–K4 der Spur (Level, Pan, Send, Crush) | – |
 | SEQ | TRACK (LENGTH, RESET, PAT SW, SPEED) → EUCLID (HITS, ROT, VARY); mit gehaltenem Step (GRID): STEP (NOTE, MICRO, RATCHET, GATE) → TRIG (ACCENT, SLIDE, COND, RAMP) → LOCK (LTRIG); nach dem Loslassen bleibt der Step noch 1 s auf der Seite | **SEQ + weiße Taste:** die Spur endet dort; SEQ + OCT+/−: Steps 17–64 |
-| EDIT | SOUND 1 → SOUND 2 (die acht Parameter der Machine; Bass/Synth: erst der Klang, dann TUNE und GLIDE) → bei der Kick LAYER; auf der Rumble-Spur GHOST → TONE → DRIVE (ihre Lock-Parameter) | **MACHINE** (halten, 300 ms oder sofort mit einer Taste): jede Machine auf ihrer Taste – weiße 1–9 und schwarze 7–8 Percussion, weiße 10–14 Bass, schwarze 1–6 Synth, schwarz 11 leer; auf der Kick weiße 1–4. Ein Druck lädt sofort („SEL+HOME UNDO“ nimmt es zurück), die gerade spielende leuchtet; K1–K4 die erste Klangreihe der neuen Machine zum Anhören |
-| ENV | FILTER (FLTR, RESO, DRIVE, CRUSH) → AMP (LEVEL, PAN, DUCK, ACCENT) | – |
+| EDIT | SOUND (A, B, C, D: die vier Klangregler) → PLAY (TUNE, DECAY, GLIDE, ACCENT); bei der Kick SOUND 1 → SOUND 2 → LAYER; auf der Rumble-Spur GHOST → TONE → DRIVE (ihre Lock-Parameter) | **MACHINE** (halten, 300 ms oder sofort mit einer Taste): jede Machine auf ihrer Taste – weiße 1–9 und schwarze 7–8 Percussion, weiße 10–14 Bass, schwarze 1–6 Synth, schwarz 11 leer; auf der Kick weiße 1–4. Ein Druck lädt sofort („SEL+HOME UNDO“ nimmt es zurück), die gerade spielende leuchtet; K1–K4 die erste Klangreihe der neuen Machine zum Anhören |
+| ENV | FILTER (CUTOFF, RESO, TYPE, DRIVE) → F-ENV (ATTACK, DECAY, AMOUNT; bei der Kick: ACCENT) → MOD ENV | – |
 | LFO | LFO der Spur (RATE, WAVE, DEPTH, DEST) → SHAPER → DEPTH → SPLIT (die Duck-Kurve des Rumble, mit Kurve; PRESET wählt ein Kurven-Preset, OCT+ lädt es) | – |
 | FX | RUMBLE (R SND, DECAY, TONE, R LEVEL) → BODY (DUCK, DCK LEN, GRIT, SIZE) → ROUTE → TONE → HALL (der Raum) → MACHINE (+ die eigenen Regler der Machine) → DELAY → DLY OUT → MASTER → M DRIVE; PRESET auf den Rumble-Seiten: Rumble-Preset, OCT+ lädt | **PERFORM**: weiße 1–6 die Punch-ins CUT, SLICE, THROW, BAND, REPEAT, FREEZE (ein wartender blinkt); 7 Fill; 8 Makro; 9–11 Loop 2/4/8 der gewählten Spur – alles gehalten; schwarze 1–8 Spur, 9–11 Rumble-Schalter; K1–K4 die Live-Regler: Master-DJ-Filter, R SND (Send der Kick in den Rumble), Rumble-TONE, THROW-Stärke (die Ziele der Punch-ins stehen auf der PUNCH-Seite). FX loslassen lässt alles los (auch einen Loop, der noch auf seinen Step wartet) |
 | ARP | LIVE: QUANT (MUTE Q, SCENE Q, PAT Q, F.SEND) → MORPH (F.SHAPE, MACRO, MORPH, MRPH TO) → SONG (TRANSP, CHAIN, RISER); PRESET wählt ein Pattern, OCT+ wechselt | **PATTERN**: weiße 1–16 Pattern (PAT Q), SEL + weiße: das laufende dorthin kopieren (auf eins mit Steps: zweimal), REC 1 s halten: das laufende leeren (PRESET dabei: CLEAR/INIT-Menü); schwarze 1–8 Spur stumm/laut (wann: MUTE Q, sofort/Beat/Eins; nochmal vor dem Wechsel: zurückgenommen), SEL + schwarze: Solo, 9–11 Rumble-Schalter; SEL + OCT+ Snapshot speichern, OCT− Recall; K1 MORPH, K2 MORPH TO, K3 PAT Q, K4 SWING |
@@ -605,8 +644,8 @@ damit ein Dreh in der Tonart bleibt; COUNT (BURST) und VOICING (CHORD STAB) gehe
 | OCT− / OCT+ | KEYS: Oktave · GRID: Steps 1–16 / 17–32 … bis 64 · nach PRESET: laden / behalten | – |
 
 **Effekte.** Jede Spur mit Klang (Kick, 3–8) hat hinter ihrer Machine eine eigene Kette, vor LEVEL, Pan und Sends
-(der Fader ändert nicht, wie stark der Drive zupackt): **FLTR** ein DJ-Filter (Mitte aus; links schließt ein Tiefpass,
-rechts öffnet ein Hochpass), **RESO** seine Resonanz (der Eingang wird mit der Resonanz etwas leiser, die Resonanz
+(der Fader ändert nicht, wie stark der Drive zupackt): **CUTOFF** und **TYPE** (LP24, LP12, BP, HP; ganz offen
+bzw. beim HP ganz zu ist es aus und kostet nichts), dazu seit 1.0 die **F-ENV** (jeder Schlag öffnet es), **RESO** seine Resonanz (der Eingang wird mit der Resonanz etwas leiser, die Resonanz
 sättigt weich statt zu clippen), **DRIVE** Sättigung (pegelkorrigiert, mit doppelter Abtastrate), **CRUSH** Bit- und
 Sample-Raten-Reduktion. Alle vier sind pro Step lockbar; Filter gleiten zum neuen Wert, statt zu springen.
 Der **Master** liegt hinter allem: ein Hochpass bei 20 Hz (immer: kein Gleichanteil, kein Subschall), DJ-Filter mit

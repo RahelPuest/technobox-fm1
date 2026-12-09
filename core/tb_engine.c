@@ -144,14 +144,8 @@ static uint16_t lk_keep(const tb_project_t *p, int pat, tb_lock_t *l, uint8_t *c
 
 static void track_machine_defaults(tb_track_t *t, int machine)
 {
-    int i;
-    float mn, mx, df;
-    uint8_t cv;
     t->machine = (uint8_t)machine;
-    for (i = TP_M0; i <= TP_M7; i++) {
-        tb_tparam_range(machine, i, &mn, &mx, &df, &cv);
-        t->p[i] = df;
-    }
+    tb_machine_apply(machine, t->p); /* its eight, its voicing: the track's filter as the machine sounds best from */
 }
 
 static void track_defaults(tb_track_t *t, int machine)
@@ -160,11 +154,9 @@ static void track_defaults(tb_track_t *t, int machine)
     t->len = 16;
     t->reset_bars = 0;
     t->flags = 0;
-    for (i = 0; i < TP_M0; i++)
-        t->p[i] = tb_param_desc(i)->def;
-    track_machine_defaults(t, machine);
-    for (i = TP_M7 + 1; i < TP_COUNT; i++)
+    for (i = 0; i < TP_COUNT; i++)
         t->p[i] = tb_param_desc(i)->def; /* the track FX off, the LFO off, accents as they were */
+    track_machine_defaults(t, machine);
     for (i = 0; i < TB_NSTEP; i++)
         step_clear(&t->st[i]);
 }
@@ -222,11 +214,9 @@ uint8_t tb_default_machine(int t) { return KIT[t & 7]; }
 static void track_sound_defaults(tb_track_t *t, int trk_i, int machine)
 {
     int i;
-    for (i = 0; i < TP_M0; i++)
-        t->p[i] = tb_param_desc(i)->def;
-    track_machine_defaults(t, machine);
-    for (i = TP_M7 + 1; i < TP_COUNT; i++)
+    for (i = 0; i < TP_COUNT; i++)
         t->p[i] = tb_param_desc(i)->def; /* the track FX off, the LFO off, accents as they were */
+    track_machine_defaults(t, machine);
     if (trk_i == TRK_KICK)
         t->p[TP_SEND] = 0.6f;
 }
@@ -497,11 +487,11 @@ float tb_eff(const tb_engine_t *e, int t, int id)
             if (m > 0.0005f && t >= 2 && tb_machine_desc(tk->machine)->kind != MK_PERC)
                 v += 0.6f * m; /* the macro lifts the synth delay */
         }
-        if (m > 0.0005f && tk->machine == M_HATS) { /* and opens the hats */
-            if (id == TP_M2)
+        if (m > 0.0005f && tk->machine == M_HATS) { /* and opens the hats: DECAY longer, OPEN longer */
+            if (id == TP_M0 + TB_MP_DEC)
                 v *= 1.0f + 3.0f * m;
-            else if (id == TP_M3)
-                v *= 1.0f + m;
+            else if (id == TP_M1)
+                v += 0.4f * m;
         }
         return tb_tparam_clamp(tk->machine, id, v);
     }
@@ -1530,10 +1520,10 @@ static void apply_cmd(tb_engine_t *e, const tb_cmd_t *c)
         break;
     case C_MACHINE:
         if (c->a < TB_NTRK && c->b < M_COUNT && c->a != TRK_RUMBLE) {
-            int k = tb_machine_desc(c->b)->kind;
+            int mb = c->b == M_ACID ? M_TB303 : c->b, k = tb_machine_desc(mb)->kind; /* (ACID: merged into the 303 in 1.0) */
             if (c->a == TRK_KICK ? k != MK_KICK : (k == MK_KICK))
                 break;
-            track_machine_defaults(trk(e, c->a), c->b);
+            track_machine_defaults(trk(e, c->a), mb);
             sync_machines(e);
         }
         break;
@@ -1912,17 +1902,20 @@ static void kick_params_now(tb_engine_t *e)
  * changed (a trigger works them out anyway) */
 static void voice_params_now(tb_engine_t *e, int t)
 {
-    float mp[TB_NMP];
+    float mp[TB_VNP];
     tb_voice_t *v = &e->voice[t - 2];
     int i, same = v->machine == e->vp_mach[t];
-    for (i = 0; i < TB_NMP; i++) {
+    for (i = 0; i < TB_NMP; i++)
         mp[i] = tb_eff(e, t, TP_M0 + i);
+    mp[TB_VP_CUT] = tb_eff(e, t, TP_FLT); /* (the 303's own filter) */
+    mp[TB_VP_RES] = tb_eff(e, t, TP_RES);
+    mp[TB_VP_FDEC] = tb_eff(e, t, TP_FE_DEC);
+    for (i = 0; i < TB_VNP; i++)
         if (mp[i] != e->vp_last[t][i])
             same = 0;
-    }
     if (same)
         return;
-    for (i = 0; i < TB_NMP; i++)
+    for (i = 0; i < TB_VNP; i++)
         e->vp_last[t][i] = mp[i];
     e->vp_mach[t] = (int8_t)v->machine;
     tb_voice_params(v, mp);
@@ -2157,6 +2150,16 @@ static void fire(tb_engine_t *e, const tb_evt_t *v)
         }
         if (t != TRK_KICK && e->prj.mute[t])
             return; /* the kick's mute is the dry level only: muted, it still feeds the Rumble */
+        if (t != TRK_RUMBLE) { /* the filter envelope starts (from where it is); an accent opens it further */
+            float ad0 = tb_eff(e, t, TP_ACC);
+            e->fe_up[t] = 1;
+            if (tb_eff(e, t, TP_FE_ATK) < 0.5f) {
+                e->fe_v[t] = 1.0f;
+                e->fe_up[t] = 0;
+            }
+            e->fe_pk[t] = acc ? 1.0f + 0.6f * tb_minf(ad0, 1.0f) : 1.0f;
+            e->fe_kick[t] = 1;
+        }
         if (t != TRK_RUMBLE) { /* the ENV starts (from where it is: no jump); at once, for this hit's sound */
             r->env_from = e->env_raw[t];
             r->env_t0 = v->at;
@@ -2242,38 +2245,74 @@ static float safety_knee(float a)
 /* a DJ filter's input trim: the resonance's peak (up to Q 9.6) taken back in part, so a sweep sings, not clips */
 static float dj_trim(float q) { return 1.0f / (1.0f + 0.06f * (q - 0.6f)); }
 
-/* a track's effects for this block: the filter mode (bit 0..1: 1 LP, 2 HP) | drive 4 | crush 8. The effects sit before
- * the track's LEVEL (a fader never changes how hard the drive bites) */
-typedef struct { int on, mode; float dg, dm, hold, q, fin, dmix; } tfx_blk_t;
+/* a track's effects for this block. The filter (TP_FLT CUTOFF, TP_RES, TP_FTYPE): mode 0 off (a low-pass open, a
+ * high-pass shut, the 303's track: its own), 1 LP24, 2 LP12, 3 BP, 4 HP; its cutoff glides in octaves, every 16
+ * samples (and at once at a hit) the filter envelope added (AMOUNT: TP_M7 of a machine track, up to 7 octaves either
+ * way). Then drive (4), crush (8). The effects sit before the track's LEVEL (a fader never changes how hard the drive
+ * bites) */
+typedef struct { int on, mode; float oct, q, amt, fa, fd, dg, dm, hold, cq, fin, dmix; } tfx_blk_t;
 static void tfx_block(tb_engine_t *e, int t, tfx_blk_t *b)
 {
-    float flt = tb_eff(e, t, TP_FLT), res = tb_eff(e, t, TP_RES), drv = tb_eff(e, t, TP_DRV), cr = tb_eff(e, t, TP_CRUSH);
-    float q = 0.6f + res * res * 9.0f;
-    b->mode = flt <= -TB_DJ_DEAD ? 1 : (flt >= TB_DJ_DEAD ? 2 : 0);
-    b->on = b->mode | (drv > 0.001f || e->tfx_dmix[t] > 0.0f ? 4 : 0) | (cr > 0.001f ? 8 : 0);
-    if (b->mode) {
-        tb_svf_set(&e->tfx_c[t], tb_dj_hz(flt), q, e->sr);
-        if (!e->tfx_was[t]) /* the filter comes on: from where it is set, no glide from nowhere */
-            e->tfx_cn[t] = e->tfx_c[t];
+    float c = tb_eff(e, t, TP_FLT), res = tb_eff(e, t, TP_RES), drv = tb_eff(e, t, TP_DRV), cr = tb_eff(e, t, TP_CRUSH);
+    int m = ctrk(e, t)->machine, kind = tb_machine_desc(m)->kind, ty = (int)(tb_eff(e, t, TP_FTYPE) + 0.5f);
+    float hz = tb_cut_hz(c), atk = tb_eff(e, t, TP_FE_ATK), dec = tb_eff(e, t, TP_FE_DEC);
+    ty = ty < 0 || ty >= FT_N ? FT_LP24 : ty;
+    b->amt = (t >= 2 && m != M_TB303 && (kind == MK_PERC || kind == MK_BASS || kind == MK_SYNTH)) ? tb_eff(e, t, TP_M7) * 7.0f : 0.0f;
+    b->q = 0.6f + res * res * 9.0f;
+    b->oct = 10.0f * tb_clampf(c, 0.0f, 1.0f);
+    if (m == M_TB303 || (ty <= FT_LP12 && hz >= 17000.0f && b->amt >= 0.0f && res < 0.05f) ||
+        (ty == FT_HP && hz <= 21.0f && b->amt <= 0.0f && res < 0.05f))
+        b->mode = 0;
+    else
+        b->mode = ty + 1;
+    b->fa = atk < 0.5f ? 1.0f : 16.0f / (atk * 0.001f * e->sr);           /* (per update: 16 samples) */
+    b->fd = tb_expf(-4.6f * 16.0f / (tb_maxf(dec, 1.0f) * 0.001f * e->sr)); /* to 1 % over DECAY */
+    b->on = (b->mode ? 1 : 0) | (drv > 0.001f || e->tfx_dmix[t] > 0.0f ? 4 : 0) | (cr > 0.001f ? 8 : 0);
+    if (b->mode && !e->tfx_was[t]) { /* the filter comes on: from where it is set, no glide from nowhere */
+        e->tfx_oct[t] = b->oct;
+        e->fe_kick[t] = 1;
     }
     e->tfx_was[t] = (uint8_t)b->mode;
-    b->fin = dj_trim(q);
+    b->fin = b->mode == FT_BP + 1 ? 1.0f : dj_trim(b->q);
     b->dmix = drv > 0.001f ? 1.0f : 0.0f;
     b->dg = 1.0f + drv * 9.0f;
     b->dm = 1.0f / (1.0f + drv * 2.5f);
     b->hold = 1.0f / (1.0f + cr * cr * 31.0f);           /* the held samples' rate, of the sample rate */
-    b->q = tb_exp2f(15.0f - cr * 11.0f);                  /* 16 bits .. 4 */
+    b->cq = tb_exp2f(15.0f - cr * 11.0f);                 /* 16 bits .. 4 */
 }
 /* every track with a sound runs through here every sample: its signal TB_OS_LAT samples late whether its drive runs
- * or not (switching the drive on never shifts the time); glide: this sample moves the filters' coefficients */
-static float tfx_tick(tb_engine_t *e, int t, const tfx_blk_t *b, float x, int glide)
+ * or not (switching the drive on never shifts the time); upd: every 16th sample (the filter's envelope and glide) */
+static float tfx_tick(tb_engine_t *e, int t, const tfx_blk_t *b, float x, int upd)
 {
-    if (b->mode & 3) {
+    if (upd) { /* the filter envelope runs whether the filter does or not (a hit's rise is never lost) */
+        if (e->fe_up[t]) {
+            e->fe_v[t] += b->fa;
+            if (e->fe_v[t] >= 1.0f) {
+                e->fe_v[t] = 1.0f;
+                e->fe_up[t] = 0;
+            }
+        } else if (e->fe_v[t] > 1e-4f) {
+            e->fe_v[t] *= b->fd;
+        } else {
+            e->fe_v[t] = 0.0f;
+        }
+    }
+    if (b->mode) {
         float lo, bp, hi;
-        if (glide)
-            tb_svf_glide(&e->tfx_cn[t], &e->tfx_c[t], 0.3f);
-        tb_svf_run_sat(&e->tfx_f[t], &e->tfx_cn[t], x * b->fin, &lo, &bp, &hi);
-        x = (b->mode & 1) ? lo : hi;
+        if (upd || e->fe_kick[t]) {
+            float hz;
+            e->tfx_oct[t] += (b->oct - e->tfx_oct[t]) * 0.35f;
+            hz = 20.0f * tb_exp2f(e->tfx_oct[t] + e->fe_v[t] * e->fe_pk[t] * b->amt);
+            tb_svf_set(&e->tfx_c[t], hz, b->q, e->sr);
+            if (b->mode == FT_LP24 + 1)
+                tb_svf_set(&e->tfx_c2[t], hz, 0.54f, e->sr);
+            e->fe_kick[t] = 0;
+        }
+        x *= b->fin;
+        if (b->mode == FT_LP24 + 1)
+            x = tb_svf_lp(&e->tfx_f2[t], &e->tfx_c2[t], x);
+        tb_svf_run_sat(&e->tfx_f[t], &e->tfx_c[t], x, &lo, &bp, &hi);
+        x = b->mode <= FT_LP12 + 1 ? lo : (b->mode == FT_BP + 1 ? bp * e->tfx_c[t].k : hi);
     }
     tb_os_push(&e->tfx_os[t], x);
     if (b->on & 4) { /* the drive at twice the rate; it fades in and out over ~3 ms */
@@ -2289,7 +2328,7 @@ static float tfx_tick(tb_engine_t *e, int t, const tfx_blk_t *b, float x, int gl
         e->tfx_ph[t] += b->hold;
         if (e->tfx_ph[t] >= 1.0f) {
             e->tfx_ph[t] -= 1.0f;
-            e->tfx_hold[t] = (float)tb_floori(x * b->q + 0.5f) / b->q;
+            e->tfx_hold[t] = (float)tb_floori(x * b->cq + 0.5f) / b->cq;
         }
         x = e->tfx_hold[t];
     }
@@ -2350,7 +2389,7 @@ static void dsp(tb_engine_t *e, float *l, float *r, uint32_t n)
                 dk_used |= 1 << s;
         }
         if (ctrk(e, t)->machine == M_TB303) /* the 303's DELAY: its own send into the FX delay */
-            tsend[t] = tb_maxf(tsend[t], tb_eff(e, t, TP_M7));
+            tsend[t] = tb_maxf(tsend[t], tb_eff(e, t, TP_M3));
         tgl[t] = tb_minf(1.0f, 1.0f - pan);
         tgr[t] = tb_minf(1.0f, 1.0f + pan);
         if (ctrk(e, t)->machine != M_NONE) {

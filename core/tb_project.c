@@ -383,10 +383,8 @@ static int parse_line(pc_t *c, const char *text, uint32_t n)
             float mn, mx, df;
             uint8_t cv;
             sc->machine[t] = (uint8_t)m;
-            for (k = TP_M0; k <= TP_M7; k++) {
-                tb_tparam_range(m, k, &mn, &mx, &df, &cv);
-                sc->tp[t][k] = df;
-            }
+            (void)k, (void)mn, (void)mx, (void)df, (void)cv;
+            tb_machine_apply(m, sc->tp[t]);
         }
     } else if (tok_eq(tk[0], "sg")) {
         char nm[24];
@@ -500,10 +498,8 @@ static int parse_line(pc_t *c, const char *text, uint32_t n)
             float mn, mx, df;
             uint8_t cv;
             tr->machine = (uint8_t)m;
-            for (k = TP_M0; k <= TP_M7; k++) {
-                tb_tparam_range(m, k, &mn, &mx, &df, &cv);
-                tr->p[k] = df;
-            }
+            (void)k, (void)mn, (void)mx, (void)df, (void)cv;
+            tb_machine_apply(m, tr->p);
         }
         tr->len = (uint8_t)ln;
         tr->reset_bars = (uint8_t)rb;
@@ -991,7 +987,8 @@ static uint32_t write_all(wr_t *wr, const tb_project_t *p)
             }
             for (i = 0; i < TP_COUNT; i++) {
                 float base = pt->trk[t].p[i];
-                if (other && i >= TP_M0 && i <= TP_M7) {
+                if (other && ((i >= TP_M0 && i <= TP_M7) ||
+                              (tb_machine_voicing(sc->machine[t]) && (i == TP_FLT || i == TP_RES || i >= TP_FTYPE)))) {
                     float mn, mx;
                     uint8_t cv;
                     tb_tparam_range(sc->machine[t], i, &mn, &mx, &base, &cv);

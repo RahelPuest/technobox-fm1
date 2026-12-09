@@ -2,7 +2,7 @@
 
 Status: **gebaut** (im Code, lauffähig) · **auto** (automatisiert geprüft) · **Gerät** (auf einem FM-1 geprüft) ·
 **HW-offen** (braucht das Gerät) · **offen** (noch nicht gebaut). Kein Eintrag ist „auf Gerät geprüft“: TECHNOBOX
-lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 0.9.2, 2026-12-09.
+lief bisher nur nativ, als WASM im Browser und in fm1-bases Host-Simulator. Stand 1.0.0, 2026-12-09.
 
 Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P` = Parität nativ/WASM
 (tests/parity.mjs), `B` = Browser (tests/web/smoke.spec.js), `H` = Host-Simulator (tests/host/smoke.txt).
@@ -150,6 +150,20 @@ Tests: `T` = tests/test_core.c, `G` = Golden-Renders (tools/check_golden.sh), `P
 | EDIT-Ebene mit zweiter Seite (OCT+/−), Rumble-Machine-Wahl auf der Rumble-Spur | gebaut, auto | app.c | H |
 | Hörprüfung der neuen Machines | **offen** | – | gemessen (Pegel, Tonhöhe, Stabilität), nicht abgehört |
 | CLEAR / INIT (ARP + REC, PRESET wählt): CLEAR PATTERN/TRACK/LOCKS, INIT SOUND/PATTERN/ALL; Undo, INIT ALL über den Slot zurück | gebaut, auto | tb_engine.c (C_TRK_CLEAR, C_TRK_INIT, C_PAT_INIT), app.c, web/ | T `test_clear_init`, H |
+
+## 1.0.0 (2026-12-09)
+
+| Feature | Status | Pfad | Verifikation |
+|---|---|---|---|
+| Machines der Spuren 3–8: vier Klangregler (A–D) + PLAY (TUNE/PITCH, DECAY, GLIDE) + F-ENV AMOUNT; Kick und Rumble unverändert | gebaut, auto | tb_params.c MACH, tb_voice.c sounds() | T `test_v10` (jedes Ende jedes Reglers klingt, begrenzt, ±9 dB), G, P |
+| Pegelausgleich über den Regelweg (SWEET, gemessen, 0,8 zurückgenommen) | gebaut, auto | core/tb_sweet.h, tools/machine_sweep.c (`make sweep-gen`) | `make sweep` (0 NaN) |
+| Spurfilter CUTOFF + TYPE (LP24, LP12, BP, HP) mit F-ENV (ATTACK, DECAY, AMOUNT, Accent); aus, wenn offen | gebaut, auto | tb_engine.c tfx_block/tfx_tick | T `test_v10`, `ft_scene`, G |
+| Voicing: jede Machine bringt ihr Filter mit; eigene Filter von PULSE, CHORD, REESE, SYNC, HOOVER entfallen; Projektdatei schreibt nur Abweichungen | gebaut, auto | tb_params.c MVOICING, tb_machine_apply | T (Round-Trip), G |
+| ACID in die 303 aufgegangen (WAVE, ACCENT, DIST, DELAY; Ladder nimmt CUTOFF/RESO/F-ENV DECAY der Spur) | gebaut, auto | tb_voice.c M_TB303 | T `test_09`, `test_v10` |
+| LFO-/ENV-Ziel TUNE (Vibrato, Pitch-Knick), CUTOFF statt FLTR | gebaut, auto | tb_voice.c tb_voice_params | T `test_v10` |
+| Seiten SOUND/PLAY, FILTER/F-ENV/MOD ENV, Bilder vz_filter, vz_fenv; Studio mit denselben Reglern | gebaut, auto | app.c, web/src/app.js | H (Screenshots), P |
+| Kits neu abgestimmt (Spurfilter, F-ENV in Roller, Industrial, Acid Duck) | gebaut | kits/*.tbx, demo_kit.h | G |
+| Hörprüfung der neuen Regler und Kits | **offen** | – | gemessen (Pegel, Begrenzung), nicht abgehört |
 
 ## 0.9.2 (2026-12-09)
 

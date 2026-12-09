@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# TECHNOBOX: make test (engine, renders, golden hashes) | make web | make parity | make browser | make host | make device
+# TECHNOBOX: make test (engine, renders, golden hashes) | make sweep (the machines' sounds over their ranges) | make web | make parity | make browser | make host | make device
 # make emu / make serve-emu: the FM-1 emulator (fm1-base): the real firmware with the FM-1's panel, http://localhost:8081/
 CC ?= cc
 CFLAGS = -std=c99 -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Wdouble-promotion -Werror=double-promotion
@@ -14,6 +14,13 @@ $(B)/test_core: tests/test_core.c $(CORE) $(HDR)
 $(B)/render: tests/render.c $(CORE) $(HDR)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -Wno-double-promotion -Wno-error=double-promotion -o $@ tests/render.c $(CORE) -lm
+$(B)/machine_sweep: tools/machine_sweep.c $(CORE) $(HDR)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -Wno-double-promotion -Wno-error=double-promotion -o $@ tools/machine_sweep.c $(CORE) -lm
+sweep: $(B)/machine_sweep
+	./$(B)/machine_sweep
+sweep-gen: $(B)/machine_sweep
+	./$(B)/machine_sweep --gen core/tb_sweet.h
 test: $(B)/test_core $(B)/render
 	./$(B)/test_core kits/01-first-cut.tbx
 	tools/check_golden.sh

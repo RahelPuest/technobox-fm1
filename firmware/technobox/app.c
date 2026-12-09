@@ -178,10 +178,12 @@ enum { Q_LEN = 200, Q_RESET, Q_SWITCH, Q_NOTE, Q_MICRO, Q_RATCH, Q_GATE, Q_ACC, 
        Q_EROT, Q_MUTATE, Q_LTRIG, Q_AGEN, Q_ASCALE, Q_ADENS, Q_AKEYS };
 /* each page: up to three rows of four parameter ids; ids below TB_G0 are the selected track's */
 static const int16_t PAGE[PG_N][ROWS][4] = {
-    {{TP_LEVEL, TP_PAN, TP_SEND, TP_FLT}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
+    {{TP_LEVEL, TP_PAN, TP_SEND, TP_CRUSH}, {NONE, NONE, NONE, NONE}, {NONE, NONE, NONE, NONE}},
     {{Q_LEN, Q_RESET, Q_SWITCH, Q_SPEED}, {Q_EUCLID, Q_EROT, Q_MUTATE, NONE}, {Q_AGEN, Q_ASCALE, Q_ADENS, Q_AKEYS}}, /* (SWING: GLOBAL, ARP held) */
-    {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_M7}, {NONE, NONE, NONE, NONE}}, /* (the kick: LAYER) */
-    {{TP_FLT, TP_RES, TP_DRV, TP_CRUSH}, {TP_LEVEL, TP_PAN, TP_ACC, NONE}, {TP_ENV_ATK, TP_ENV_DEC, TP_ENV_DEPTH, TP_ENV_DEST}},
+    /* tracks 3..8: the machine's four sounds, then PLAY (TUNE, DECAY, GLIDE, ACCENT); the kick: its eight, its LAYER */
+    {{TP_M0, TP_M1, TP_M2, TP_M3}, {TP_M4, TP_M5, TP_M6, TP_ACC}, {NONE, NONE, NONE, NONE}},
+    /* the filter (CUTOFF, RESO, TYPE, DRIVE), its envelope (AMOUNT: the machine's TP_M7; the kick: ACCENT here), MOD ENV */
+    {{TP_FLT, TP_RES, TP_FTYPE, TP_DRV}, {TP_FE_ATK, TP_FE_DEC, TP_M7, NONE}, {TP_ENV_ATK, TP_ENV_DEC, TP_ENV_DEPTH, TP_ENV_DEST}},
     {{TP_LFO_RATE, TP_LFO_SHAPE, TP_LFO_DEPTH, TP_LFO_DEST}, {TP_DUCK, TP_DK_SRC, TP_DK_REL, NONE}, {NONE, NONE, NONE, NONE}},
     {{TP_SEND, R_DECAY, R_LP, R_LEVEL}, {SH_DEPTH, SH_LEN, R_RET_DRIVE, R_SIZE}, {NONE, NONE, NONE, NONE}},
     {{R_ROUTE, R_DSYNC, R_FB, R_WIDTH}, {R_HP, R_RES, R_GHOST, R_IN_DRIVE}, {R_HALL, R_PSYNC, R_PREDELAY, R_DAMP}},
@@ -201,14 +203,14 @@ static const int16_t LANE[ROWS][4] = {{R_GHOST, SH_DEPTH, SH_SHIFT, SH_AB}, {R_D
 static const int16_t KICK_LYR[4] = {K_LAYER, K_LYR_LVL, K_LYR_TUNE, NONE};
 /* each page's name on its tab (the PG_* by its rows) */
 static const char *const VIEW_NAME[PG_N][ROWS] = {
-    {"MIX", "", ""}, {"TRACK", "EUCLID", "303"}, {"SOUND 1", "SOUND 2", "LAYER"}, {"FILTER", "AMP", "MOD ENV"}, {"LFO", "DUCK", ""},
+    {"MIX", "", ""}, {"TRACK", "EUCLID", "303"}, {"SOUND", "PLAY", ""}, {"FILTER", "F-ENV", "MOD ENV"}, {"LFO", "DUCK", ""},
     {"RUMBLE", "BODY", ""}, {"ROUTE", "TONE", "HALL"}, {"MACHINE", "OWN", ""}, {"SHAPER", "DEPTH", "SPLIT"},
     {"DELAY", "DLY OUT", ""}, {"MASTER", "M DRIVE", "FINISH"}, {"TARGETS", "QUANT", "BRAKE"}, {"ACCENT", "ACC 3", ""},
     {"QUANT", "MORPH", "SONG"}, {"GROOVE", "TEMPO", "CLOCK"}};
 /* HOME on the RUMBLE lane: the kick's send into it, its return, its tone, its tail */
 static const int16_t HOME_R[4] = {TP_SEND, R_LEVEL, R_LP, R_DECAY};
-/* SOUND on a bass / synth: the sound first, TUNE (semitones) and GLIDE in the second row */
-static const int16_t TONAL[2][4] = {{TP_M1, TP_M2, TP_M3, TP_M4}, {TP_M5, TP_M6, TP_M0, TP_M7}};
+/* SOUND on the kick: its eight (the second row in place of PLAY); ENV on the kick: ACCENT in place of the envelope */
+static const int16_t KICK_SND2[4] = {TP_M4, TP_M5, TP_M6, TP_M7}, KICK_ACC[4] = {TP_ACC, NONE, NONE, NONE};
 /* K1..K4 while a layer is held: what its screen shows */
 static const int16_t PERF_K[4] = {MS_FLT, TP_SEND, R_LP, PI_THROW_AMT}; /* the master filter, the kick's send into the Rumble, its tone, THROW */
 /* ARP and GLO held: the same order: MORPH, where it goes, the layer's own quantization, then ARP's swing / GLO's
@@ -413,8 +415,18 @@ static int page_idp(int pg, int r, int k)
         return KICK_LYR[k];
     if (pg == PG_HOME && ui.trk == TRK_RUMBLE)
         return r ? NONE : HOME_R[k];
-    if (pg == PG_SOUND && r < 2 && (tb_machine_desc(cur_machine())->kind == MK_BASS || tb_machine_desc(cur_machine())->kind == MK_SYNTH))
-        return TONAL[r][k];
+    if (pg == PG_SOUND && ui.trk == TRK_KICK && r == 1)
+        return KICK_SND2[k];
+    if (pg == PG_TFX && ui.trk == TRK_KICK && r == 1)
+        return KICK_ACC[k];
+    if (pg == PG_TFX && r == 1 && cur_machine() == M_NONE)
+        return NONE;
+    {   /* what the machine does not have ('-': GLIDE on percussion) not shown */
+        int id = PAGE[pg][r][k];
+        if (ui.trk >= 2 && id >= TP_M0 && id <= TP_M7 && (pg == PG_SOUND || pg == PG_TFX) &&
+            tb_machine_desc(cur_machine())->p[id - TP_M0].label[0] == '-')
+            return NONE;
+    }
     if ((pg == PG_TFX || pg == PG_LFO) && ui.trk == TRK_RUMBLE)
         return NONE; /* the lane has no sound of its own */
     if ((pg == PG_LFO && r == 1 && ui.trk == TRK_KICK) || (pg == PG_SEQ && r == 2 && ui.trk < 2))
@@ -433,6 +445,10 @@ static const char *view_name(int pg, int r)
         return LANEV[r];
     if (pg == PG_RMACH && r == 1)
         return OWNV[rmach()];
+    if (pg == PG_SOUND && ui.trk == TRK_KICK)
+        return r == 0 ? "SOUND 1" : (r == 1 ? "SOUND 2" : "LAYER");
+    if (pg == PG_TFX && ui.trk == TRK_KICK && r == 1)
+        return "ACCENT";
     return VIEW_NAME[pg][r];
 }
 /* the track a track parameter acts on: on the Rumble's pages and the RUMBLE lane that is the kick (its send) */
@@ -833,11 +849,7 @@ static int mp_semis(int m, int id)
     const char *u = tb_machine_desc(m)->p[id - TP_M0].unit;
     return u && u[0] == 's' && u[1] == 't' && !u[2];
 }
-static int mp_steps(int m, int id)
-{
-    const char *l = tb_machine_desc(m)->p[id - TP_M0].label;
-    return (l[0] == 'C' && l[1] == 'O' && l[2] == 'U') || (l[0] == 'V' && l[1] == 'O' && l[2] == 'I');
-}
+static int mp_steps(int m, int id) { return tb_mparam_steps(m, id - TP_M0); }
 static void turn_param(int id, int32_t det, int fine)
 {
     int locked, m = cur_machine(), lockable, acc, motion;
@@ -876,10 +888,9 @@ static void turn_param(int id, int32_t det, int fine)
         ui.acc_id = (int16_t)id;
         ui.acc_t = now;
     }
-    if (id >= TP_M0 && id <= TP_M7 && (id == TP_M0 ? (tb_machine_desc(m)->kind == MK_BASS || tb_machine_desc(m)->kind == MK_SYNTH)
-                                                   : mp_semis(m, id))) {
-        /* TUNE (bass, synth) and the other semitone values (INTERVAL, SPREAD of RES DRONE, WAREHOUSE's GLIDE): whole
-         * semitones (stays in key), tenths with SEL */
+    if (id >= TP_M0 && id <= TP_M7 && mp_semis(m, id)) {
+        /* TUNE (bass, synth) and the other semitone values (WAREHOUSE's GLIDE): whole semitones (stays in key), tenths
+         * with SEL */
         nv = tb_tparam_clamp(m, id, fine ? v + (float)det * 0.1f : (float)tb_floori(v + 0.5f) + (float)det);
     } else if (id >= TP_M0 && id <= TP_M7 && mp_steps(m, id)) { /* COUNT, VOICING: one step a detent */
         nv = tb_tparam_clamp(m, id, (float)tb_floori(v + 0.5f) + (float)(det > 0 ? 1 : -1));
@@ -961,11 +972,13 @@ static int mach_k(int k)
     int kind = tb_machine_desc(cur_machine())->kind;
     if (ui.trk == TRK_RUMBLE || cur_machine() == M_NONE)
         return NONE;
-    return (kind == MK_BASS || kind == MK_SYNTH) ? TONAL[0][k] : TP_M0 + k;
+    (void)kind;
+    return TP_M0 + k;
 }
 /* EDIT held: the machines on the keys. Tracks 3..8, page 1 (the machines up to 0.5): white 1..9 the percussion,
  * black 7-8 two more, white 10..14 the basses, black 1..6 the synths; page 2 (OCT+, the 0.6 ones) in the same
- * places: white 1-2 CLAP, TOM, white 10-13 REESE, SUB BOOM, ACID, 303 (0.9), black 1 HOOVER; black 11 none on both. The kick:
+ * places: white 1-2 CLAP, TOM, white 10-12 REESE, SUB BOOM, 303 (0.9; ACID merged into it in 1.0), black 1 HOOVER; black
+ * 11 none on both. The kick:
  * white 1..9, no pages. The Rumble lane: white 1..5 its machine (R_MACH). w / b: the white / black index (-1 not).
  * -1: no machine there */
 static int mach_pg_of(int m) { return m >= M_KBOOM && tb_machine_desc(m)->kind != MK_KICK; }
@@ -1026,11 +1039,11 @@ static void mach_key(int w, int b)
     app_say(m == M_NONE ? "EMPTY" : tb_machine_desc(m)->label, "IN  SEL+HOME UNDO"); /* (one line in the layer) */
 }
 /* SEL + REC: the track's sound varied inside its sweet spot: each parameter between where it is and its default,
- * plus a random step, never the outer 5 %; TUNE and GLIDE stay (the key, the slides) */
+ * plus a random step, never the outer 5 %; on tracks 3..8 the four sounds only (TUNE, DECAY, GLIDE, AMOUNT stay) */
 static void randomize_sound(void)
 {
     static uint32_t r = 0x9E3779B9u;
-    int i, m = cur_machine(), tonal_m = tb_machine_desc(m)->kind == MK_BASS || tb_machine_desc(m)->kind == MK_SYNTH;
+    int i, m = cur_machine();
     if (ui.trk == TRK_RUMBLE || m == M_NONE) {
         app_say("RANDOM", "NO SOUND HERE");
         return;
@@ -1040,7 +1053,7 @@ static void randomize_sound(void)
     for (i = 0; i < TB_NMP; i++) {
         const tb_mparam_t *d = &tb_machine_desc(m)->p[i];
         float kc, kd, k;
-        if (d->label[0] == '-' || (tonal_m && (i == 0 || i == 7)))
+        if (d->label[0] == '-' || (tb_machine_desc(m)->kind != MK_KICK && i >= 4))
             continue;
         r = r * 1664525u + 1013904223u;
         kc = tb_tparam_to_knob(m, TP_M0 + i, cur_trk()->p[TP_M0 + i]);
@@ -2718,31 +2731,94 @@ static void vz_scope(int src, const char *label)
     }
     vz_head();
 }
-/* the track filter's response (20 Hz .. 20 kHz, +18 .. -30 dB), the cutoff marked */
+/* the track filter: its response at CUTOFF (type, resonance), dotted where the filter envelope's peak takes it, where
+ * it is now */
 static void vz_filter(int t)
 {
-    float flt = tb_param_get(&eng, t, TP_FLT), res = tb_param_get(&eng, t, TP_RES), q = 0.6f + res * res * 9.0f, y[VZ_N];
-    float fc = tb_dj_hz(flt);
-    int c, mode = flt <= -TB_DJ_DEAD ? 1 : (flt >= TB_DJ_DEAD ? 2 : 0);
-    for (c = 0; c < VZ_N; c++) {
-        float f = 20.0f * tb_exp2f((float)c * 9.9658f / (float)(VZ_N - 1)), r = f / fc, a = 1.0f - r * r, m, db;
-        m = mode ? 1.0f / tb_maxf(1e-8f, a * a + r * r / (q * q)) : 1.0f; /* (the power: no square root) */
-        if (mode == 2)
-            m *= r * r * r * r;
-        db = 3.0103f * tb_log2f(tb_maxf(m, 1e-10f));
-        y[c] = (db + 30.0f) / 48.0f;
+    static const char *const TY[FT_N] = {"LP24", "LP12", "BP", "HP"};
+    float c0 = tb_param_get(&eng, t, TP_FLT), res = tb_param_get(&eng, t, TP_RES), q = 0.6f + res * res * 9.0f, y[VZ_N], yo[VZ_N];
+    float fc = tb_cut_hz(c0), amt = 0.0f;
+    int c, ty = (int)(tb_param_get(&eng, t, TP_FTYPE) + 0.5f), m = cur_machine(), kind = tb_machine_desc(m)->kind, k;
+    char lb[28];
+    ty = ty < 0 || ty >= FT_N ? 0 : ty;
+    if (t >= 2 && (kind == MK_PERC || kind == MK_BASS || kind == MK_SYNTH))
+        amt = tb_param_get(&eng, t, TP_M7) * 7.0f;
+    for (k = 0; k < 2; k++) { /* the response at CUTOFF, and (dotted) where the envelope's peak takes it */
+        float f0 = k ? fc * tb_exp2f(amt) : fc;
+        for (c = 0; c < VZ_N; c++) {
+            float f = 20.0f * tb_exp2f((float)c * 9.9658f / (float)(VZ_N - 1)), r = f / f0, a = 1.0f - r * r, mg, db;
+            mg = 1.0f / tb_maxf(1e-8f, a * a + r * r / (q * q)); /* (the power: no square root) */
+            if (ty == FT_LP24)
+                mg /= tb_maxf(1e-8f, a * a + r * r / 0.2916f);
+            else if (ty == FT_BP)
+                mg *= r * r / (q * q);
+            else if (ty == FT_HP)
+                mg *= r * r * r * r;
+            db = 3.0103f * tb_log2f(tb_maxf(mg, 1e-10f));
+            (k ? yo : y)[c] = (db + 30.0f) / 48.0f;
+        }
     }
-    vz_box(mode == 1 ? "LOW-PASS" : mode == 2 ? "HIGH-PASS" : "FILTER OFF");
+    if (m == M_TB303 && t >= 2)
+        lb[0] = 0, text_cat(lb, "303 LADDER (ITS OWN)");
+    else {
+        char hz[16];
+        tb_param_text(TP_FLT, c0, hz, m);
+        lb[0] = 0;
+        text_cat(lb, TY[ty]);
+        text_cat(lb, " ");
+        text_cat(lb, hz);
+    }
+    vz_box(lb);
     o_ink = K_DIM;
     for (c = 0; c < VZ_N; c += 2) /* 0 dB */
         vz_px(c, (int)((1.0f - 30.0f / 48.0f) * (float)(VZ_H - 1) + 0.5f));
+    if (amt > 0.05f || amt < -0.05f)
+        for (c = 0; c < VZ_N; c += 3) {
+            int yy = (int)((1.0f - tb_clampf(yo[c], 0.0f, 1.0f)) * (float)(VZ_H - 1) + 0.5f);
+            vz_px(c, yy);
+        }
     o_ink = K_ACC;
     vz_curve(y);
-    if (mode) {
+    { /* where it is now: CUTOFF as it glides, the envelope on it */
+        float now = eng.tfx_oct[t] + eng.fe_v[t] * eng.fe_pk[t] * amt;
+        if (!eng.tfx_was[t])
+            now = tb_log2f(fc / 20.0f);
         o_ink = K_CY;
-        c = (int)(tb_log2f(fc / 20.0f) / 9.9658f * (float)(VZ_N - 1));
+        c = (int)(now / 9.9658f * (float)(VZ_N - 1));
         if (c >= 0 && c < VZ_N)
             vz_vline(c, VZ_H - 4, VZ_H - 1);
+    }
+}
+/* the filter envelope: its rise and fall, AMOUNT as the height (in octaves), where it is now */
+static void vz_fenv(int t)
+{
+    float a = tb_param_get(&eng, t, TP_FE_ATK), dc = tb_param_get(&eng, t, TP_FE_DEC), d = tb_param_get(&eng, t, TP_M7);
+    float span = (a + dc) * 1.1f, y[VZ_N], mid = d < 0.0f ? 1.0f : 0.0f, v = eng.fe_v[t];
+    int c;
+    char lb[28] = "CUTOFF ", n[12];
+    for (c = 0; c < VZ_N; c++) {
+        float ms = (float)c * span / (float)VZ_N, e = ms < a ? ms / tb_maxf(a, 1e-3f) : tb_expf(-4.6f * (ms - a) / tb_maxf(dc, 1.0f));
+        y[c] = mid + (d < 0.0f ? -1.0f : 1.0f) * e * (0.08f + 0.9f * (d < 0.0f ? -d : d));
+    }
+    text_cat(lb, d >= 0.0f ? "+" : "-");
+    { /* the octaves it sweeps */
+        int o10 = (int)((d < 0.0f ? -d : d) * 70.0f + 0.5f), i = 0;
+        n[i++] = (char)('0' + o10 / 10);
+        n[i++] = '.';
+        n[i++] = (char)('0' + o10 % 10);
+        n[i] = 0;
+        text_cat(lb, n);
+        text_cat(lb, " OCT");
+    }
+    vz_box(lb);
+    o_ink = K_ACC;
+    vz_curve(y);
+    if (v > 1e-3f && span > 0.0f) { /* where it is: from its value (rising: up the attack; falling: down the decay) */
+        float ms = eng.fe_up[t] ? v * a : a - tb_log2f(v) * 0.6931f * dc / 4.6f;
+        if (ms >= 0.0f && ms < span) {
+            o_ink = K_CY;
+            vz_vline((int)(ms * (float)VZ_N / span), 0, VZ_H - 1);
+        }
     }
 }
 /* the track's LFO: a bar of it (a longer cycle: one cycle), its depth as the swing, where it is now */
@@ -2930,6 +3006,8 @@ static void o_viz(void)
             vz_filter(t);
         else if (ui.row == 2)
             vz_env(t);
+        else if (t >= 2 && cur_machine() != M_NONE)
+            vz_fenv(t);
         else
             vz_scope(t, "OUT, LAST BAR");
         break;
@@ -3331,7 +3409,7 @@ static void o_mach(void)
         o_mach_group(12, "WHITE 1-9: KICKS", 0, 9, -1, 9);
     } else if (ui.mach_pg) {
         o_mach_group(11, "PAGE 2 (OCT-: 1)  W 1-2: PERC", 0, 2, -1, 2);
-        o_mach_group(33, "WHITE 10-13: BASS", 9, 4, -1, 4);
+        o_mach_group(33, "WHITE 10-12: BASS", 9, 3, -1, 3);
         o_mach_group(55, "BLACK 1: SYNTH  11: EMPTY", -1, 0, 0, 7);
     } else {
         o_mach_group(11, "W 1-9, B 7-8: PERC  OCT+: PAGE 2", 0, 9, 6, 11);

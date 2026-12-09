@@ -366,7 +366,7 @@ turn ALGO 2
 wait 50
 expect page 9
 expect row 0
-# EDIT: the sound (SOUND 1, SOUND 2; the kick also LAYER), again from the first
+# EDIT: the sound (tracks 3..8: SOUND, PLAY; the kick: SOUND 1, SOUND 2, LAYER), again from the first
 tap EDIT
 wait 50
 expect page 2
@@ -385,7 +385,7 @@ release SEL
 wait 50
 expect page 2
 expect row 1
-# ENV: FILTER (filter, reso, drive, crush), AMP (level, pan, duck, accent)
+# ENV: FILTER (cutoff, reso, type, drive), F-ENV (attack, decay, amount), MOD ENV
 tap ENV
 wait 50
 expect page 3
@@ -394,11 +394,12 @@ turn K1 -30
 turn K4 20
 wait 300
 shot trackfx.png
-expect trkfx_flt_milli <-100
+expect trkfx_flt_milli <900
 tap ENV
 wait 50
 expect page 3
 expect row 1
+shot fenv.png
 tap ENV
 wait 50
 expect page 3
@@ -887,10 +888,10 @@ tapkey w9
 release EDIT
 wait 50
 expect machine 34
-# 0.9: white 13 on page 2 the 303; its SOUND page
+# 0.9: white 12 on page 2 the 303 (1.0: ACID merged into it, white 13 gone); its SOUND page
 press EDIT
 wait 350
-tapkey w12
+tapkey w11
 release EDIT
 wait 50
 expect machine 38

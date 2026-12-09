@@ -492,8 +492,8 @@ static void test_machines(void)
     int m;
     for (m = M_RIM; m < M_COUNT; m++) {
         float pk;
-        if (tb_machine_desc(m)->kind == MK_KICK)
-            continue; /* (the kicks added in 0.6: on the kick, test_v06) */
+        if (tb_machine_desc(m)->kind == MK_KICK || tb_machine_desc(m)->kind == MK_NONE)
+            continue; /* (the kicks added in 0.6: on the kick, test_v06; ACID: merged into the 303) */
         fresh();
         tb_set_param(&E, -1, G_TEMPO, 120);
         tb_cmd(&E, C_MACHINE, 2, (uint16_t)m, 0);
@@ -533,17 +533,40 @@ static float fx_scene(int trk_id, float tv, int g_id, float gv, float *pk)
     tb_cmd(&E, C_PLAY, 0, 0, 0);
     return run(2.0f, pk);
 }
+/* the hats through the track filter of a type at a cutoff */
+static float ft_scene(int type, float cut)
+{
+    float pk;
+    int s;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_cmd(&E, C_MACHINE, 2, M_HATS, 0);
+    tb_set_param(&E, 0, TP_LEVEL, 0);
+    for (s = 0; s < 16; s += 2)
+        tb_set_step(&E, 2, s, SFLD_TRIG, 1);
+    tb_set_param(&E, 2, TP_FTYPE, (float)type);
+    tb_set_param(&E, 2, TP_FLT, cut);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    return run(2.0f, &pk);
+}
 static void test_effects(void)
 {
     float base, v, pk;
     int i;
     base = fx_scene(-1, 0, -1, 0, &pk);
-    v = fx_scene(TP_FLT, 0.01f, -1, 0, &pk);
-    CHECK(v == base, "track filter in its dead zone: bypassed, identical (%g / %g)", v, base);
-    v = fx_scene(TP_FLT, -0.8f, -1, 0, &pk);
+    v = fx_scene(TP_FLT, 0.995f, -1, 0, &pk);
+    CHECK(v == base, "track low-pass open: bypassed, identical (%g / %g)", v, base);
+    v = fx_scene(TP_FLT, 0.3f, -1, 0, &pk);
     CHECK(v < base * 0.3f && E.nan_count == 0, "track low-pass closed darkens the hats (rms %g of %g)", v, base);
-    v = fx_scene(TP_FLT, 0.9f, -1, 0, &pk);
-    CHECK(v < base && v > 0.0f, "track high-pass at the top thins them (rms %g of %g)", v, base);
+    {   /* the types: LP12 lets more through than LP24, a band-pass less than open, a high-pass at the top thins */
+        float l24 = fx_scene(TP_FLT, 0.75f, -1, 0, &pk), l12, bp, hp;
+        CHECK(l24 < base && E.nan_count == 0, "LP24 at 6.5 kHz: less top (rms %g of %g)", l24, base);
+        bp = ft_scene(FT_BP, 0.6f);
+        hp = ft_scene(FT_HP, 0.95f);
+        l12 = ft_scene(FT_LP12, 0.75f);
+        CHECK(l12 > l24 && bp > 0.0f && bp < base && hp > 0.0f && hp < base && E.nan_count == 0,
+              "LP12 brighter than LP24 (%g > %g), BP (%g) and HP (%g) below open (%g)", l12, l24, bp, hp, base);
+    }
     v = fx_scene(TP_CRUSH, 1.0f, -1, 0, &pk);
     CHECK(v > 0.0f && v != base && pk <= 1.0f && E.nan_count == 0, "crush changes the sound, bounded (rms %g, peak %g)", v, pk);
     v = fx_scene(TP_DRV, 1.0f, -1, 0, &pk);
@@ -640,18 +663,19 @@ static void test_09(void)
     tb_cmd(&E, C_PLAY, 0, 0, 0);
     r = run(2.0f, &pk);
     CHECK(r > 0.02f && pk < 1.0f && E.nan_count == 0, "303: a line sounds (rms %g, peak %g)", r, pk);
+    tb_set_param(&E, 2, TP_RES, 1.0f);
+    tb_set_param(&E, 2, TP_M7, 1.0f);
+    tb_set_param(&E, 2, TP_M1, 1.0f);
     tb_set_param(&E, 2, TP_M2, 1.0f);
-    tb_set_param(&E, 2, TP_M3, 1.0f);
-    tb_set_param(&E, 2, TP_M5, 1.0f);
-    tb_set_param(&E, 2, TP_M6, 1.0f);
-    tb_set_param(&E, 2, TP_M1, 5000.0f);
+    tb_set_param(&E, 2, TP_M0, 1.0f);
+    tb_set_param(&E, 2, TP_FLT, 1.0f);
     r = run(2.0f, &pk);
-    CHECK(pk < 1.0f && E.nan_count == 0, "303: RESO, ENV MOD, ACCENT, DISTORT full: bounded (rms %g, peak %g)", r, pk);
+    CHECK(pk < 1.0f && E.nan_count == 0, "303: RESO, ENV MOD, ACCENT, DIST, WAVE full: bounded (rms %g, peak %g)", r, pk);
     tb_set_param(&E, 2, TP_SEND, 0.0f);
-    tb_set_param(&E, 2, TP_M7, 0.0f);
+    tb_set_param(&E, 2, TP_M3, 0.0f);
     run(3.0f, 0);
     e1 = (float)fabs(E.fx_lp);
-    tb_set_param(&E, 2, TP_M7, 1.0f);
+    tb_set_param(&E, 2, TP_M3, 1.0f);
     run(1.0f, 0);
     CHECK(fabsf(E.fx_lp) > e1 + 1e-4f, "303 DELAY: it sends into the FX delay (%g after %g)", fabsf(E.fx_lp), e1);
     /* a note held 14 steps, another 16 from step 4: the first's end leaves the second sounding */
@@ -715,6 +739,141 @@ static void test_09(void)
 }
 
 /* 0.9.2: the ENV (each hit starts it, its targets as the LFO's) and the LFO on the song's targets */
+static float run_hf(float sec, float *peak);
+/* 1.0: the machines of tracks 3..8 as four sounds + TUNE, DECAY, GLIDE, AMOUNT; the track filter's types and envelope;
+ * each machine's voicing */
+static float hit_hf(int m, int knob, float kv, float sec, float *rms)
+{
+    float pk;
+    fresh();
+    tb_set_param(&E, -1, G_TEMPO, 120);
+    tb_set_param(&E, -1, G_LIFE, 0);
+    tb_cmd(&E, C_MACHINE, 2, (uint16_t)m, 0);
+    tb_set_param(&E, 0, TP_LEVEL, 0);
+    tb_set_param(&E, 2, TP_LEVEL, 0.5f);
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 0, SFLD_NOTE, 36);
+    tb_set_step(&E, 2, 0, SFLD_GATE, 200);
+    tb_set_step(&E, 2, 4, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 8, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 8, SFLD_ACCENT, 1);
+    if (knob >= 0)
+        tb_set_param(&E, 2, knob, kv);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    if (rms) {
+        *rms = run(sec, &pk);
+        return pk;
+    }
+    return run_hf(sec, 0);
+}
+static void test_v10(void)
+{
+    int m, k;
+    float a, b, ra, rb;
+    /* the voicing: a machine brings its filter; a kick leaves the kick's alone */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 2, M_PULSE, 0);
+    tb_set_param(&E, 0, TP_FLT, 0.5f);
+    tb_cmd(&E, C_MACHINE, 0, M_KDIST, 0);
+    run(0.01f, 0);
+    CHECK(fabsf(E.prj.pat[0].trk[2].p[TP_FLT] - 0.432f) < 1e-4f && E.prj.pat[0].trk[2].p[TP_RES] == 0.3f &&
+          E.prj.pat[0].trk[2].p[TP_M7] > 0.3f && E.prj.pat[0].trk[0].p[TP_FLT] == 0.5f,
+          "PULSE brings its voicing (CUTOFF %g, AMOUNT %g); a kick change keeps the kick's filter", E.prj.pat[0].trk[2].p[TP_FLT],
+          E.prj.pat[0].trk[2].p[TP_M7]);
+    CHECK(fabsf(tb_cut_hz(0.432f) - 400.0f) < 5.0f && fabsf(tb_hz_cut(tb_cut_hz(0.3f)) - 0.3f) < 1e-4f, "CUTOFF: 0.432 is 400 Hz, and back");
+    /* every sound at its ends, on every machine: no NaN, bounded, within 9 dB of the default */
+    for (m = 1; m < M_COUNT; m++) {
+        int kind = tb_machine_desc(m)->kind, bad = 0;
+        float r0, pk;
+        if (kind != MK_PERC && kind != MK_BASS && kind != MK_SYNTH)
+            continue;
+        hit_hf(m, -1, 0, 1.0f, &r0);
+        for (k = 0; k < 4; k++) {
+            int e;
+            for (e = 0; e < 2; e++) {
+                float r;
+                pk = hit_hf(m, TP_M0 + k, tb_tparam_from_knob(m, TP_M0 + k, (float)e), 1.0f, &r);
+                if (E.nan_count || pk > 0.95f || fabsf(20.0f * log10f((r + 1e-9f) / (r0 + 1e-9f))) > 9.0f) {
+                    bad++;
+                    printf("  %s %s %d: rms %g of %g, peak %g\n", tb_machine_desc(m)->label, tb_machine_desc(m)->p[k].label, e, r, r0, pk);
+                }
+            }
+        }
+        CHECK(bad == 0 && r0 > 0.002f, "%s: its four sounds, both ends: sounding, bounded, about as loud (default rms %g)",
+              tb_machine_desc(m)->label, r0);
+    }
+    /* the filter envelope: AMOUNT up on a closed low-pass opens each hit (more top); down from an open one closes it */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 2, M_PULSE, 0);
+    a = hit_hf(M_PULSE, TP_M7, 0.0f, 1.0f, 0);
+    b = hit_hf(M_PULSE, TP_M7, 0.8f, 1.0f, 0);
+    CHECK(b > a * 1.5f && E.nan_count == 0, "F-ENV AMOUNT opens the filter (hf %g -> %g)", a, b);
+    {   /* a slow ATTACK: the first 30 ms darker than with none */
+        float f0, f1;
+        hit_hf(M_PULSE, TP_M7, 0.8f, 0.0f, 0);
+        f0 = run_hf(0.03f, 0);
+        hit_hf(M_PULSE, TP_M7, 0.8f, 0.0f, 0);
+        tb_set_param(&E, 2, TP_FE_ATK, 300.0f);
+        f1 = run_hf(0.03f, 0);
+        CHECK(f1 < f0 * 0.8f, "F-ENV ATTACK: the hit opens slowly (first 30 ms hf %g < %g)", f1, f0);
+    }
+    /* the types: a high-pass takes the bass away; a band-pass at 1 kHz: neither the sub nor the top */
+    a = hit_hf(M_SUBBOOM, -1, 0, 1.0f, &ra);
+    hit_hf(M_SUBBOOM, TP_FTYPE, (float)FT_HP, 0.0f, 0);
+    tb_set_param(&E, 2, TP_FLT, tb_hz_cut(400.0f));
+    rb = run(1.0f, 0);
+    CHECK(rb < ra * 0.3f, "HP at 400 Hz: SUB BOOM mostly gone (rms %g of %g)", rb, ra);
+    /* the 303: its CUTOFF and RESO the track filter's, the track filter itself not in its way */
+    a = hit_hf(M_TB303, TP_FLT, 0.2f, 1.0f, 0);
+    b = hit_hf(M_TB303, TP_FLT, 0.7f, 1.0f, 0);
+    CHECK(b > a * 1.5f && E.nan_count == 0, "303: CUTOFF (the track's) opens its own ladder (hf %g -> %g)", a, b);
+    /* TUNE moved while a note sounds (the LFO on P5): the pitch follows */
+    fresh();
+    tb_cmd(&E, C_MACHINE, 2, M_PULSE, 0);
+    tb_set_param(&E, 2, TP_LFO_DEST, 7.0f); /* P5: TUNE */
+    tb_set_param(&E, 2, TP_LFO_DEPTH, 0.3f);
+    tb_set_param(&E, 2, TP_LFO_RATE, 0.0f); /* 1/16 */
+    tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
+    tb_set_step(&E, 2, 0, SFLD_GATE, 214);
+    tb_cmd(&E, C_PLAY, 0, 0, 0);
+    run(0.05f, 0);
+    a = E.voice[0].hz;
+    run(0.05f, 0);
+    b = E.voice[0].hz;
+    CHECK(E.voice[0].on && fabsf(a - b) > 0.02f * a, "LFO on TUNE: the sounding note's pitch moves (%g -> %g Hz)", a, b);
+    {   /* a voiced machine's filter written and read back: its own defaults as the reference (a CUTOFF at 1.0, not
+         * PULSE's, is written; one at PULSE's is not) */
+        static char w1[200000], w2[200000];
+        uint32_t n1, n2;
+        fresh();
+        tb_cmd(&E, C_MACHINE, 3, M_PULSE, 0);
+        tb_cmd(&E, C_MACHINE, 4, M_CHORD, 0);
+        run(0.01f, 0);
+        tb_set_param(&E, 3, TP_FLT, 1.0f);
+        tb_cmd(&E, C_SNAP, 0, 0, 0);
+        run(0.01f, 0);
+        n1 = tb_project_write(&E.prj, w1, sizeof w1);
+        fresh();
+        CHECK(tb_project_parse(&E, w1, n1) == 0, "voiced project parses");
+        tb_cmd(&E, C_LOAD, 0, 0, 0);
+        run(0.01f, 0);
+        n2 = tb_project_write(&E.prj, w2, sizeof w2);
+        CHECK(E.prj.pat[0].trk[3].p[TP_FLT] == 1.0f && fabsf(E.prj.pat[0].trk[4].p[TP_FLT] - 0.613f) < 1e-6f &&
+              E.prj.pat[0].trk[4].p[TP_FTYPE] == (float)FT_LP12 && n1 == n2 && !memcmp(w1, w2, n1),
+              "voiced filters round-trip (PULSE CUTOFF %g, CHORD %g)", E.prj.pat[0].trk[3].p[TP_FLT], E.prj.pat[0].trk[4].p[TP_FLT]);
+    }
+    /* the stepped sounds: FM BASS's RATIO a list, CHORD's TYPE by name */
+    {
+        char buf[24];
+        tb_param_text(TP_M0, 4.0f, buf, M_FMBASS);
+        CHECK(!strcmp(buf, "2.5"), "FM BASS RATIO step 4: 2.5 (%s)", buf);
+        tb_param_text(TP_M1, 4.0f, buf, M_FBSTAB);
+        CHECK(!strcmp(buf, "7 st"), "FB STAB INTERVAL step 4: a fifth (%s)", buf);
+        tb_param_text(TP_FLT, 0.432f, buf, M_PULSE);
+        CHECK(!strncmp(buf, "39", 2) || !strncmp(buf, "40", 2), "CUTOFF in Hz (%s)", buf);
+    }
+}
+
 static void test_mod(void)
 {
     float a, b, c, base;
@@ -1126,7 +1285,8 @@ static void test_macro_fill_accent(void)
     run(0.6f, 0);
     hp1 = tb_eff(&E, 0, R_HP);
     CHECK(hp1 > hp0 * 3.0f, "macro thins the Rumble (HP %g -> %g)", hp0, hp1);
-    CHECK(tb_eff(&E, 5, TP_M2) > E.prj.pat[0].trk[5].p[TP_M2] * 2.0f, "macro opens the hats");
+    CHECK(tb_eff(&E, 5, TP_M5) > E.prj.pat[0].trk[5].p[TP_M5] * 2.0f && tb_eff(&E, 5, TP_M1) > E.prj.pat[0].trk[5].p[TP_M1] + 0.1f,
+          "macro opens the hats");
     CHECK(tb_eff(&E, 6, TP_SEND) > E.prj.pat[0].trk[6].p[TP_SEND] + 0.3f, "macro lifts the synth delay");
     tb_cmd(&E, C_MACRO, 0, 0, 0);
     run(0.05f, 0);
@@ -2093,18 +2253,18 @@ static void test_v05(void)
     fresh();
     tb_cmd(&E, C_PLAY, 0, 0, 0);
     for (k = 0; k < 64; k++) {
-        tb_cmd(&E, C_MOTION, 3, TP_FLT, -1.0f + 2.0f * (float)k / 63.0f);
+        tb_cmd(&E, C_MOTION, 3, TP_FLT, (float)k / 63.0f);
         run(60.0f / (132.0f * 4.0f), 0);
     }
     a = tb_eff(&E, 3, TP_FLT);
     run(60.0f / (132.0f * 4.0f) * 16.0f, 0);
     b = tb_eff(&E, 3, TP_FLT);
-    CHECK(b - a > 0.3f && E.prj.pat[0].trk[3].p[TP_FLT] == 0.0f, "motion: FLTR moves on its own (%g -> %g), the base stays", a, b);
+    CHECK(b - a > 0.15f && E.prj.pat[0].trk[3].p[TP_FLT] == 1.0f, "motion: CUTOFF moves on its own (%g -> %g), the base stays", a, b);
     n = tb_project_write(&E.prj, buf, sizeof buf);
     CHECK(n > 0 && strstr(buf, "mot 3 flt "), "motion: written");
     tb_cmd(&E, C_MOTION_CLEAR, 3, 0xFFFF, 0);
     run(0.01f, 0);
-    CHECK(tb_eff(&E, 3, TP_FLT) == 0.0f, "motion cleared: the base again");
+    CHECK(tb_eff(&E, 3, TP_FLT) == 1.0f, "motion cleared: the base again");
     /* ducking: a track under DUCK 1 is down just after the kick, back before the next */
     fresh();
     kick_steps(four, 1);
@@ -2349,12 +2509,14 @@ static void test_v06(void)
         CHECK(i ? fabsf(h[0] - h[1]) < 1e-4f * h[0] : fabsf(h[0] - h[1]) > 1e-3f * h[0],
               "ANALOG DRIFT %s: hits %g / %g", i ? "0, the same" : "1, they differ", h[0], h[1]);
     }
-    /* ACID: RESO brings the squelch (more top) */
+    /* the 303 (ACID merged into it): RESO, the track filter's, brings the squelch (more top) */
     for (i = 0; i < 2; i++) {
         fresh();
         tb_set_param(&E, 0, TP_LEVEL, 0);
         tb_cmd(&E, C_MACHINE, 2, M_ACID, 0);
-        tb_set_param(&E, 2, TP_M2, i ? 0.95f : 0.0f);
+        run(0.01f, 0);
+        CHECK(E.prj.pat[0].trk[2].machine == M_TB303, "ACID: the 303 now");
+        tb_set_param(&E, 2, TP_RES, i ? 0.95f : 0.0f);
         tb_set_step(&E, 2, 0, SFLD_TRIG, 1);
         tb_set_step(&E, 2, 0, SFLD_NOTE, 36);
         tb_set_step(&E, 2, 0, SFLD_GATE, 200);
@@ -2364,7 +2526,7 @@ static void test_v06(void)
         else
             a = run_hf(0.5f, 0);
     }
-    CHECK(E.nan_count == 0 && b > a * 1.2f, "ACID: RESO up, more top (%g -> %g)", a, b);
+    CHECK(E.nan_count == 0 && b > a * 1.2f, "303: RESO up, more top (%g -> %g)", a, b);
     /* the Rumble machines: each sounds, about as loud as the hall, bounded, FREEZE holds without a NaN */
     rumble_only(RM_HALL);
     tb_cmd(&E, C_PLAY, 0, 0, 0);
@@ -2762,6 +2924,7 @@ int main(int argc, char **argv)
     test_clear_init();
     test_seq07();
     test_audit2();
+    test_v10();
     {
         int i;
         static const char *kits[] = {"kits/02-dry-hypnotic.tbx", "kits/03-industrial-fm.tbx", "kits/04-freeze-slice.tbx", "kits/05-roller.tbx"};

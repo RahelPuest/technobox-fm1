@@ -10,6 +10,12 @@
 #include "tb_params.h"
 
 #define TB_VLINE 1024 /* per voice: the comb / coupled lines (WIRE, FB STAB) */
+/* what the engine gives a voice: the machine's eight (TP_M0..TP_M7), then the track filter's CUTOFF (0..1), RESO and
+ * the filter envelope's DECAY (the 303 runs its own filter from them) */
+#define TB_VNP (TB_NMP + 3)
+#define TB_VP_CUT TB_NMP
+#define TB_VP_RES (TB_NMP + 1)
+#define TB_VP_FDEC (TB_NMP + 2)
 
 /* a two-pole resonator: an impulse of 1 rings at about 1 */
 typedef struct { float y1, y2, a1, a2, g; } tb_res_t;
@@ -17,7 +23,10 @@ typedef struct { float y1, y2, a1, a2, g; } tb_res_t;
 typedef struct {
     float sr, inv_sr;
     int machine;
-    float p[TB_NMP];
+    float mp[TB_VNP];             /* the parameters as the track has them (four sounds, TUNE, DECAY, GLIDE, AMOUNT; +3) */
+    float p[TB_NMP];              /* what the synthesis below reads: each machine's own inner values, from mp */
+    float glide_ms, mgain;        /* GLIDE; a level trim the four sounds ask for */
+    float note, detune;           /* the note playing (MIDI) and its LIFE offset: TUNE moves it while it sounds */
     /* the note */
     float hz, hz_target, glide_c; /* pitch now / target, the glide coefficient */
     float vel, acc;
@@ -37,7 +46,7 @@ typedef struct {
     int32_t lw;
     float out_last;
     float crat[3];                /* CHORD's three pitch factors (voicing, detune), per block; HOOVER's pulse widths */
-    float lad[4];                 /* ACID's ladder stages */
+    float lad[4];                 /* the 303's ladder stages */
     float pk, pk_c, dc_r;         /* the output's decaying peak: a resonator stops when it has died away, not at a time */
     tb_dc_t dc, ldc[2];           /* the output's DC blocker; FB STAB's loops' */
     uint32_t cnt;                 /* samples since the trigger: coefficient updates every 16 */
@@ -45,7 +54,7 @@ typedef struct {
 
 void tb_voice_init(tb_voice_t *v, float sr, uint32_t seed);
 void tb_voice_set_machine(tb_voice_t *v, int machine);
-/* this block's parameters (locks and accent modulation applied) */
+/* this block's parameters (locks and accent modulation applied): TB_VNP values */
 void tb_voice_params(tb_voice_t *v, const float *mp);
 /* a trigger: note (MIDI), velocity, accent 0/1, legato (the previous step slid into this one) */
 void tb_voice_trigger(tb_voice_t *v, int note, float vel, float acc, int legato);

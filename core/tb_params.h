@@ -22,7 +22,7 @@ enum {
     TP_M6,
     TP_M7,
     /* the track's own effects (after its voice, before pan and sends); 0 = off, then bypassed */
-    TP_FLT,        /* -1..1: below 0 a low-pass closing, above 0 a high-pass opening (a DJ filter) */
+    TP_FLT,        /* 0..1 the filter's CUTOFF (tb_cut_hz: 20 Hz .. 20 kHz); its type TP_FTYPE (1.0: a low-pass open) */
     TP_RES,        /* 0..1 the filter's resonance */
     TP_DRV,        /* 0..1 drive (soft saturation, level compensated) */
     TP_CRUSH,      /* 0..1 bit and sample-rate reduction */
@@ -41,9 +41,25 @@ enum {
     TP_ENV_DEC,    /* ms: the fall (to about 1 %) */
     TP_ENV_DEPTH,  /* -1..1 of the target's range; 0 off */
     TP_ENV_DEST,   /* the target, as TP_LFO_DEST */
+    /* added in 1.0: the filter's type and its envelope (its AMOUNT: TP_M7 of the machine tracks, a machine's voicing) */
+    TP_FTYPE,      /* enum FT_*: LP24, LP12, BP, HP */
+    TP_FE_ATK,     /* ms: the filter envelope's rise */
+    TP_FE_DEC,     /* ms: its fall (to about 1 %) */
     TP_COUNT
 };
 #define TB_NMP 8 /* machine parameters per machine */
+/* since 1.0 the machines of tracks 3..8 (not the kicks) share one layout: TP_M0..TP_M3 their four sounds (A..D, made to
+ * have no bad setting), TP_M4 TUNE (semitones) or PITCH, TP_M5 DECAY, TP_M6 GLIDE (bass and synth; '-' percussion),
+ * TP_M7 the filter envelope's AMOUNT; the kicks keep their eight */
+#define TB_MA 0 /* the four sounds: TP_M0 + TB_MA .. */
+#define TB_MP_TUNE 4
+#define TB_MP_DEC 5
+#define TB_MP_GLIDE 6
+#define TB_MP_FAMT 7
+enum { FT_LP24 = 0, FT_LP12, FT_BP, FT_HP, FT_N };
+/* the filter's CUTOFF 0..1 in Hz (10 octaves from 20 Hz) and back */
+float tb_cut_hz(float c);
+float tb_hz_cut(float hz);
 enum { DK_KICK = 0, DK_16, DK_8, DK_4, DK_2, DK_N }; /* TP_DK_SRC: the kick, or every 1/16, 1/8, 1/4, 1/2 */
 /* the LFO's and the ENV's targets (TP_LFO_DEST, TP_ENV_DEST): 0..TB_MOD_TRK the track parameter of that id (LEVEL ..
  * CRUSH, DUCK, ACCENT); above it the song's (tb_mod_global): the Rumble's TONE, DECAY, LEVEL, the shaper's depth, the
@@ -243,6 +259,16 @@ typedef struct {
 } tb_machine_desc_t;
 
 const tb_machine_desc_t *tb_machine_desc(int m);
+/* a machine's voicing: what its track's filter and filter envelope start at (CUTOFF, RESO, TYPE, ATTACK, DECAY) when
+ * the machine is loaded; 0 for a kick (its track's filter stays as it is) */
+typedef struct { float cut, res; uint8_t type; float atk, dec; } tb_voicing_t;
+const tb_voicing_t *tb_machine_voicing(int m);
+/* a track's parameters p[TP_COUNT] set to what a machine brings: its eight, and its voicing (not on the kick) */
+void tb_machine_apply(int machine, float *p);
+/* a machine parameter turned in steps (a count, a chord, a ratio from a list): 1 */
+int tb_mparam_steps(int m, int i);
+/* FM BASS and FM HOOK's RATIO, FB STAB's INTERVAL: the values their steps stand for */
+float tb_mparam_step_value(int m, int i, float v);
 int tb_machine_by_name(const char *name);
 /* the range of a track parameter for a machine (TP_M0.. from the machine table, others from the param table) */
 void tb_tparam_range(int machine, int tp, float *min, float *max, float *def, uint8_t *curve);
